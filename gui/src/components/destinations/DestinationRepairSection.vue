@@ -336,7 +336,7 @@ function selectAction(value: unknown) {
                 <FieldLabel for="repair-pack-ids">{{ t('repair.packIds') }}</FieldLabel>
                 <textarea id="repair-pack-ids" v-model="packIds" rows="3" data-testid="repair-pack-ids"
                     :placeholder="t('repair.packIdsPlaceholder')"
-                    class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
+                    class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
                     :class="packIdsError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                 <FieldError v-if="packIdsError">{{ packIdsError }}</FieldError>
             </Field>

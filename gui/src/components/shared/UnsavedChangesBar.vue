@@ -73,7 +73,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                         {{ error }}
                     </p>
                     <p v-else class="flex items-center gap-2 text-sm font-medium">
-                        <TriangleAlert class="size-4 shrink-0 text-primary" />
+                        <TriangleAlert class="size-4 shrink-0 text-primary-text" />
                         {{ t('common.unsavedChangesMessage') }}
                     </p>
                     <div class="flex gap-2">
