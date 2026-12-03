@@ -139,7 +139,22 @@ func TestDashboardHandler_Health(t *testing.T) {
 					Partial bool   `json:"partial"`
 				} `json:"last_job"`
 			} `json:"policies"`
+			OverdueMaintenance []struct {
+				DestinationID string `json:"destination_id"`
+				Kind          string `json:"kind"`
+			} `json:"overdue_maintenance"`
 		} `json:"machines"`
+		Destinations []struct {
+			DestinationID string  `json:"destination_id"`
+			Health        string  `json:"health"`
+			AgentID       *string `json:"agent_id"`
+			Retention     *struct {
+				Overdue         bool    `json:"overdue"`
+				LastSuccessAt   *string `json:"last_success_at"`
+				StaleAfterHours int     `json:"stale_after_hours"`
+			} `json:"retention"`
+			Check *struct{} `json:"check"`
+		} `json:"destinations"`
 	}
 
 	t.Run("judges each machine, readable by the user role", func(t *testing.T) {
@@ -172,6 +187,38 @@ func TestDashboardHandler_Health(t *testing.T) {
 		}
 		if p.FailingDestinations == nil {
 			t.Error("failing_destinations is null, want an empty list")
+		}
+		if m.OverdueMaintenance == nil || data.Destinations == nil {
+			t.Error("overdue_maintenance or destinations is null, want an empty list")
+		}
+	})
+
+	t.Run("reports overdue retention on the destination and its maintenance machine", func(t *testing.T) {
+		e := newTestEnv(t)
+		agent := createDBAgent(t, e.deps, "maint")
+		dest := createDBDestination(t, e.deps, "offsite", "local")
+		if err := e.deps.gdb.Model(dest).Updates(map[string]any{
+			"retention_enabled": true, "retention_schedule": "0 3 * * *", "retention_agent_id": agent.ID,
+			"created_at": time.Now().UTC().Add(-30 * 24 * time.Hour),
+		}).Error; err != nil {
+			t.Fatalf("set retention: %v", err)
+		}
+		resp := e.get(t, "/api/v1/dashboard/health", e.userToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		var data health
+		decodeData(t, resp, &data)
+
+		if len(data.Destinations) != 1 {
+			t.Fatalf("got %d destinations, want 1", len(data.Destinations))
+		}
+		d := data.Destinations[0]
+		if d.DestinationID != dest.ID.String() || d.Health != "stale" || d.AgentID == nil || *d.AgentID != agent.ID.String() ||
+			d.Retention == nil || !d.Retention.Overdue || d.Retention.LastSuccessAt != nil || d.Retention.StaleAfterHours != 48 || d.Check != nil {
+			t.Errorf("destination = %+v, want offsite stale, retention overdue (48 h), never run, no check", d)
+		}
+		if len(data.Machines) != 1 || data.Machines[0].Health != "stale" || len(data.Machines[0].OverdueMaintenance) != 1 ||
+			data.Machines[0].OverdueMaintenance[0].Kind != "retention" {
+			t.Errorf("machines = %+v, want maint stale with the overdue retention", data.Machines)
 		}
 	})
 
