@@ -117,7 +117,7 @@ const { copy, copied, isSupported } = useClipboard({ source: text, legacy: true 
                         <Badge :variant="levelVariant(log.level)" class="h-4 shrink-0 px-1 py-0 text-[10px]">
                             {{ log.level.toUpperCase() }}
                         </Badge>
-                        <span class="min-w-0 break-all leading-relaxed" :class="{
+                        <span class="min-w-0 wrap-anywhere leading-relaxed" :class="{
                             'text-status-failing': log.level === 'error',
                             'text-status-warning': log.level === 'warn',
                         }">{{ log.message }}</span>
