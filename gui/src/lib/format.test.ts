@@ -35,6 +35,13 @@ describe('formatRelative', () => {
 
   it('reads a future time forward', () => {
     expect(formatRelative(new Date(NOW + 2 * 3600 * 1000), NOW)).toBe('in 2h')
+    expect(formatRelative(new Date(NOW + 90 * 1000), NOW)).toBe('in 2m')
+  })
+
+  it('reads a time just ahead of a ticking clock as now', () => {
+    // A heartbeat newer than the shared clock, which ticks every 10 s.
+    expect(formatRelative(new Date(NOW + 6 * 1000), NOW)).toBe('now')
+    expect(formatRelative(new Date(NOW + 59 * 1000), NOW)).toBe('now')
   })
 
   it('follows the UI language', () => {

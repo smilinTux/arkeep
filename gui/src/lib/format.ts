@@ -102,9 +102,16 @@ const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
     ['year', Number.POSITIVE_INFINITY],
 ]
 
+// FUTURE_SLACK_S: a time less than this many seconds ahead reads "now". A
+// shared clock (useNow) is up to one tick behind the real time, so a
+// heartbeat that just arrived would otherwise read "in 6s"; a little clock
+// skew between the server and the browser does the same.
+const FUTURE_SLACK_S = 60
+
 /**
  * Time relative to now, "12s ago", "3h ago", "yesterday", "in 2h". now is
- * a parameter so a component can pass a shared, ticking clock (useNow).
+ * a parameter so a component can pass a shared, ticking clock (useNow). A
+ * time just ahead of now (less than a minute) reads "now", not "in 6s".
  */
 export function formatRelative(value: DateInput, now: number | Date = Date.now()): string {
     const d = toDate(value)
@@ -112,7 +119,7 @@ export function formatRelative(value: DateInput, now: number | Date = Date.now()
     const nowMs = now instanceof Date ? now.getTime() : now
     let amount = (d.getTime() - nowMs) / 1000
     const rtf = cached('rt', { style: 'narrow' }, (loc) => new Intl.RelativeTimeFormat(loc, { style: 'narrow', numeric: 'auto' }))
-    if (Math.abs(amount) < 5) return rtf.format(0, 'second')
+    if (Math.abs(amount) < 5 || (amount > 0 && amount < FUTURE_SLACK_S)) return rtf.format(0, 'second')
     for (const [unit, size] of RELATIVE_STEPS) {
         if (Math.abs(amount) < size) return rtf.format(Math.round(amount), unit)
         amount /= size
