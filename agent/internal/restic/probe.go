@@ -423,7 +423,7 @@ func s3ProbeEnv(env map[string]string, loc s3Location) []string {
 	if h, _, ok := strings.Cut(host, ":"); ok {
 		host = h
 	}
-	pathStyle := !(strings.HasSuffix(host, "amazonaws.com") || strings.HasSuffix(host, "googleapis.com"))
+	pathStyle := !strings.HasSuffix(host, "amazonaws.com") && !strings.HasSuffix(host, "googleapis.com")
 	region := value("AWS_DEFAULT_REGION")
 	if region == "" {
 		if m := endpointRegionRe.FindStringSubmatch(host); m != nil {
