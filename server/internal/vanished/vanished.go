@@ -291,7 +291,10 @@ func (w *Watcher) unexplained(ctx context.Context, dest *db.Destination, evicted
 // and carrying one of its tags, for the filters that are set. It reads the
 // destination's current filters, which are those of the sweep unless an
 // admin changed them since. Filters that cannot be decoded put every snapshot
-// in scope: the sweep did run, and a false alert would hold retention.
+// in scope: the sweep did run, and a false alert would hold retention. So does
+// a host filter on a record whose host is unknown: the record of an Arkeep
+// backup stores no host (see recordTags for its tags), and its snapshot
+// carries the host of the agent that made it.
 func repositorySweepScope(dest *db.Destination) func(db.Snapshot) bool {
 	hosts, tags, err := destutil.RetentionFilters(dest)
 	if err != nil {
@@ -302,7 +305,7 @@ func repositorySweepScope(dest *db.Destination) func(db.Snapshot) bool {
 		filterTags[t] = true
 	}
 	return func(s db.Snapshot) bool {
-		if len(hosts) > 0 && !slices.Contains(hosts, s.Hostname) {
+		if len(hosts) > 0 && s.Hostname != "" && !slices.Contains(hosts, s.Hostname) {
 			return false
 		}
 		return len(filterTags) == 0 || sweptAny(recordTags(s), filterTags)
