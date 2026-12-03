@@ -359,7 +359,7 @@ function selectAction(value: unknown) {
 
             <div v-if="lastJob" class="flex items-center gap-2 text-sm" data-testid="repair-job">
                 <span class="text-xs text-muted-foreground">{{ lastJob.preview ? t('repair.preview') : t('repair.repairLabel') }}:</span>
-                <StatusBadge v-bind="jobBadge(lastJob.status)" />
+                <StatusBadge v-bind="jobBadge(lastJob)" />
                 <RouterLink :to="{ name: 'job-detail', params: { id: lastJob.id } }"
                     class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
                     {{ isTerminal(lastJob.status) ? t('repair.viewOutput') : t('repair.followLive') }}

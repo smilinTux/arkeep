@@ -34,6 +34,7 @@ import { POLICY_TABS } from '@/components/policies/tabs/tabs'
 import { useTabQuery } from '@/composables/useTabQuery'
 import type { PageTab } from '@/lib/pageTabs'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import BackupCalendar from '@/components/shared/BackupCalendar.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import type { PageAction } from '@/components/shared/pageActions'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -260,9 +261,11 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
         <Tabs v-else-if="policy" v-model="tab" class="gap-6">
             <PageTabsList :tabs="tabs" :label="t('policyTabs.label')" :active="tab" />
 
-            <TabsContent value="overview">
+            <TabsContent value="overview" class="flex flex-col gap-6">
                 <PolicyOverviewTab :policy="policy" :jobs="jobs" :jobs-loading="jobsLoading"
                     :snapshot-total="snapshotTotal" :snapshots-loading="snapshotsLoading" @navigate="tab = $event" />
+                <!-- Backup calendar: a year of backups, a day opens its jobs -->
+                <BackupCalendar :policy-id="policyId" live />
             </TabsContent>
             <TabsContent value="snapshots">
                 <ScopedSnapshotList scope="policy" :id="policyId" />

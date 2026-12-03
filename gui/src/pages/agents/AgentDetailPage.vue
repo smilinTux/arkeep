@@ -37,6 +37,7 @@ import AgentPoliciesCard from '@/components/agents/AgentPoliciesCard.vue'
 import { useTabQuery } from '@/composables/useTabQuery'
 import type { PageTab } from '@/lib/pageTabs'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import BackupCalendar from '@/components/shared/BackupCalendar.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { agentBadge } from '@/lib/status'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -384,6 +385,9 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                 </SectionCard>
 
                 <AgentPoliciesCard :agent-id="agentId" />
+
+                <!-- Backup calendar: a year of backups, a day opens its jobs -->
+                <BackupCalendar :agent-id="agentId" live />
 
                 <SectionCard :title="t('agentDetail.recentJobs')">
                     <template #actions>

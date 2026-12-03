@@ -449,6 +449,7 @@ type JobFilter struct {
 	DestinationID *uuid.UUID // jobs that wrote to or swept this destination
 	CreatedFrom   *time.Time // jobs created at or after this instant
 	CreatedBefore *time.Time // jobs created before this instant
+	Day           *time.Time // jobs created on this UTC day (its midnight)
 }
 
 // JobFacetCounts counts the jobs of a filter by status and by type. Each
@@ -481,6 +482,9 @@ type JobRepository interface {
 	// query. Policies without any backup job are absent from the map. Only
 	// ID, PolicyID, Status, CreatedAt, StartedAt and EndedAt are filled.
 	ListRecentBackupsByPolicies(ctx context.Context, policyIDs []uuid.UUID, perPolicy int) (map[uuid.UUID][]db.Job, error)
+	// CountDestinationResults counts the per-destination results of each of
+	// jobIDs, in one query. Jobs without destination rows are absent.
+	CountDestinationResults(ctx context.Context, jobIDs []uuid.UUID) (map[uuid.UUID]DestinationResults, error)
 	HasPendingJob(ctx context.Context, policyID uuid.UUID) (bool, error)
 	// LastSucceededBackups returns each policy's most recent succeeded
 	// backup, keyed by policy ID. Policies without one are absent.

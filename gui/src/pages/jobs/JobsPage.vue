@@ -12,7 +12,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { BriefcaseBusiness, FilterX } from '@lucide/vue'
+import { BriefcaseBusiness, CalendarDays, FilterX, X } from '@lucide/vue'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import DateRangeFilter from '@/components/shared/DateRangeFilter.vue'
 import { dayRangeFromQuery, dayRangeToInstants, type DayRange } from '@/lib/dateRange'
@@ -23,8 +23,9 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { destinationFailureSummary, isPartial, jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import { formatElapsed } from '@/lib/format'
+import { formatCalendarDate } from '@/lib/calendar'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
@@ -64,11 +65,18 @@ const policyIdFilter = ref<string>((route.query.policy_id as string) || '')
 const agentIdFilter = ref<string>((route.query.agent_id as string) || '')
 const destinationIdFilter = ref<string>((route.query.destination_id as string) || '')
 const dateRange = ref<DayRange | null>(dayRangeFromQuery(route.query.from, route.query.to))
+// A UTC day ("YYYY-MM-DD"), set by a click on the backup calendar. It is
+// kept apart from the date range: the calendar counts UTC days.
+const dayFilter = ref<string>(dayFromQuery(route.query.day))
 const page = ref(Number(route.query.page) || 1)
 
 // The statuses and types offered, in the order they are shown.
 const STATUSES: JobStatus[] = ['running', 'pending', 'waiting', 'succeeded', 'failed', 'interrupted', 'cancelled']
 const TYPES: JobType[] = ['backup', 'restore', 'retention', 'check', 'repair', 'prune']
+
+function dayFromQuery(day: unknown): string {
+    return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : ''
+}
 
 // ---------------------------------------------------------------------------
 // Computed
@@ -88,7 +96,8 @@ const columns = computed<ListColumn[]>(() => [
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 
 const hasFilters = computed(() => statusFilter.value !== 'all' || typeFilter.value !== 'all'
-    || !!policyIdFilter.value || !!agentIdFilter.value || !!destinationIdFilter.value || !!dateRange.value)
+    || !!policyIdFilter.value || !!agentIdFilter.value || !!destinationIdFilter.value || !!dateRange.value
+    || !!dayFilter.value)
 
 function clearFilters() {
     statusFilter.value = 'all'
@@ -97,6 +106,7 @@ function clearFilters() {
     agentIdFilter.value = ''
     destinationIdFilter.value = ''
     dateRange.value = null
+    dayFilter.value = ''
 }
 
 // ---------------------------------------------------------------------------
@@ -115,6 +125,7 @@ function urlQuery(): Record<string, string> {
         query.from = dateRange.value.from
         query.to = dateRange.value.to
     }
+    if (dayFilter.value) query.day = dayFilter.value
     if (page.value > 1) query.page = String(page.value)
     return query
 }
@@ -131,12 +142,13 @@ function readQuery(q: LocationQuery) {
     agentIdFilter.value = (q.agent_id as string) || ''
     destinationIdFilter.value = (q.destination_id as string) || ''
     dateRange.value = dayRangeFromQuery(q.from, q.to)
+    dayFilter.value = dayFromQuery(q.day)
     page.value = Number(q.page) || 1
 }
 
 function filterKey(): string {
     return JSON.stringify([statusFilter.value, typeFilter.value, policyIdFilter.value, agentIdFilter.value,
-        destinationIdFilter.value, dateRange.value])
+        destinationIdFilter.value, dateRange.value, dayFilter.value])
 }
 
 // filterParams returns the API parameters of the filters. The counts take
@@ -153,6 +165,7 @@ function filterParams(): URLSearchParams {
         params.set('from', from)
         params.set('to', to)
     }
+    if (dayFilter.value) params.set('day', dayFilter.value)
     return params
 }
 
@@ -249,7 +262,7 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
 // A link to another filtered list while this page is open (the same route,
 // so the page is not mounted again) sets the filters it carries.
 let pageFromLink: number | null = null
-watch([statusFilter, typeFilter, policyIdFilter, agentIdFilter, destinationIdFilter, dateRange], () => {
+watch([statusFilter, typeFilter, policyIdFilter, agentIdFilter, destinationIdFilter, dateRange, dayFilter], () => {
     page.value = pageFromLink ?? 1
     pageFromLink = null
     fetchJobs()
@@ -345,7 +358,12 @@ useLiveRefresh('jobs', fetchJobs)
                     @update:model-value="destinationIdFilter = $event" />
                 <DateRangeFilter v-model="dateRange" class="col-span-2 w-full lg:col-span-1" />
 
-                <div class="col-span-2 flex min-h-9 items-center justify-between gap-3 lg:col-span-1 lg:justify-end">
+                <div class="col-span-2 flex min-h-9 flex-wrap items-center justify-between gap-3 lg:col-span-1 lg:justify-end">
+                    <!-- The day picked on the backup calendar, removable -->
+                    <Button v-if="dayFilter" variant="secondary" size="sm" class="gap-1.5" data-testid="day-filter"
+                        :aria-label="t('jobs.clearDay', { day: formatCalendarDate(dayFilter) })" @click="dayFilter = ''">
+                        <CalendarDays aria-hidden="true" />{{ formatCalendarDate(dayFilter) }}<X aria-hidden="true" />
+                    </Button>
                     <span v-if="!loading" class="text-sm text-muted-foreground" aria-live="polite">
                         {{ t('jobs.count', total, { named: { n: total } }) }}
                     </span>
@@ -365,8 +383,12 @@ useLiveRefresh('jobs', fetchJobs)
                 <Badge v-if="!card || job.policy_name" variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
             </template>
             <template #agent="{ item: job }">{{ job.agent_name }}</template>
-            <template #status="{ item: job }">
-                <StatusBadge v-bind="jobBadge(job.status)" />
+            <template #status="{ item: job, card }">
+                <StatusBadge v-bind="jobBadge(job)" />
+                <!-- A partial success says how many copies failed -->
+                <p v-if="isPartial(job) && !card" class="mt-1 text-xs text-muted-foreground" data-testid="partial-summary">
+                    {{ destinationFailureSummary(job) }}
+                </p>
             </template>
             <template #started="{ item: job }">
                 <TimeAgo :value="job.started_at" />

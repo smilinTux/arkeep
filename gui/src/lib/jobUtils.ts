@@ -6,6 +6,7 @@
 import type { Component } from 'vue'
 import {
     Ban,
+    CircleAlert,
     CircleCheck,
     CircleX,
     Clock,
@@ -16,16 +17,53 @@ import {
 } from '@lucide/vue'
 import { i18n } from '@/i18n'
 import { jobStatus, type Status } from '@/lib/status'
-import type { Job } from '@/types'
+import type { DestinationResults, Job } from '@/types'
 
 // ── Status helpers ────────────────────────────────────────────────────────────
+
+/** The parts of a job (or of a policy's recent run) its outcome is read from. */
+export interface JobOutcome {
+    status: string
+    partial?: boolean
+    destination_results?: DestinationResults
+}
+
+/** True for a failed job that still succeeded on at least one destination. */
+export function isPartial(job: JobOutcome): boolean {
+    return job.status === 'failed' && job.partial === true
+}
+
+/**
+ * Label of a job's outcome: its status, or "Partial" for a partial success
+ * (see isPartial).
+ */
+export function jobOutcomeLabel(job: JobOutcome): string {
+    return isPartial(job) ? i18n.global.t('status.partial') : statusLabel(job.status)
+}
+
+/**
+ * "1 of 2 destinations failed" for a job with destination results and at
+ * least one failure, "" otherwise.
+ */
+export function destinationFailureSummary(job: JobOutcome): string {
+    const r = job.destination_results
+    if (!r || r.failed === 0) return ''
+    return i18n.global.t('jobs.destinationsFailed', { failed: r.failed, total: r.total }, r.total)
+}
 
 /**
  * Props for a StatusBadge showing a job status (or that of one destination,
  * hook or tag of a job): the status colour from lib/status, the job's own
- * label and icon, and a spinning icon while it runs.
+ * label and icon, and a spinning icon while it runs. Given a whole job, a
+ * partial success shows as "Partial" in the warning colour, with "1 of 2
+ * destinations failed" as its tooltip.
  */
-export function jobBadge(status: string): { status: Status; label: string; icon: Component; spin: boolean } {
+export function jobBadge(job: string | JobOutcome): { status: Status; label: string; icon: Component; spin: boolean; title?: string } {
+    const outcome = typeof job === 'string' ? { status: job } : job
+    const { status } = outcome
+    if (isPartial(outcome)) {
+        return { status: jobStatus(status, true), label: jobOutcomeLabel(outcome), icon: CircleAlert, spin: false, title: destinationFailureSummary(outcome) || undefined }
+    }
     return { status: jobStatus(status), label: statusLabel(status), icon: statusIcon(status), spin: status === 'running' }
 }
 

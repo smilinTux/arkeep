@@ -111,11 +111,54 @@ type jobResponse struct {
 	CommandSources []jobDestinationCommandResponse `json:"command_sources,omitempty"`
 	RetentionTags  []jobRetentionTagResponse       `json:"retention_tags,omitempty"`
 	CreatedAt      string                          `json:"created_at"`
+	// DestinationResults counts the job's results per destination (absent
+	// for a job without destinations), and Partial is true for a failed job
+	// that still succeeded on at least one destination. Both are derived
+	// from the per-destination results; Status is unchanged.
+	DestinationResults *destinationResultsResponse `json:"destination_results,omitempty"`
+	Partial            bool                        `json:"partial"`
 	// Params are the parameters of a job started from the GUI with options
 	// (a repair's action and filters), null otherwise. RequestedBy is the
 	// email of the admin who started it, "" for scheduled jobs.
 	Params      json.RawMessage `json:"params"`
 	RequestedBy string          `json:"requested_by"`
+}
+
+// destinationResultsResponse counts a job's results per destination.
+type destinationResultsResponse struct {
+	Total     int64 `json:"total"`
+	Succeeded int64 `json:"succeeded"`
+	Failed    int64 `json:"failed"`
+}
+
+// withDestinationResults sets the destination counts and the derived
+// partial flag of a job response. A job without destinations keeps both
+// unset.
+func (resp *jobResponse) withDestinationResults(results repositories.DestinationResults) {
+	if results.Total == 0 {
+		return
+	}
+	resp.DestinationResults = &destinationResultsResponse{
+		Total:     results.Total,
+		Succeeded: results.Succeeded,
+		Failed:    results.Failed,
+	}
+	resp.Partial = results.Partial(resp.Status)
+}
+
+// countDestinationResults counts the destination results of a job's
+// destination rows, as CountDestinationResults does in SQL for a list.
+func countDestinationResults(destinations []repositories.JobDestinationWithName) repositories.DestinationResults {
+	results := repositories.DestinationResults{Total: int64(len(destinations))}
+	for _, d := range destinations {
+		switch d.Status {
+		case "succeeded":
+			results.Succeeded++
+		case "failed":
+			results.Failed++
+		}
+	}
+	return results
 }
 
 // jobLogResponse represents a single log line from a job execution.
@@ -240,8 +283,8 @@ type listJobsResponse struct {
 
 // List handles GET /api/v1/jobs.
 // Supports optional filtering by policy_id, agent_id, destination_id, status,
-// type and a creation time range (from inclusive, to exclusive, RFC 3339)
-// via query parameters; filters combine with AND.
+// type, a creation time range (from inclusive, to exclusive, RFC 3339) and
+// day (a UTC date) via query parameters; filters combine with AND.
 // Destinations are not included in list responses — use GET /jobs/{id} for details.
 func (h *JobHandler) List(w http.ResponseWriter, r *http.Request) {
 	opts := paginationOpts(r)
@@ -349,6 +392,16 @@ func parseJobFilter(r *http.Request) (repositories.JobFilter, string) {
 		return filter, "invalid range: from must be before to"
 	}
 
+	// day=YYYY-MM-DD: jobs created on that UTC day, as the backup calendar
+	// counts them.
+	if raw := q.Get("day"); raw != "" {
+		day, err := time.Parse("2006-01-02", raw)
+		if err != nil {
+			return filter, "invalid day: must be a date as YYYY-MM-DD"
+		}
+		filter.Day = &day
+	}
+
 	return filter, ""
 }
 
@@ -374,6 +427,7 @@ func (h *JobHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := jobToResponse(job, destinations, commandSources, retentionTags, logs)
+	resp.withDestinationResults(countDestinationResults(destinations))
 	resp.RequestedBy = requesterFor(r, resp.RequestedBy)
 	Ok(w, resp)
 }
@@ -435,10 +489,24 @@ func (h *JobHandler) ListByPolicy(w http.ResponseWriter, r *http.Request) {
 
 // writeJobList converts a slice of JobWithNames to a listJobsResponse and writes it.
 // Destinations are not included in list responses — only in single-job detail.
+// Each item carries its destination counts and partial flag, read for the
+// whole page in one query.
 func (h *JobHandler) writeJobList(w http.ResponseWriter, r *http.Request, jobs []repositories.JobWithNames, total int64) {
+	ids := make([]uuid.UUID, len(jobs))
+	for i := range jobs {
+		ids[i] = jobs[i].ID
+	}
+	results, err := h.repo.CountDestinationResults(r.Context(), ids)
+	if err != nil {
+		h.logger.Error("failed to count job destination results", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
 	items := make([]jobResponse, len(jobs))
 	for i := range jobs {
 		items[i] = jobToResponse(&jobs[i], nil, nil, nil, nil)
+		items[i].withDestinationResults(results[jobs[i].ID])
 		items[i].RequestedBy = requesterFor(r, items[i].RequestedBy)
 	}
 	Ok(w, listJobsResponse{Items: items, Total: total})

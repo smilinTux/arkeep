@@ -38,7 +38,7 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Policy, PolicyRecentJob, ApiResponse, TriggerResponse } from '@/types'
-import { statusLabel } from '@/lib/jobUtils'
+import { destinationFailureSummary, isPartial, jobOutcomeLabel } from '@/lib/jobUtils'
 import { formatDateTime } from '@/lib/format'
 import { jobStatus } from '@/lib/status'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
@@ -123,6 +123,18 @@ function recentJobs(policy: Policy): PolicyRecentJob[] {
 function runHistory(policy: Policy): (PolicyRecentJob | null)[] {
     const runs = recentJobs(policy).slice(0, RECENT_RUNS).reverse()
     return [...Array<null>(RECENT_RUNS - runs.length).fill(null), ...runs]
+}
+
+/**
+ * What a run dot says: its outcome, when it ran and, for a partial success,
+ * how many destinations failed ("Partial, 1 of 2 destinations failed, Dec 3,
+ * 2026, 2:41 AM").
+ */
+function runLabel(run: PolicyRecentJob): string {
+    const parts = [jobOutcomeLabel(run)]
+    if (isPartial(run)) parts.push(destinationFailureSummary(run))
+    parts.push(formatDateTime(run.started_at ?? run.created_at))
+    return parts.filter(Boolean).join(', ')
 }
 
 /** When the latest run started, or was queued if it has not started yet. */
@@ -291,17 +303,17 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                 <RouterLink :to="{ name: 'job-detail', params: { id: run.id } }"
                                     role="listitem"
                                     data-testid="run-dot"
-                                    :data-status="run.status"
+                                    :data-status="isPartial(run) ? 'partial' : run.status"
                                     class="flex size-2.5 rounded-full transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                    :aria-label="`${statusLabel(run.status)} — ${formatDateTime(run.started_at ?? run.created_at)}`"
+                                    :aria-label="runLabel(run)"
                                     @click.stop
                                     @keyup.enter.stop>
-                                    <StatusDot :status="jobStatus(run.status)" :pulse="run.status === 'running'"
+                                    <StatusDot :status="jobStatus(run.status, isPartial(run))" :pulse="run.status === 'running'"
                                         decorative class="size-full" />
                                 </RouterLink>
                             </TooltipTrigger>
                             <TooltipContent>
-                                {{ statusLabel(run.status) }} · {{ formatDateTime(run.started_at ?? run.created_at) }}
+                                {{ runLabel(run) }}
                             </TooltipContent>
                         </Tooltip>
                         <span v-else role="listitem" :aria-label="t('policies.noRun')" data-testid="run-dot-empty"

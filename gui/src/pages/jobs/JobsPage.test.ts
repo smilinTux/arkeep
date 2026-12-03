@@ -152,5 +152,48 @@ describe('JobsPage', () => {
       expect(api).toHaveBeenCalledWith('/api/v1/agents/a2')
       expect(wrapper.find('[data-testid="clear-filters"]').exists()).toBe(true)
     })
+    it('shows a partial job as Partial, with how many destinations failed', async () => {
+      list.mockResolvedValue({
+        data: {
+          items: [{
+            id: 'j1', policy_name: 'web', status: 'failed', type: 'backup', created_at: '2026-01-01T00:00:00Z',
+            partial: true, destination_results: { total: 2, succeeded: 1, failed: 1 },
+          }],
+          total: 1,
+        },
+      })
+      const { wrapper } = await mountPage(JobsPage, { path: '/jobs' })
+      const badge = wrapper.get('[data-testid="list-table"] [data-status="warning"]')
+      expect(badge.text()).toBe('Partial')
+      expect(badge.attributes('title')).toBe('1 of 2 destinations failed')
+      expect(wrapper.get('[data-testid="partial-summary"]').text()).toBe('1 of 2 destinations failed')
+    })
+
+    it('lists the jobs of the calendar day in the URL, until the day is cleared', async () => {
+      list.mockResolvedValue(jobsResponse('day'))
+      const { wrapper, router } = await mountPage(JobsPage, { path: '/jobs?day=2026-11-21&type=backup&policy_id=p1' })
+      for (const path of ['/api/v1/jobs', '/api/v1/jobs/counts']) {
+        expect(sent(path).get('day')).toBe('2026-11-21')
+        expect(sent(path).get('type')).toBe('backup')
+        expect(sent(path).get('policy_id')).toBe('p1')
+      }
+      const chip = wrapper.get('[data-testid="day-filter"]')
+      expect(chip.text()).toBe('Sat, Nov 21')
+
+      await chip.trigger('click')
+      await flushPromises()
+
+      expect(sent('/api/v1/jobs').has('day')).toBe(false)
+      expect(sent('/api/v1/jobs').get('policy_id')).toBe('p1')
+      expect(router.currentRoute.value.query.day).toBeUndefined()
+      expect(wrapper.find('[data-testid="day-filter"]').exists()).toBe(false)
+    })
+
+    it('ignores a day that is not a date', async () => {
+      list.mockResolvedValue(jobsResponse('any'))
+      const { wrapper } = await mountPage(JobsPage, { path: '/jobs?day=yesterday' })
+      expect(sent('/api/v1/jobs').has('day')).toBe(false)
+      expect(wrapper.find('[data-testid="day-filter"]').exists()).toBe(false)
+    })
   })
 })

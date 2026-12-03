@@ -17,7 +17,7 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { scheduleLabel } from '@/lib/cron'
 import { formatDateTime } from '@/lib/format'
-import { statusLabel } from '@/lib/jobUtils'
+import { destinationFailureSummary, isPartial, jobOutcomeLabel } from '@/lib/jobUtils'
 import { jobStatus } from '@/lib/status'
 import { api } from '@/services/api'
 import type { ApiResponse, Policy } from '@/types'
@@ -66,8 +66,8 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                 <StatusBadge v-if="!policy.enabled" status="idle" :label="t('common.disabled')" />
                 <ul class="flex items-center gap-1.5" :aria-label="t('policies.recentRuns')">
                     <li v-for="run in [...(policy.recent_jobs ?? [])].reverse()" :key="run.id" class="flex">
-                        <StatusDot :status="jobStatus(run.status)" :pulse="run.status === 'running'" class="size-2.5"
-                            :label="`${statusLabel(run.status)} · ${formatDateTime(run.started_at ?? run.created_at)}`" />
+                        <StatusDot :status="jobStatus(run.status, isPartial(run))" :pulse="run.status === 'running'" class="size-2.5"
+                            :label="[jobOutcomeLabel(run), isPartial(run) ? destinationFailureSummary(run) : '', formatDateTime(run.started_at ?? run.created_at)].filter(Boolean).join(' · ')" />
                     </li>
                 </ul>
                 <span class="w-20 text-right text-xs text-muted-foreground">

@@ -531,6 +531,52 @@ func (r *gormJobRepository) ListRecentBackupsByPolicies(ctx context.Context, pol
 	return result, nil
 }
 
+// DestinationResults counts the per-destination results of one job.
+type DestinationResults struct {
+	Total     int64
+	Succeeded int64
+	Failed    int64
+}
+
+// Partial reports whether a job of status is a partial success: it failed,
+// but at least one of its destinations still succeeded, so a copy of the
+// data was made. The job status stays "failed"; this is derived for display.
+func (r DestinationResults) Partial(status string) bool {
+	return status == "failed" && r.Succeeded > 0 && r.Failed > 0
+}
+
+// CountDestinationResults counts the per-destination results of each job in
+// jobIDs with one grouped query, so a list of jobs can tell partial
+// successes from failures without loading every destination row.
+func (r *gormJobRepository) CountDestinationResults(ctx context.Context, jobIDs []uuid.UUID) (map[uuid.UUID]DestinationResults, error) {
+	result := make(map[uuid.UUID]DestinationResults, len(jobIDs))
+	if len(jobIDs) == 0 {
+		return result, nil
+	}
+
+	var rows []struct {
+		JobID     uuid.UUID
+		Total     int64
+		Succeeded int64
+		Failed    int64
+	}
+	if err := r.db.WithContext(ctx).
+		Model(&db.JobDestination{}).
+		Select("job_id, COUNT(*) AS total, "+
+			"SUM(CASE WHEN status = 'succeeded' THEN 1 ELSE 0 END) AS succeeded, "+
+			"SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed").
+		Where("job_id IN ?", jobIDs).
+		Group("job_id").
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("jobs: count destination results: %w", err)
+	}
+
+	for _, row := range rows {
+		result[row.JobID] = DestinationResults{Total: row.Total, Succeeded: row.Succeeded, Failed: row.Failed}
+	}
+	return result, nil
+}
+
 // ListFiltered returns a paginated list of jobs matching every non-zero field
 // of filter. A zero filter lists all jobs.
 func (r *gormJobRepository) ListFiltered(ctx context.Context, filter JobFilter, opts ListOptions) ([]JobWithNames, int64, error) {
@@ -578,6 +624,10 @@ func applyJobFilter(q *gorm.DB, filter JobFilter) *gorm.DB {
 	}
 	if filter.CreatedBefore != nil {
 		q = q.Where("jobs.created_at < ?", filter.CreatedBefore.UTC())
+	}
+	if filter.Day != nil {
+		start := filter.Day.UTC().Truncate(24 * time.Hour)
+		q = q.Where("jobs.created_at >= ? AND jobs.created_at < ?", start, start.Add(24*time.Hour))
 	}
 	return q
 }

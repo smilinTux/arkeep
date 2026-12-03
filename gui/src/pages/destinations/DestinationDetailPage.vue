@@ -36,6 +36,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import PageTabsList from '@/components/shared/PageTabsList.vue'
 import type { PageTab } from '@/lib/pageTabs'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import BackupCalendar from '@/components/shared/BackupCalendar.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import type { PageAction } from '@/components/shared/pageActions'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -454,10 +455,12 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
         <Tabs v-else-if="destination" v-model="tab" class="gap-6">
             <PageTabsList :tabs="tabs" :label="t('destinationTabs.label')" :active="tab" />
 
-            <TabsContent value="overview">
+            <TabsContent value="overview" class="flex flex-col gap-6">
                 <DestinationOverviewTab :destination="destination" :jobs="jobs" :jobs-loading="jobsLoading"
                     :latest-snapshot="latestSnapshot" :snapshot-total="snapshotTotal"
                     :snapshots-loading="snapshotsLoading" @navigate="tab = $event" />
+                <!-- Backup calendar: a year of backups, a day opens its jobs -->
+                <BackupCalendar :destination-id="destinationId" live />
             </TabsContent>
             <TabsContent value="snapshots">
                 <ScopedSnapshotList scope="destination" :id="destinationId" />

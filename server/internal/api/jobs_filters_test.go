@@ -96,6 +96,18 @@ func TestJobHandler_Counts(t *testing.T) {
 		}
 	})
 
+	t.Run("applies the calendar day", func(t *testing.T) {
+		got := get(t, "day="+time.Now().Add(-48*time.Hour).UTC().Format("2006-01-02"))
+		if got.Status["failed"] != 1 || got.Status["succeeded"] != 0 || got.Type["backup"] != 1 || got.Type["check"] != 0 {
+			t.Errorf("counts = %+v, want only the backdated failed backup", got)
+		}
+	})
+
+	t.Run("rejects an invalid day", func(t *testing.T) {
+		resp := e.get(t, "/api/v1/jobs/counts?day=2026-13-40", e.adminToken(t))
+		assertStatus(t, resp, http.StatusBadRequest)
+	})
+
 	t.Run("rejects an invalid filter", func(t *testing.T) {
 		resp := e.get(t, "/api/v1/jobs/counts?status=nope", e.adminToken(t))
 		assertStatus(t, resp, http.StatusBadRequest)

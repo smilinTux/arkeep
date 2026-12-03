@@ -483,6 +483,17 @@ export interface PolicyRecentJob {
   created_at: string
   started_at: string | null
   ended_at: string | null
+  destination_results?: DestinationResults
+  partial?: boolean
+}
+
+// DestinationResults counts a job's results per destination. A job with
+// partial: true failed on some destinations but succeeded on at least one,
+// so a copy was made; its status stays 'failed'.
+export interface DestinationResults {
+  total: number
+  succeeded: number
+  failed: number
 }
 
 // ─── Job ──────────────────────────────────────────────────────────────────────
@@ -552,6 +563,9 @@ export interface Job {
   destinations?: JobDestination[]
   command_sources?: JobDestinationCommand[]
   retention_tags?: JobRetentionTag[]
+  // Absent for a job without destinations; see DestinationResults.
+  destination_results?: DestinationResults
+  partial?: boolean
   // params: the parameters of a job started from the GUI with options (a
   // repair's RepairParams), null otherwise. requested_by: the email of the
   // admin who started it, '' for scheduled jobs.

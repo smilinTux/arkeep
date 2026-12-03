@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -138,6 +139,32 @@ func TestJobHandler_List(t *testing.T) {
 		if data.Total != 2 {
 			t.Errorf("total = %d, want 2 (filtered by status=failed)", data.Total)
 		}
+	})
+
+	t.Run("filters by UTC day", func(t *testing.T) {
+		e := newTestEnv(t)
+		createDBJobWith(t, e.deps, "backup", "succeeded") // today
+		old := createDBJobWith(t, e.deps, "backup", "failed")
+		yesterday := time.Now().UTC().AddDate(0, 0, -1)
+		if err := e.deps.gdb.Model(old).Update("created_at", yesterday).Error; err != nil {
+			t.Fatalf("backdate job: %v", err)
+		}
+
+		var data struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+			Total int64 `json:"total"`
+		}
+		resp := e.get(t, "/api/v1/jobs?day="+yesterday.Format("2006-01-02"), e.userToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		decodeData(t, resp, &data)
+		if data.Total != 1 || data.Items[0].ID != old.ID.String() {
+			t.Errorf("day filter = %+v, want only the backdated job %s", data, old.ID)
+		}
+
+		resp = e.get(t, "/api/v1/jobs?day=2026-13-40", e.userToken(t))
+		assertStatus(t, resp, http.StatusBadRequest)
 	})
 
 	t.Run("filters by type", func(t *testing.T) {

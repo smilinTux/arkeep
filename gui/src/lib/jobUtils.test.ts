@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n'
-import { checkPercent, checkPhaseLabel, destinationNames, progressPercent, withDestinationNames } from './jobUtils'
+import { checkPercent, checkPhaseLabel, destinationFailureSummary, destinationNames, isPartial, jobBadge, progressPercent, withDestinationNames } from './jobUtils'
 
 describe('progressPercent', () => {
     it('converts restic fraction to a percentage', () => {
@@ -80,4 +80,30 @@ describe('withDestinationNames', () => {
             .toBe('integrity check of destination x9 passed')
         expect(withDestinationNames(`destination ${id}`, destinationNames(null))).toBe(`destination ${id}`)
     })
+})
+
+describe('partial success', () => {
+  const partial = { status: 'failed', partial: true, destination_results: { total: 2, succeeded: 1, failed: 1 } }
+
+  it('is a failed job with the partial flag, never another status', () => {
+    expect(isPartial(partial)).toBe(true)
+    expect(isPartial({ ...partial, status: 'succeeded' })).toBe(false)
+    expect(isPartial({ status: 'failed' })).toBe(false)
+  })
+
+  it('shows as a "Partial" warning badge with the failed count as tooltip', () => {
+    expect(jobBadge(partial)).toMatchObject({ status: 'warning', label: 'Partial', title: '1 of 2 destinations failed', spin: false })
+  })
+
+  it('leaves other jobs as their status', () => {
+    expect(jobBadge({ status: 'failed', partial: false })).toMatchObject({ status: 'failing', label: 'Failed' })
+    expect(jobBadge('failed')).toMatchObject({ status: 'failing', label: 'Failed' })
+    expect(jobBadge('failed').title).toBeUndefined()
+  })
+
+  it('summarises failed destinations only when some failed', () => {
+    expect(destinationFailureSummary(partial)).toBe('1 of 2 destinations failed')
+    expect(destinationFailureSummary({ status: 'succeeded', destination_results: { total: 2, succeeded: 2, failed: 0 } })).toBe('')
+    expect(destinationFailureSummary({ status: 'failed' })).toBe('')
+  })
 })

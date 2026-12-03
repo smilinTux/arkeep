@@ -64,7 +64,7 @@ function jobName(job: Job): string {
                 :label="t('jobsCard.title')" :to="(job) => ({ name: 'job-detail', params: { id: job.id } })"
                 :row-label="(job) => jobName(job)">
                 <template #type="{ item: job }">{{ jobName(job) }}</template>
-                <template #status="{ item: job }"><StatusBadge v-bind="jobBadge(job.status)" /></template>
+                <template #status="{ item: job }"><StatusBadge v-bind="jobBadge(job)" /></template>
                 <template #for="{ item: job }">{{ job.policy_name || job.agent_name || EMPTY_VALUE }}</template>
                 <template #started="{ item: job }"><TimeAgo :value="job.started_at || job.created_at" /></template>
                 <template #duration="{ item: job }">

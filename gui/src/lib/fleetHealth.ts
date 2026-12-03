@@ -1,0 +1,237 @@
+/**
+ * Logic of the fleet health section of the dashboard, kept apart from the
+ * components so it is easy to test: the plain-language headline, the reason
+ * a machine or policy is not healthy, the list of what needs attention and
+ * the status of each day of a sparkline.
+ *
+ * The server judges health (GET /api/v1/dashboard/health,
+ * server/internal/api/dashboards.go); this only puts it into words.
+ */
+
+import { i18n } from '@/i18n'
+import { formatSpan } from '@/lib/format'
+import type { Status } from '@/lib/status'
+
+/** Mirrors dayJobActivityResponse: partial is part of failed. */
+export interface HealthDay {
+    date: string // "YYYY-MM-DD", a UTC day
+    succeeded: number
+    failed: number
+    partial: number
+}
+
+/** Mirrors failingDestinationResponse. */
+export interface FailingDestination {
+    destination_id: string
+    name: string
+    since: string // end of the first failed run since its last success
+    runs: number
+}
+
+/** Mirrors healthJobResponse: a policy's latest finished backup. */
+export interface HealthJob {
+    id: string
+    status: string
+    partial: boolean
+    ended_at: string | null
+}
+
+/** Mirrors policyHealthResponse. */
+export interface PolicyHealth {
+    policy_id: string
+    name: string
+    enabled: boolean
+    health: Status
+    running: boolean
+    created_at: string
+    last_success_at: string | null
+    stale_after_hours: number
+    last_job: HealthJob | null
+    failing_destinations: FailingDestination[]
+}
+
+/** Mirrors machineHealthResponse: policies come worst first. */
+export interface MachineHealth {
+    agent_id: string
+    name: string
+    online: boolean
+    last_seen_at: string | null
+    health: Status
+    last_success_at: string | null
+    days: HealthDay[]
+    policies: PolicyHealth[]
+}
+
+/** Mirrors fleetHealthResponse: machines come worst first. */
+export interface FleetHealthResponse {
+    generated_at: string
+    days: number
+    machines: MachineHealth[]
+}
+
+/** Statuses that put a policy on the needs-attention list. */
+const ATTENTION: readonly Status[] = ['failing', 'stale', 'warning']
+
+/** Worst first, as the server sorts. */
+const RANK: Record<Status, number> = { failing: 0, stale: 1, warning: 2, running: 3, healthy: 4, idle: 5 }
+
+/** True when status calls for someone to look. */
+export function needsAttention(status: Status): boolean {
+    return ATTENTION.includes(status)
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+export interface FleetSummary {
+    total: number
+    /** Machines failing, stale or with a warning. */
+    attention: number
+    /** Machines with a backup queued or running. */
+    running: number
+    /** Machines with something to judge: not idle. */
+    watched: number
+    /** Watched machines with a good backup in the last 24 hours. */
+    recent: number
+    /** The status the headline wears: the worst machine, or healthy. */
+    status: Status
+    /** The newest good backup across the fleet. */
+    lastSuccessAt: string | null
+}
+
+export function summarizeFleet(machines: MachineHealth[], now: number = Date.now()): FleetSummary {
+    let attention = 0, running = 0, watched = 0, recent = 0
+    let status: Status = 'healthy'
+    let lastSuccessAt: string | null = null
+    let lastMs = -Infinity
+    for (const m of machines) {
+        if (needsAttention(m.health)) attention++
+        if (m.health !== 'idle') watched++
+        if (m.policies.some((p) => p.running)) running++
+        if (RANK[m.health] < RANK[status]) status = m.health
+        if (m.last_success_at) {
+            const at = new Date(m.last_success_at).getTime()
+            if (m.health !== 'idle' && now - at <= DAY_MS) recent++
+            if (at > lastMs) { lastMs = at; lastSuccessAt = m.last_success_at }
+        }
+    }
+    if (!needsAttention(status)) status = watched > 0 ? 'healthy' : 'idle'
+    return { total: machines.length, attention, running, watched, recent, status, lastSuccessAt }
+}
+
+/** The one sentence on top of the dashboard. */
+export function fleetHeadline(s: FleetSummary): string {
+    const { t } = i18n.global
+    if (s.total === 0) return t('dashboard.fleet.headline.empty')
+    if (s.attention > 0) return t('dashboard.fleet.headline.attention', { n: s.attention, total: s.total }, s.attention)
+    if (s.watched === 0) return t('dashboard.fleet.headline.nothingYet')
+    if (s.recent === s.watched) return t('dashboard.fleet.headline.allRecent', { n: s.watched }, s.watched)
+    return t('dashboard.fleet.headline.allOnSchedule', { n: s.watched }, s.watched)
+}
+
+function spanSince(at: string | null | undefined, now: number): string {
+    return formatSpan(at ? (now - new Date(at).getTime()) / 1000 : null)
+}
+
+/**
+ * Why a policy is not healthy, in a few words: "Offsite S3 failing for 12
+ * days", "No good backup for 3 days". Null when healthy.
+ */
+export function policyReason(p: PolicyHealth, now: number = Date.now()): string | null {
+    const { t } = i18n.global
+    const failing = p.failing_destinations
+    switch (p.health) {
+        case 'failing':
+        case 'warning':
+            if (failing.length === 1) {
+                return t('dashboard.fleet.reason.destinationFailing', { name: failing[0]!.name, span: spanSince(failing[0]!.since, now) })
+            }
+            if (failing.length > 1) {
+                return t('dashboard.fleet.reason.destinationsFailing', { n: failing.length, span: spanSince(failing[0]!.since, now) })
+            }
+            return t('dashboard.fleet.reason.lastFailed')
+        case 'stale':
+            return p.last_success_at
+                ? t('dashboard.fleet.reason.noBackupFor', { span: spanSince(p.last_success_at, now) })
+                : t('dashboard.fleet.reason.noBackupYet')
+        case 'running':
+            return t('dashboard.fleet.reason.running')
+        case 'idle':
+            return p.enabled ? t('dashboard.fleet.reason.notRunYet') : t('dashboard.fleet.reason.disabled')
+        default:
+            return null
+    }
+}
+
+/**
+ * Why a machine is not healthy: the reason of its worst policy, naming it
+ * when it has several and counting the others that need attention too.
+ */
+export function machineReason(m: MachineHealth, now: number = Date.now()): string | null {
+    const { t } = i18n.global
+    if (m.health === 'healthy') return null
+    if (m.policies.length === 0) return t('dashboard.fleet.reason.noPolicies')
+    const worst = m.policies.find((p) => p.enabled && p.health === m.health) ?? m.policies[0]!
+    const reason = policyReason(worst, now)
+    if (!reason) return null
+    const others = needsAttention(m.health)
+        ? m.policies.filter((p) => p !== worst && p.enabled && needsAttention(p.health)).length
+        : 0
+    const named = m.policies.length > 1 ? t('dashboard.fleet.reason.ofPolicy', { policy: worst.name, reason }) : reason
+    return others > 0 ? t('dashboard.fleet.reason.andMore', { reason: named, n: others }, others) : named
+}
+
+export interface AttentionItem {
+    key: string
+    machine: MachineHealth
+    policy: PolicyHealth
+    status: Status
+    reason: string
+    /** When the trouble began, for a tooltip; null when unknown. */
+    since: string | null
+    /** The latest finished backup, to open; null when none finished. */
+    jobId: string | null
+    /** The one failing destination of a partial success, to open. */
+    destinationId: string | null
+}
+
+/** Every enabled policy that needs attention, worst first, oldest trouble first. */
+export function attentionItems(machines: MachineHealth[], now: number = Date.now()): AttentionItem[] {
+    const items: AttentionItem[] = []
+    for (const machine of machines) {
+        for (const policy of machine.policies) {
+            if (!policy.enabled || !needsAttention(policy.health)) continue
+            const failing = policy.failing_destinations
+            const since = policy.health === 'stale'
+                ? policy.last_success_at ?? policy.created_at
+                : failing[0]?.since ?? policy.last_job?.ended_at ?? null
+            items.push({
+                key: `${machine.agent_id}:${policy.policy_id}`,
+                machine,
+                policy,
+                status: policy.health,
+                reason: policyReason(policy, now) ?? '',
+                since,
+                jobId: policy.health === 'stale' ? null : policy.last_job?.id ?? null,
+                destinationId: policy.health === 'warning' && failing.length === 1 ? failing[0]!.destination_id : null,
+            })
+        }
+    }
+    const time = (s: string | null) => (s ? new Date(s).getTime() : Infinity)
+    return items.sort((a, b) => RANK[a.status] - RANK[b.status] || time(a.since) - time(b.since))
+}
+
+/** The status of one day of a sparkline: its worst outcome, null without backups. */
+export function dayStatus(day: HealthDay): Status | null {
+    if (day.failed - day.partial > 0) return 'failing'
+    if (day.partial > 0) return 'warning'
+    if (day.succeeded > 0) return 'healthy'
+    return null
+}
+
+/** Read-out of a sparkline: "Last 14 days: 12 good, 1 partial, 1 failed". */
+export function daysSummary(days: HealthDay[]): string {
+    const good = days.reduce((s, d) => s + d.succeeded, 0)
+    const partial = days.reduce((s, d) => s + d.partial, 0)
+    const failed = days.reduce((s, d) => s + d.failed, 0) - partial
+    return i18n.global.t('dashboard.fleet.sparkline', { days: days.length, good, partial, failed })
+}

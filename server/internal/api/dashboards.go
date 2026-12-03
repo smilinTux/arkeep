@@ -1,8 +1,13 @@
 package api
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
@@ -29,10 +34,13 @@ func NewDashboardHandler(repo repositories.DashboardRepository, logger *zap.Logg
 // -----------------------------------------------------------------------------
 
 // dayJobActivityResponse is the per-day job counts for the activity chart.
+// Partial counts the failed jobs that still succeeded on at least one
+// destination; it is part of Failed.
 type dayJobActivityResponse struct {
 	Date      string `json:"date"` // "YYYY-MM-DD"
 	Succeeded int64  `json:"succeeded"`
 	Failed    int64  `json:"failed"`
+	Partial   int64  `json:"partial"`
 }
 
 // daySizeActivityResponse is the per-day backed-up size for the size chart.
@@ -86,22 +94,7 @@ func (h *DashboardHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobActivity := make([]dayJobActivityResponse, len(stats.JobActivity))
-	for i, d := range stats.JobActivity {
-		jobActivity[i] = dayJobActivityResponse{
-			Date:      d.Date,
-			Succeeded: d.Succeeded,
-			Failed:    d.Failed,
-		}
-	}
-
-	sizeActivity := make([]daySizeActivityResponse, len(stats.SizeActivity))
-	for i, d := range stats.SizeActivity {
-		sizeActivity[i] = daySizeActivityResponse{
-			Date:      d.Date,
-			SizeBytes: d.SizeBytes,
-		}
-	}
+	jobActivity, sizeActivity := activityResponses(stats.JobActivity, stats.SizeActivity)
 
 	Ok(w, dashboardResponse{
 		AgentsTotal:        stats.AgentsTotal,
@@ -118,4 +111,267 @@ func (h *DashboardHandler) Get(w http.ResponseWriter, r *http.Request) {
 		JobActivity:        jobActivity,
 		SizeActivity:       sizeActivity,
 	})
+}
+
+// activityResponse is the payload of GET /api/v1/dashboard/activity.
+type activityResponse struct {
+	Days         int                       `json:"days"`
+	JobActivity  []dayJobActivityResponse  `json:"job_activity"`  // index 0 = oldest, last = today
+	SizeActivity []daySizeActivityResponse `json:"size_activity"` // same days as job_activity
+}
+
+// Activity handles GET /api/v1/dashboard/activity?days=N: job outcomes and
+// bytes added per UTC day over the last N days (default 7, at most
+// repositories.MaxActivityDays), for the dashboard charts and their range
+// toggle. It is read-only and open to every signed-in user, like the
+// dashboard itself.
+func (h *DashboardHandler) Activity(w http.ResponseWriter, r *http.Request) {
+	days := repositories.DefaultActivityDays
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > repositories.MaxActivityDays {
+			ErrBadRequest(w, fmt.Sprintf("days must be a whole number from 1 to %d", repositories.MaxActivityDays))
+			return
+		}
+		days = n
+	}
+
+	activity, err := h.repo.GetActivity(r.Context(), days)
+	if err != nil {
+		h.logger.Error("failed to compute dashboard activity", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	jobActivity, sizeActivity := activityResponses(activity.Jobs, activity.Size)
+	Ok(w, activityResponse{Days: days, JobActivity: jobActivity, SizeActivity: sizeActivity})
+}
+
+// activityResponses converts the repository's per-day rows to their JSON shape.
+func activityResponses(jobs []repositories.DayJobActivity, size []repositories.DaySizeActivity) ([]dayJobActivityResponse, []daySizeActivityResponse) {
+	jobActivity := make([]dayJobActivityResponse, len(jobs))
+	for i, d := range jobs {
+		jobActivity[i] = dayJobActivityResponse{
+			Date:      d.Date,
+			Succeeded: d.Succeeded,
+			Failed:    d.Failed,
+			Partial:   d.Partial,
+		}
+	}
+
+	sizeActivity := make([]daySizeActivityResponse, len(size))
+	for i, d := range size {
+		sizeActivity[i] = daySizeActivityResponse{
+			Date:      d.Date,
+			SizeBytes: d.SizeBytes,
+		}
+	}
+	return jobActivity, sizeActivity
+}
+
+// fleetHealthResponse is the payload of GET /api/v1/dashboard/health.
+type fleetHealthResponse struct {
+	GeneratedAt string                  `json:"generated_at"`
+	Days        int                     `json:"days"` // length of every machine's days
+	Machines    []machineHealthResponse `json:"machines"`
+}
+
+// machineHealthResponse is one agent: health is the worst of its enabled
+// policies ("failing", "stale", "warning", "running", "healthy", "idle").
+type machineHealthResponse struct {
+	AgentID       string                   `json:"agent_id"`
+	Name          string                   `json:"name"`
+	Online        bool                     `json:"online"`
+	LastSeenAt    *string                  `json:"last_seen_at"`
+	Health        string                   `json:"health"`
+	LastSuccessAt *string                  `json:"last_success_at"`
+	Days          []dayJobActivityResponse `json:"days"` // backups per UTC day, oldest first
+	Policies      []policyHealthResponse   `json:"policies"`
+}
+
+// policyHealthResponse is one policy, with the facts its health rests on.
+type policyHealthResponse struct {
+	PolicyID      string  `json:"policy_id"`
+	Name          string  `json:"name"`
+	Enabled       bool    `json:"enabled"`
+	Health        string  `json:"health"`
+	Running       bool    `json:"running"`
+	CreatedAt     string  `json:"created_at"`
+	LastSuccessAt *string `json:"last_success_at"`
+	// StaleAfterHours is how long it may go without a good backup, from its
+	// schedule; 0 when not watched.
+	StaleAfterHours     int                          `json:"stale_after_hours"`
+	LastJob             *healthJobResponse           `json:"last_job"`
+	FailingDestinations []failingDestinationResponse `json:"failing_destinations"`
+}
+
+type healthJobResponse struct {
+	ID      string  `json:"id"`
+	Status  string  `json:"status"`
+	Partial bool    `json:"partial"`
+	EndedAt *string `json:"ended_at"`
+}
+
+type failingDestinationResponse struct {
+	DestinationID string `json:"destination_id"`
+	Name          string `json:"name"`
+	Since         string `json:"since"` // end of the first failed run since its last success
+	Runs          int64  `json:"runs"`  // failed runs since then
+}
+
+// Health handles GET /api/v1/dashboard/health: per machine, whether its
+// backups are in good shape and why not, worst first, with HealthDays days
+// of outcomes for a sparkline. Read-only and open to every signed-in user,
+// like the rest of the dashboard.
+func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	health, err := h.repo.GetHealth(r.Context(), now, time.Local)
+	if err != nil {
+		h.logger.Error("failed to compute fleet health", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	resp := fleetHealthResponse{
+		GeneratedAt: now.Format(time.RFC3339),
+		Days:        repositories.HealthDays,
+		Machines:    make([]machineHealthResponse, len(health.Machines)),
+	}
+	for i, m := range health.Machines {
+		days, _ := activityResponses(m.Days, nil)
+		mr := machineHealthResponse{
+			AgentID:       m.AgentID.String(),
+			Name:          m.Name,
+			Online:        m.Online,
+			LastSeenAt:    rfc3339(m.LastSeenAt),
+			Health:        m.Health,
+			LastSuccessAt: rfc3339(m.LastSuccessAt),
+			Days:          days,
+			Policies:      make([]policyHealthResponse, len(m.Policies)),
+		}
+		for j, p := range m.Policies {
+			pr := policyHealthResponse{
+				PolicyID:            p.PolicyID.String(),
+				Name:                p.Name,
+				Enabled:             p.Enabled,
+				Health:              p.Health,
+				Running:             p.Running,
+				CreatedAt:           p.CreatedAt.UTC().Format(time.RFC3339),
+				LastSuccessAt:       rfc3339(p.LastSuccessAt),
+				StaleAfterHours:     int(p.StaleLimit / time.Hour),
+				FailingDestinations: make([]failingDestinationResponse, len(p.FailingDestinations)),
+			}
+			if p.LastJob != nil {
+				pr.LastJob = &healthJobResponse{
+					ID:      p.LastJob.ID.String(),
+					Status:  p.LastJob.Status,
+					Partial: p.LastJob.Partial,
+					EndedAt: rfc3339(p.LastJob.EndedAt),
+				}
+			}
+			for k, f := range p.FailingDestinations {
+				pr.FailingDestinations[k] = failingDestinationResponse{
+					DestinationID: f.DestinationID.String(),
+					Name:          f.Name,
+					Since:         f.Since.UTC().Format(time.RFC3339),
+					Runs:          f.Runs,
+				}
+			}
+			mr.Policies[j] = pr
+		}
+		resp.Machines[i] = mr
+	}
+	Ok(w, resp)
+}
+
+// rfc3339 formats an optional time in UTC, nil staying nil.
+func rfc3339(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
+}
+
+// calendarDayResponse is one UTC day of the backup calendar. Partial is part
+// of Failed; Missed counts policies whose schedule fired without a backup.
+type calendarDayResponse struct {
+	Date      string `json:"date"`
+	Succeeded int64  `json:"succeeded"`
+	Failed    int64  `json:"failed"`
+	Partial   int64  `json:"partial"`
+	Running   int64  `json:"running"`
+	Missed    int64  `json:"missed"`
+	Bytes     int64  `json:"bytes"`
+}
+
+// calendarResponse is the payload of GET /api/v1/dashboard/calendar.
+type calendarResponse struct {
+	Days  int                   `json:"days"`
+	Since *string               `json:"since"` // when the scope began, RFC 3339
+	Items []calendarDayResponse `json:"items"` // oldest first, the last one today
+}
+
+// Calendar handles GET /api/v1/dashboard/calendar?days=N and at most one of
+// agent_id, policy_id or destination_id: backups per UTC day over the last N
+// days (default 365, at most repositories.MaxCalendarDays) for the fleet or
+// that object, with the scheduled runs that never happened. Read-only and
+// open to every signed-in user, like the rest of the dashboard.
+func (h *DashboardHandler) Calendar(w http.ResponseWriter, r *http.Request) {
+	days := 365
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > repositories.MaxCalendarDays {
+			ErrBadRequest(w, fmt.Sprintf("days must be a whole number from 1 to %d", repositories.MaxCalendarDays))
+			return
+		}
+		days = n
+	}
+
+	var scope repositories.CalendarScope
+	set := 0
+	for _, f := range []struct {
+		param string
+		dst   **uuid.UUID
+	}{
+		{"agent_id", &scope.AgentID},
+		{"policy_id", &scope.PolicyID},
+		{"destination_id", &scope.DestinationID},
+	} {
+		v := r.URL.Query().Get(f.param)
+		if v == "" {
+			continue
+		}
+		id, err := parseUUIDString(v)
+		if err != nil {
+			ErrBadRequest(w, "invalid "+f.param+": must be a valid UUID")
+			return
+		}
+		*f.dst = &id
+		set++
+	}
+	if set > 1 {
+		ErrBadRequest(w, "give at most one of agent_id, policy_id and destination_id")
+		return
+	}
+
+	cal, err := h.repo.GetCalendar(r.Context(), scope, days, time.Now().UTC(), time.Local)
+	if errors.Is(err, repositories.ErrNotFound) {
+		ErrNotFound(w)
+		return
+	}
+	if err != nil {
+		h.logger.Error("failed to compute backup calendar", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	resp := calendarResponse{Days: days, Since: rfc3339(cal.Since), Items: make([]calendarDayResponse, len(cal.Days))}
+	for i, d := range cal.Days {
+		resp.Items[i] = calendarDayResponse{
+			Date: d.Date, Succeeded: d.Succeeded, Failed: d.Failed, Partial: d.Partial,
+			Running: d.Running, Missed: d.Missed, Bytes: d.Bytes,
+		}
+	}
+	Ok(w, resp)
 }

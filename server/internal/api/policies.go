@@ -111,19 +111,31 @@ const recentJobsPerPolicy = 5
 
 // policyRecentJobResponse is a compact view of one of a policy's recent
 // backup jobs: enough to show its outcome and link to it.
+// Partial is true for a failed run that still succeeded on at least one
+// destination (see jobResponse).
 type policyRecentJobResponse struct {
-	ID        string  `json:"id"`
-	Status    string  `json:"status"`
-	CreatedAt string  `json:"created_at"`
-	StartedAt *string `json:"started_at"`
-	EndedAt   *string `json:"ended_at"`
+	ID                 string                      `json:"id"`
+	Status             string                      `json:"status"`
+	CreatedAt          string                      `json:"created_at"`
+	StartedAt          *string                     `json:"started_at"`
+	EndedAt            *string                     `json:"ended_at"`
+	DestinationResults *destinationResultsResponse `json:"destination_results,omitempty"`
+	Partial            bool                        `json:"partial"`
 }
 
-func recentJobToResponse(j *db.Job) policyRecentJobResponse {
+func recentJobToResponse(j *db.Job, results repositories.DestinationResults) policyRecentJobResponse {
 	resp := policyRecentJobResponse{
 		ID:        j.ID.String(),
 		Status:    j.Status,
 		CreatedAt: j.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if results.Total > 0 {
+		resp.DestinationResults = &destinationResultsResponse{
+			Total:     results.Total,
+			Succeeded: results.Succeeded,
+			Failed:    results.Failed,
+		}
+		resp.Partial = results.Partial(j.Status)
 	}
 	if j.StartedAt != nil {
 		s := j.StartedAt.UTC().Format(time.RFC3339)
@@ -261,13 +273,27 @@ func (h *PolicyHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Their destination counts tell a partial success from a failure.
+	var recentIDs []uuid.UUID
+	for _, jobs := range recentJobs {
+		for k := range jobs {
+			recentIDs = append(recentIDs, jobs[k].ID)
+		}
+	}
+	recentResults, err := h.jobRepo.CountDestinationResults(r.Context(), recentIDs)
+	if err != nil {
+		h.logger.Error("failed to count recent policy job results", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
 	items := make([]policyResponse, len(policies))
 	for i := range policies {
 		items[i] = policyToResponse(&policies[i], nil, agentNameByID[policies[i].AgentID.String()]).forReader(r)
 		jobs := recentJobs[policies[i].ID]
 		items[i].RecentJobs = make([]policyRecentJobResponse, len(jobs))
 		for k := range jobs {
-			items[i].RecentJobs[k] = recentJobToResponse(&jobs[k])
+			items[i].RecentJobs[k] = recentJobToResponse(&jobs[k], recentResults[jobs[k].ID])
 		}
 	}
 
