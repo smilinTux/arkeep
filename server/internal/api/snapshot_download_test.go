@@ -15,14 +15,17 @@ import (
 )
 
 // fakeAgentStream is the StreamJobs stream of an in-process agent that answers
-// browse requests with entries and download requests with chunks, without
-// gRPC or restic.
+// browse requests with entries, download requests with chunks and destination
+// probes with probeResult, without gRPC or restic.
 type fakeAgentStream struct {
 	grpc.ServerStream
 	mgr     *agentmanager.Manager
 	agentID string
 	entries []*proto.SnapshotFileEntry
 	chunks  []*proto.SnapshotDownloadChunk
+	// probeResult and probeErr answer destination probes.
+	probeResult []byte
+	probeErr    string
 
 	mu   sync.Mutex
 	sent []*proto.JobAssignment
@@ -42,6 +45,8 @@ func (f *fakeAgentStream) Send(a *proto.JobAssignment) error {
 	switch a.Type {
 	case proto.JobType_JOB_TYPE_LIST_SNAPSHOT_FILES:
 		go f.mgr.DeliverSnapshotBrowse(&proto.SnapshotBrowseReport{AgentId: f.agentID, CorrelationId: a.JobId, Entries: f.entries})
+	case proto.JobType_JOB_TYPE_PROBE_DESTINATION:
+		go f.mgr.DeliverDestinationProbe(&proto.DestinationProbeReport{AgentId: f.agentID, CorrelationId: a.JobId, Result: f.probeResult, Error: f.probeErr})
 	case proto.JobType_JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE:
 		chunks := f.chunks
 		recv := func() (*proto.SnapshotDownloadChunk, error) {

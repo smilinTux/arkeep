@@ -128,6 +128,10 @@ type destinationResponse struct {
 	// RepairAvailable reports that the maintenance agent can run repairs: it
 	// reported the repair capability at its last registration.
 	RepairAvailable bool `json:"repair_available"`
+
+	// ProbeResults is the latest capability probe of each credential role
+	// ("backup", "maintenance"), empty until the first "Test destination".
+	ProbeResults map[string]destinationProbeRecord `json:"probe_results"`
 }
 
 // destinationMaintenanceResponse describes a destination in maintenance. No
@@ -224,6 +228,7 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		LastCheckStatus:      d.LastCheckStatus,
 		PolicyCount:          policyCount,
 		Locks:                make([]destinationLockResponse, 0, len(locks)),
+		ProbeResults:         decodeProbeResults(d.ProbeResults),
 	}
 	if d.LastCheckAt != nil {
 		resp.LastCheckAt = d.LastCheckAt.UTC().Format(time.RFC3339)

@@ -880,6 +880,50 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 }
 
+// TestSQLiteMigration_DestinationProbeResults checks that 000059 adds
+// destinations.probe_results, empty for existing destinations, and that its
+// down migration drops it again.
+func TestSQLiteMigration_DestinationProbeResults(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/probe.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000059: %v", err)
+	}
+	if gdb.Migrator().HasColumn(&Destination{}, "probe_results") {
+		t.Fatal("down migration kept destinations.probe_results")
+	}
+	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
+	if err := gdb.Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.ProbeResults != "" {
+		t.Errorf("existing destination ProbeResults = %q, want empty", got.ProbeResults)
+	}
+}
+
 // TestSQLitePragmasSurviveReconnect checks that foreign_keys and secure_delete
 // are on for every connection, not only the first: database/sql replaces a
 // connection whose query its context interrupted, and the replacement used to
