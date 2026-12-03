@@ -157,9 +157,9 @@ func (r RepositoryShrunk) payload() map[string]any {
 // size that no Arkeep retention sweep or repair explains.
 func (s *NotificationService) NotifyRepositoryShrunk(ctx context.Context, r RepositoryShrunk) error {
 	name := sanitizeHeader(r.Destination.Name)
-	body := fmt.Sprintf("The repository of destination \"%s\" shrank by %d%%, from %d to %d bytes, since %s, "+
+	body := fmt.Sprintf("The repository of destination \"%s\" shrank by %d%%, from %s to %s, since %s, "+
 		"without an Arkeep retention sweep or repair in between.%s",
-		name, r.dropPercent(), r.PreviousBytes, r.Bytes, r.PreviousAt.UTC().Format(time.RFC3339),
+		name, r.dropPercent(), formatEmailBytes(r.PreviousBytes), formatEmailBytes(r.Bytes), r.PreviousAt.UTC().Format(time.RFC3339),
 		r.Destination.heldSentence())
 	return s.notify(ctx, event{
 		notifType: EventRepositoryShrunk,
