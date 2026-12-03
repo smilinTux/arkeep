@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import AppSidebar from "@/components/shared/AppSidebar.vue"
+import CommandPalette from "@/components/shared/CommandPalette.vue"
+import CommandPaletteTrigger from "@/components/shared/CommandPaletteTrigger.vue"
 import NotificationBell from "@/components/shared/NotificationBell.vue"
+import ShortcutsDialog from "@/components/shared/ShortcutsDialog.vue"
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -19,6 +22,7 @@ import { computed } from "vue"
 import { useRoute } from "vue-router"
 import { useI18n } from "vue-i18n"
 import { useAuthStore } from "@/stores/auth"
+import { useAppShortcuts } from "@/composables/useShortcuts"
 
 type Crumb = {
     label: string
@@ -30,7 +34,8 @@ const { t } = useI18n()
 // In-app notifications are created for administrators only: the read-only
 // user role would only ever see an empty bell.
 const auth = useAuthStore()
-
+// Ctrl+K, "?" and the "g" navigation sequences, everywhere in the app.
+useAppShortcuts()
 
 const breadcrumbs = computed<Crumb[]>(() => {
     return route.matched
@@ -61,7 +66,7 @@ const breadcrumbs = computed<Crumb[]>(() => {
             <header class="flex items-center h-16 gap-2 shrink-0 border-b px-4">
                 <SidebarTrigger class="-ml-1" :aria-label="t('common.toggleSidebar')" />
                 <Separator orientation="vertical" class="mr-2 data-[orientation=vertical]:h-4" />
-                <Breadcrumb>
+                <Breadcrumb class="min-w-0">
                     <BreadcrumbList>
                         <template v-for="(c, i) in breadcrumbs" :key="i">
                             <BreadcrumbItem>
@@ -81,13 +86,16 @@ const breadcrumbs = computed<Crumb[]>(() => {
                         </template>
                     </BreadcrumbList>
                 </Breadcrumb>
-                <div v-if="auth.isAdmin" class="ml-auto">
-                    <NotificationBell />
+                <div class="ml-auto flex items-center gap-2">
+                    <CommandPaletteTrigger />
+                    <NotificationBell v-if="auth.isAdmin" />
                 </div>
             </header>
             <div id="main-content" class="flex-1 overflow-y-auto">
                 <RouterView />
             </div>
         </SidebarInset>
+        <CommandPalette />
+        <ShortcutsDialog />
     </SidebarProvider>
 </template>
