@@ -9,3 +9,9 @@ package executor
 func secureRestoreTarget(string) error {
 	return nil
 }
+
+// checkRestoreTarget is the preview's check of secureRestoreTarget: nothing
+// to check on Windows yet.
+func checkRestoreTarget(string) error {
+	return nil
+}

@@ -98,6 +98,11 @@ service AgentService {
   // calls this RPC when the listing succeeded, so the server can never mistake
   // "could not list" for "the repository is empty".
   rpc ReportSnapshotReconcile(SnapshotReconcileReport) returns (SnapshotReconcileResponse);
+
+  // ReportSnapshotQuery is called by the agent in response to a
+  // JOB_TYPE_SNAPSHOT_QUERY assignment, with the answer as JSON. The server
+  // correlates it to the waiting REST request via the correlation_id.
+  rpc ReportSnapshotQuery(SnapshotQueryReport) returns (SnapshotQueryResponse);
 }
 
 // ─── Register ────────────────────────────────────────────────────────────────
@@ -256,6 +261,13 @@ enum JobType {
   // maintenance agent while the destination is in maintenance. An agent that
   // does not know this type rejects it as unsupported.
   JOB_TYPE_REPAIR = 10;
+  // JOB_TYPE_SNAPSHOT_QUERY is a synthetic, non-persisted job type used to ask
+  // the agent a read-only question about a snapshot that a REST request waits
+  // for, such as what a restore would change (restic restore --dry-run). The
+  // payload is JSON with an "op" naming the question; the job_id carries a
+  // correlation_id and the agent answers via ReportSnapshotQuery. An agent that
+  // does not know an op answers with an error.
+  JOB_TYPE_SNAPSHOT_QUERY = 11;
 }
 
 // ─── ReportJobStatus ─────────────────────────────────────────────────────────
@@ -479,6 +491,25 @@ message SnapshotBrowseReport {
 
 // SnapshotBrowseResponse acknowledges receipt of the snapshot browse report.
 message SnapshotBrowseResponse {
+  bool ok = 1;
+}
+
+// ─── ReportSnapshotQuery ─────────────────────────────────────────────────────
+
+// SnapshotQueryReport is the agent's answer to a JOB_TYPE_SNAPSHOT_QUERY.
+message SnapshotQueryReport {
+  // agent_id identifies the reporting agent.
+  string agent_id       = 1;
+  // correlation_id echoes the job_id from the JobAssignment.
+  string correlation_id = 2;
+  // result is the answer as JSON; its shape depends on the query's op.
+  bytes result          = 3;
+  // error is set when the query failed. Empty string means success.
+  string error          = 4;
+}
+
+// SnapshotQueryResponse acknowledges receipt of the snapshot query report.
+message SnapshotQueryResponse {
   bool ok = 1;
 }
 

@@ -644,6 +644,14 @@ func (m *Manager) jobStreamLoop(ctx context.Context, client proto.AgentServiceCl
 			continue
 		}
 
+		// SNAPSHOT_QUERY is a synthetic request for a read-only answer about a
+		// snapshot (a restore preview), returned via ReportSnapshotQuery
+		// without creating a job.
+		if assignment.Type == proto.JobType_JOB_TYPE_SNAPSHOT_QUERY {
+			go m.handleSnapshotQueryRequest(assignment.JobId, agentID, assignment.Payload)
+			continue
+		}
+
 		// CANCEL tells the executor to abort the running or queued job.
 		if assignment.Type == proto.JobType_JOB_TYPE_CANCEL {
 			m.exec.Cancel(assignment.JobId)
@@ -816,6 +824,72 @@ func (m *Manager) handleSnapshotBrowseRequest(correlationID, agentID string, pay
 			zap.String("correlation_id", correlationID),
 			zap.Error(err),
 		)
+	}
+}
+
+// snapshotQueryPayload is the JSON body sent by the server inside a
+// JOB_TYPE_SNAPSHOT_QUERY JobAssignment. Op names the question; the field of
+// the same name carries its input.
+type snapshotQueryPayload struct {
+	Op string `json:"op"`
+	// RestorePreview is a restore job payload, for op "restore_preview".
+	RestorePreview json.RawMessage `json:"restore_preview,omitempty"`
+}
+
+// restorePreviewSample caps the files a restore preview lists per action.
+const restorePreviewSample = 50
+
+// handleSnapshotQueryRequest answers a snapshot query and reports the answer
+// as JSON via ReportSnapshotQuery. Runs in its own goroutine so it does not
+// block the job stream loop. An op this agent does not know is answered with
+// an error, so a newer server gets a clear message from an older agent.
+func (m *Manager) handleSnapshotQueryRequest(correlationID, agentID string, payload []byte) {
+	m.mu.RLock()
+	client := m.client
+	ctx := m.sessionCtx
+	m.mu.RUnlock()
+
+	if client == nil {
+		m.logger.Warn("handleSnapshotQueryRequest: no active client, cannot respond",
+			zap.String("correlation_id", correlationID),
+		)
+		return
+	}
+
+	report := &proto.SnapshotQueryReport{AgentId: agentID, CorrelationId: correlationID}
+	result, err := m.answerSnapshotQuery(ctx, payload)
+	if err != nil {
+		report.Error = err.Error()
+	} else {
+		report.Result = result
+	}
+
+	if _, err := client.ReportSnapshotQuery(ctx, report); err != nil {
+		m.logger.Warn("handleSnapshotQueryRequest: ReportSnapshotQuery RPC failed",
+			zap.String("correlation_id", correlationID),
+			zap.Error(err),
+		)
+	}
+}
+
+// answerSnapshotQuery runs the query in payload and returns its answer as JSON.
+func (m *Manager) answerSnapshotQuery(ctx context.Context, payload []byte) ([]byte, error) {
+	var q snapshotQueryPayload
+	if err := json.Unmarshal(payload, &q); err != nil {
+		return nil, fmt.Errorf("failed to parse snapshot query: %w", err)
+	}
+	switch q.Op {
+	case "restore_preview":
+		if m.exec == nil {
+			return nil, errors.New("restic is unavailable on this agent")
+		}
+		preview, err := m.exec.PreviewRestore(ctx, q.RestorePreview, restorePreviewSample)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(preview)
+	default:
+		return nil, fmt.Errorf("this agent does not support the snapshot query %q: update the agent", q.Op)
 	}
 }
 

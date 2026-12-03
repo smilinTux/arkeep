@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -40,7 +41,7 @@ func backedUp(t *testing.T) (w *restic.Wrapper, dest restic.Destination, src, sn
 func TestRestore_ToFolder_WholeSnapshot(t *testing.T) {
 	w, dest, src, id, want := backedUp(t)
 	target := t.TempDir()
-	if err := w.Restore(context.Background(), dest, id, target, nil, nil, ""); err != nil {
+	if _, err := w.Restore(context.Background(), dest, id, target, nil, nil, "", restic.RestoreOptions{}); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	restictest.AssertTreeMatches(t, want, filepath.Join(target, src))
@@ -49,7 +50,7 @@ func TestRestore_ToFolder_WholeSnapshot(t *testing.T) {
 func TestRestore_ToFolder_Latest(t *testing.T) {
 	w, dest, src, _, want := backedUp(t)
 	target := t.TempDir()
-	if err := w.Restore(context.Background(), dest, "latest", target, nil, nil, ""); err != nil {
+	if _, err := w.Restore(context.Background(), dest, "latest", target, nil, nil, "", restic.RestoreOptions{}); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	restictest.AssertTreeMatches(t, want, filepath.Join(target, src))
@@ -74,7 +75,7 @@ func TestRestore_ToFolder_IncludeFromLs(t *testing.T) {
 	}
 
 	target := t.TempDir()
-	if err := w.Restore(ctx, dest, id, target, []string{include}, nil, ""); err != nil {
+	if _, err := w.Restore(ctx, dest, id, target, []string{include}, nil, "", restic.RestoreOptions{}); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 
@@ -99,7 +100,7 @@ func TestRestore_ToFolder_IncludeFromLs(t *testing.T) {
 func TestRestore_InPlace(t *testing.T) {
 	w, dest, src, id, want := backedUp(t)
 	restictest.DamageTree(t, src)
-	if err := w.Restore(context.Background(), dest, id, "/", nil, nil, ""); err != nil {
+	if _, err := w.Restore(context.Background(), dest, id, "/", nil, nil, "", restic.RestoreOptions{}); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 	restictest.AssertTreeMatches(t, want, src, "extra.txt")
@@ -107,9 +108,91 @@ func TestRestore_InPlace(t *testing.T) {
 
 func TestRestore_IncludeMatchesNothing(t *testing.T) {
 	w, dest, src, id, _ := backedUp(t)
-	err := w.Restore(context.Background(), dest, id, t.TempDir(), []string{src + "/does-not-exist"}, nil, "")
+	_, err := w.Restore(context.Background(), dest, id, t.TempDir(), []string{src + "/does-not-exist"}, nil, "", restic.RestoreOptions{})
 	if !errors.Is(err, restic.ErrNothingRestored) {
 		t.Fatalf("restore error = %v, want ErrNothingRestored", err)
+	}
+}
+
+func TestRestore_ReturnsSummary(t *testing.T) {
+	w, dest, _, id, want := backedUp(t)
+	sum, err := w.Restore(context.Background(), dest, id, t.TempDir(), nil, nil, "", restic.RestoreOptions{Verify: true})
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if sum.TotalFiles < uint64(len(want)) || sum.BytesRestored == 0 {
+		t.Errorf("summary = %+v, want at least %d files and some bytes", sum, len(want))
+	}
+}
+
+// TestPreviewRestore_InPlace damages the source, then previews an in-place
+// restore with --overwrite if-changed --delete: the damaged file is updated,
+// the extra file deleted, the rest unchanged, and nothing is written.
+func TestPreviewRestore_InPlace(t *testing.T) {
+	w, dest, src, id, _ := backedUp(t)
+	restictest.DamageTree(t, src)
+	before := restictest.Capture(t, src)
+
+	opts := restic.RestoreOptions{Overwrite: "if-changed", Delete: true}
+	p, err := w.PreviewRestore(context.Background(), dest, id, "/", []string{src}, nil, "", opts, 50)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if p.Files["deleted"] != 1 {
+		t.Errorf("deleted files = %d, want 1 (extra.txt): %+v", p.Files["deleted"], p.Items)
+	}
+	if p.Files["updated"]+p.Files["restored"] == 0 {
+		t.Errorf("no file would be written back: %+v", p.Files)
+	}
+	if p.Files["unchanged"] == 0 {
+		t.Errorf("no file is unchanged: %+v", p.Files)
+	}
+	for _, it := range p.Items {
+		if !strings.HasPrefix(it.Path, src+"/") {
+			t.Errorf("item %q is outside the restored folder %q", it.Path, src)
+		}
+	}
+	if p.Summary.TotalFiles == 0 {
+		t.Errorf("summary = %+v, want counts", p.Summary)
+	}
+	after := restictest.Capture(t, src)
+	if len(after) != len(before) {
+		t.Errorf("the dry run changed the source: %d entries before, %d after", len(before), len(after))
+	}
+}
+
+func TestPreviewRestore_ToNewFolder(t *testing.T) {
+	w, dest, _, id, want := backedUp(t)
+	target := filepath.Join(t.TempDir(), "not-created")
+	p, err := w.PreviewRestore(context.Background(), dest, id, target, nil, nil, "", restic.RestoreOptions{}, 2)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	files := 0
+	for _, e := range want {
+		if e.Type == "file" {
+			files++
+		}
+	}
+	if got := p.Files["restored"]; got < uint64(files) {
+		t.Errorf("restored files = %d, want at least the %d fixture files", got, files)
+	}
+	if len(p.Items) != 2 || !p.Truncated {
+		t.Errorf("items = %d (truncated %v), want 2 and truncated", len(p.Items), p.Truncated)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the dry run created the target folder: %v", err)
+	}
+}
+
+func TestPreviewRestore_MatchesNothing(t *testing.T) {
+	w, dest, src, id, _ := backedUp(t)
+	p, err := w.PreviewRestore(context.Background(), dest, id, t.TempDir(), []string{src + "/does-not-exist"}, nil, "", restic.RestoreOptions{}, 50)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if len(p.Items) != 0 || p.Summary.TotalFiles != 0 {
+		t.Errorf("preview = %+v, want nothing", p)
 	}
 }
 

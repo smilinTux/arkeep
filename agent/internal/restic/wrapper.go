@@ -869,9 +869,143 @@ func (r *retryWatcher) checkLine(line string) {
 // lchown errors are propagated as-is.
 // On SELinux hosts the removal of a security label is always tolerated (issue
 // #424, see isSELinuxLabelRemoval).
-func (w *Wrapper) Restore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string) error {
-	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, runtime.GOOS)
-	return w.runRestoreJSON(ctx, dest, args, hostRoot)
+//
+// opts sets how files already at the target are treated (see RestoreOptions).
+// The returned summary is restic's count of what it wrote, skipped and deleted.
+func (w *Wrapper) Restore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string, opts RestoreOptions) (RestoreSummary, error) {
+	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, opts, runtime.GOOS)
+	return w.runRestoreJSON(ctx, dest, args, hostRoot, nil)
+}
+
+// RestoreOptions are the restic restore flags a restore may set. The zero
+// value is restic's default: overwrite every existing file, delete nothing,
+// verify nothing.
+type RestoreOptions struct {
+	// Overwrite is restic's --overwrite mode, one of OverwriteModes. Empty
+	// keeps restic's default ("always").
+	Overwrite string `json:"overwrite,omitempty"`
+	// Delete removes files from the restored folders that the snapshot does
+	// not hold, so they match the snapshot exactly (--delete).
+	Delete bool `json:"delete,omitempty"`
+	// Verify reads every restored file back and checks its content (--verify).
+	Verify bool `json:"verify,omitempty"`
+}
+
+// OverwriteModes lists the values RestoreOptions.Overwrite accepts.
+var OverwriteModes = []string{"always", "if-changed", "if-newer", "never"}
+
+// RestoreSummary is restic's closing count of a restore. restic counts
+// directories as files in FilesRestored.
+type RestoreSummary struct {
+	TotalFiles    uint64 `json:"total_files"`
+	FilesRestored uint64 `json:"files_restored"`
+	FilesSkipped  uint64 `json:"files_skipped"`
+	FilesDeleted  uint64 `json:"files_deleted"`
+	TotalBytes    uint64 `json:"total_bytes"`
+	BytesRestored uint64 `json:"bytes_restored"`
+	BytesSkipped  uint64 `json:"bytes_skipped"`
+}
+
+// RestorePreviewItem is one file a restore would touch.
+type RestorePreviewItem struct {
+	// Action is what the restore would do with the file: "restored" (new),
+	// "updated" (overwritten), "unchanged" (left as it is) or "deleted".
+	Action string `json:"action"`
+	// Path is the file's path in the snapshot.
+	Path string `json:"path"`
+	Size uint64 `json:"size"`
+}
+
+// RestorePreview is what a restore would do, read from restic restore --dry-run.
+type RestorePreview struct {
+	Summary RestoreSummary `json:"summary"`
+	// Files counts the files (not directories) per action.
+	Files map[string]uint64 `json:"files"`
+	// Bytes sums the size of those files per action.
+	Bytes map[string]uint64 `json:"bytes"`
+	// Items lists up to the sample limit of files per action, in restic's order.
+	Items []RestorePreviewItem `json:"items"`
+	// Truncated is set when an action had more files than Items lists.
+	Truncated bool `json:"truncated"`
+}
+
+// PreviewRestore runs the restore as restic restore --dry-run -vv and reports
+// what it would do. Nothing is written, not even the target folder. sample
+// caps the files listed per action. A selection that matches nothing is not
+// an error here: the preview counts nothing.
+func (w *Wrapper) PreviewRestore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string, opts RestoreOptions, sample int) (RestorePreview, error) {
+	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, opts, runtime.GOOS)
+	// --no-lock: a dry run only reads the repository, like ls.
+	args = append([]string{args[0], "--dry-run", "-vv", "--no-lock"}, args[1:]...)
+	c := newPreviewCollector(sample)
+	summary, err := w.runRestoreJSON(ctx, dest, args, hostRoot, c.add)
+	if err != nil && !errors.Is(err, ErrNothingRestored) {
+		return RestorePreview{}, err
+	}
+	out := c.result()
+	out.Summary = summary
+	return out, nil
+}
+
+// previewCollector turns the verbose_status lines of a dry run into a
+// RestorePreview. restic reports a directory after its contents, so an item
+// that is the parent of one already seen is a directory and is not counted.
+// An empty directory has no contents and counts as an empty file.
+type previewCollector struct {
+	sample    int
+	parents   map[string]struct{}
+	perAction map[string]int
+	out       RestorePreview
+}
+
+func newPreviewCollector(sample int) *previewCollector {
+	return &previewCollector{
+		sample:    sample,
+		parents:   map[string]struct{}{},
+		perAction: map[string]int{},
+		out:       RestorePreview{Files: map[string]uint64{}, Bytes: map[string]uint64{}, Items: []RestorePreviewItem{}},
+	}
+}
+
+func (c *previewCollector) add(line []byte) {
+	var ev struct {
+		MessageType string `json:"message_type"`
+		Action      string `json:"action"`
+		Item        string `json:"item"`
+		Size        uint64 `json:"size"`
+	}
+	if json.Unmarshal(line, &ev) != nil || ev.MessageType != "verbose_status" || ev.Item == "" {
+		return
+	}
+	if _, isDir := c.parents[ev.Item]; isDir {
+		return
+	}
+	for dir := parentPath(ev.Item); dir != ""; dir = parentPath(dir) {
+		if _, seen := c.parents[dir]; seen {
+			break
+		}
+		c.parents[dir] = struct{}{}
+	}
+	c.out.Files[ev.Action]++
+	c.out.Bytes[ev.Action] += ev.Size
+	if c.perAction[ev.Action] < c.sample {
+		c.perAction[ev.Action]++
+		c.out.Items = append(c.out.Items, RestorePreviewItem{Action: ev.Action, Path: ev.Item, Size: ev.Size})
+	} else {
+		c.out.Truncated = true
+	}
+}
+
+func (c *previewCollector) result() RestorePreview { return c.out }
+
+// parentPath returns the folder holding p, a snapshot path such as "/a/b" or
+// `C:\a\b`, or "" when p is at the root.
+func parentPath(p string) string {
+	i := strings.LastIndexAny(p, `/\`)
+	if i <= 0 {
+		return ""
+	}
+	return p[:i]
 }
 
 // escapeGlob escapes the glob pattern characters in p, a literal path, so
@@ -907,10 +1041,21 @@ func escapeGlob(p, goos string) string {
 // SELinux), which SELinux always refuses. An in-place restore keeps restoring
 // the labels saved in the snapshot. goos is a parameter so the function can
 // be tested without cross-compiling.
-func buildRestoreArgs(snapshotID, targetDir string, includePaths []string, excludePaths []string, goos string) []string {
+//
+// opts adds --overwrite, --delete and --verify when set.
+func buildRestoreArgs(snapshotID, targetDir string, includePaths []string, excludePaths []string, opts RestoreOptions, goos string) []string {
 	args := []string{"restore", "--target", targetDir, "--json"}
 	if goos == "linux" && targetDir != "/" {
 		args = append(args, "--exclude-xattr", "security.selinux")
+	}
+	if opts.Overwrite != "" {
+		args = append(args, "--overwrite", opts.Overwrite)
+	}
+	if opts.Delete {
+		args = append(args, "--delete")
+	}
+	if opts.Verify {
+		args = append(args, "--verify")
 	}
 	for _, p := range includePaths {
 		args = append(args, "--include", escapeGlob(p, goos))
@@ -1119,8 +1264,12 @@ func parseResticStats(r io.Reader) (StatsResult, bool, error) {
 // with a bind-mounted host filesystem); SELinux label removals are tolerated
 // everywhere (see isOnlyToleratedRestoreErrors). Any other error is propagated
 // unchanged.
-func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []string, hostRoot string) error {
-	return w.withLockRetry(ctx, dest, func() error {
+//
+// It returns restic's closing summary. onLine, when set, sees every stdout line.
+func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []string, hostRoot string, onLine func([]byte)) (RestoreSummary, error) {
+	var summary RestoreSummary
+	err := w.withLockRetry(ctx, dest, func() error {
+		summary = RestoreSummary{}
 		cmd := w.buildCmd(ctx, dest, args)
 
 		stdout, err := cmd.StdoutPipe()
@@ -1139,9 +1288,17 @@ func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []s
 		// summary is kept, to tell whether anything matched.
 		var empty bool
 		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for scanner.Scan() {
-			if e, ok := emptyRestoreSummary(scanner.Bytes()); ok {
-				empty = e
+			line := scanner.Bytes()
+			if s, ok := parseRestoreSummary(line); ok {
+				// total_files counts every restored entry, directories
+				// included, so it is zero only when the selection matched
+				// nothing; restic leaves it out of the JSON then.
+				summary, empty = s, s.TotalFiles == 0
+			}
+			if onLine != nil {
+				onLine(line)
 			}
 		}
 		if err := scanner.Err(); err != nil {
@@ -1161,6 +1318,20 @@ func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []s
 		}
 		return nil
 	})
+	return summary, err
+}
+
+// parseRestoreSummary parses one line of `restic restore --json` output and
+// reports whether it is the closing summary.
+func parseRestoreSummary(line []byte) (RestoreSummary, bool) {
+	var ev struct {
+		MessageType string `json:"message_type"`
+		RestoreSummary
+	}
+	if json.Unmarshal(line, &ev) != nil || ev.MessageType != "summary" {
+		return RestoreSummary{}, false
+	}
+	return ev.RestoreSummary, true
 }
 
 // ErrNothingRestored is returned when restic restore succeeded but matched
@@ -1168,22 +1339,6 @@ func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []s
 // does not contain. restic exits 0 in that case, so without this check the
 // job would succeed without writing a single file.
 var ErrNothingRestored = errors.New("restic: nothing in the snapshot matched the files to restore")
-
-// emptyRestoreSummary reports, for one line of `restic restore --json` output,
-// whether it is the summary (ok) and whether that summary counts no entries
-// (empty). total_files counts every restored entry, directories included, so
-// it is zero only when the selection matched nothing; restic leaves it out of
-// the JSON then.
-func emptyRestoreSummary(line []byte) (empty, ok bool) {
-	var ev struct {
-		MessageType string `json:"message_type"`
-		TotalFiles  uint64 `json:"total_files"`
-	}
-	if json.Unmarshal(line, &ev) != nil || ev.MessageType != "summary" {
-		return false, false
-	}
-	return ev.TotalFiles == 0, true
-}
 
 // isOnlyToleratedRestoreErrors returns true when every error restic
 // encountered left the file data intact and is one of:

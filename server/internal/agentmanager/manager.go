@@ -119,6 +119,12 @@ type SnapshotBrowseResult struct {
 	Err     string // non-empty when the agent reported an error
 }
 
+// SnapshotQueryResult carries the outcome of a JOB_TYPE_SNAPSHOT_QUERY request.
+type SnapshotQueryResult struct {
+	Result []byte // the answer as JSON
+	Err    string // non-empty when the agent reported an error
+}
+
 // SnapshotImportResult carries the outcome of a JOB_TYPE_IMPORT_SNAPSHOTS request.
 type SnapshotImportResult struct {
 	Snapshots []*proto.ImportedSnapshotInfo
@@ -148,6 +154,7 @@ type Manager struct {
 	pendingVolumeLists       map[string]pendingCall[VolumeListResult]     // keyed by correlation ID
 	pendingSnapshotBrowses   map[string]pendingCall[SnapshotBrowseResult] // keyed by correlation ID
 	pendingSnapshotImports   map[string]pendingCall[SnapshotImportResult] // keyed by correlation ID
+	pendingSnapshotQueries   map[string]pendingCall[SnapshotQueryResult]  // keyed by correlation ID
 	pendingSnapshotDownloads map[string]pendingDownload                   // keyed by correlation ID
 }
 
@@ -182,6 +189,7 @@ func New(logger *zap.Logger) *Manager {
 		pendingVolumeLists:       make(map[string]pendingCall[VolumeListResult]),
 		pendingSnapshotBrowses:   make(map[string]pendingCall[SnapshotBrowseResult]),
 		pendingSnapshotImports:   make(map[string]pendingCall[SnapshotImportResult]),
+		pendingSnapshotQueries:   make(map[string]pendingCall[SnapshotQueryResult]),
 		pendingSnapshotDownloads: make(map[string]pendingDownload),
 		logger:                   logger.Named("agentmanager"),
 	}
@@ -539,6 +547,68 @@ func (m *Manager) DeliverSnapshotBrowse(report *proto.SnapshotBrowseReport) {
 	}
 	if !deliver(m, m.pendingSnapshotBrowses, report.CorrelationId, report.AgentId, result) {
 		m.logger.Warn("DeliverSnapshotBrowse: no waiter for correlation_id from this agent, discarding",
+			zap.String("correlation_id", report.CorrelationId),
+			zap.String("agent_id", report.AgentId),
+		)
+	}
+}
+
+// RequestSnapshotQuery sends a JOB_TYPE_SNAPSHOT_QUERY assignment to the agent
+// and blocks until the agent responds via ReportSnapshotQuery or the request
+// times out (snapshotBrowseTimeout: a query reads the repository like a
+// browse does, and may first have to load its index).
+//
+// Returns ErrAgentNotConnected if the agent is offline, or
+// ErrSnapshotBrowseTimeout if the agent does not respond in time.
+func (m *Manager) RequestSnapshotQuery(ctx context.Context, agentID, correlationID string, payloadJSON []byte) (SnapshotQueryResult, error) {
+	m.mu.RLock()
+	agent, exists := m.agents[agentID]
+	m.mu.RUnlock()
+
+	if !exists {
+		return SnapshotQueryResult{}, ErrAgentNotConnected
+	}
+
+	ch := make(chan SnapshotQueryResult, 1)
+	m.pendingMu.Lock()
+	m.pendingSnapshotQueries[correlationID] = pendingCall[SnapshotQueryResult]{agentID: agentID, ch: ch}
+	m.pendingMu.Unlock()
+
+	defer func() {
+		m.pendingMu.Lock()
+		delete(m.pendingSnapshotQueries, correlationID)
+		m.pendingMu.Unlock()
+	}()
+
+	assignment := &proto.JobAssignment{
+		JobId:   correlationID,
+		Type:    proto.JobType_JOB_TYPE_SNAPSHOT_QUERY,
+		Payload: payloadJSON,
+	}
+	if err := agent.send(assignment); err != nil {
+		return SnapshotQueryResult{}, fmt.Errorf("failed to send snapshot query to agent %s: %w", agentID, err)
+	}
+
+	timeout := time.NewTimer(snapshotBrowseTimeout)
+	defer timeout.Stop()
+
+	select {
+	case result := <-ch:
+		return result, nil
+	case <-timeout.C:
+		return SnapshotQueryResult{}, ErrSnapshotBrowseTimeout
+	case <-ctx.Done():
+		return SnapshotQueryResult{}, ctx.Err()
+	}
+}
+
+// DeliverSnapshotQuery is called by the gRPC server when it receives a
+// ReportSnapshotQuery RPC from an agent, and hands the answer to the waiting
+// RequestSnapshotQuery call.
+func (m *Manager) DeliverSnapshotQuery(report *proto.SnapshotQueryReport) {
+	result := SnapshotQueryResult{Result: report.Result, Err: report.Error}
+	if !deliver(m, m.pendingSnapshotQueries, report.CorrelationId, report.AgentId, result) {
+		m.logger.Warn("DeliverSnapshotQuery: no waiter for correlation_id from this agent, discarding",
 			zap.String("correlation_id", report.CorrelationId),
 			zap.String("agent_id", report.AgentId),
 		)

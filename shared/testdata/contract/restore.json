@@ -12,5 +12,8 @@
     "env": {
       "AWS_ACCESS_KEY_ID": "key"
     }
-  }
+  },
+  "overwrite": "if-changed",
+  "delete": true,
+  "verify": true
 }

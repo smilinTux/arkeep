@@ -335,3 +335,74 @@ func TestRestoreE2E_BothModesSameSnapshot(t *testing.T) {
 		restictest.AssertTreeMatches(t, want, env.restoredUnder("/home/u/restore"))
 	})
 }
+
+// TestRestoreE2E_InPlace_ExactMatch restores a folder in place with --delete:
+// the file the snapshot does not hold is removed, so the folder matches the
+// snapshot exactly.
+func TestRestoreE2E_InPlace_ExactMatch(t *testing.T) {
+	forEachDeployment(t, func(t *testing.T, env *e2eEnv) {
+		want := env.writeSource(t)
+		id := env.backup(t, e2eSource)
+		src := env.hostPath(e2eSource)
+		restictest.DamageTree(t, src)
+
+		sink := &recordingSink{}
+		r := env.restore(t, context.Background(), restorePayload{
+			ResticSnapshotID: id, TargetPath: "/", IncludePaths: []string{src},
+			RestoreOptions: restic.RestoreOptions{Overwrite: "if-changed", Delete: true, Verify: true},
+		}, sink)
+		mustSucceed(t, r, sink)
+		restictest.AssertTreeMatches(t, want, src)
+		if _, err := os.Stat(filepath.Join(src, "extra.txt")); !os.IsNotExist(err) {
+			t.Errorf("extra.txt after an exact match restore: %v, want it deleted", err)
+		}
+	})
+}
+
+// TestPreviewRestoreE2E runs the preview the way the connection manager does,
+// from a restore payload, and checks it reports what the restore would do
+// while leaving the damaged source as it was.
+func TestPreviewRestoreE2E(t *testing.T) {
+	forEachDeployment(t, func(t *testing.T, env *e2eEnv) {
+		env.writeSource(t)
+		id := env.backup(t, e2eSource)
+		src := env.hostPath(e2eSource)
+		restictest.DamageTree(t, src)
+		before := restictest.Capture(t, src)
+
+		raw, err := json.Marshal(restorePayload{
+			ResticSnapshotID: id, TargetPath: "/", IncludePaths: []string{src},
+			RepoPassword: "test-password",
+			Destination:  destinationPayload{DestinationID: "dest-1", Type: "local", RepoURL: env.repoURL},
+			RestoreOptions: restic.RestoreOptions{Overwrite: "if-changed", Delete: true},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := env.e.PreviewRestore(context.Background(), raw, 50)
+		if err != nil {
+			t.Fatalf("preview: %v", err)
+		}
+		if p.Files["deleted"] != 1 || p.Files["unchanged"] == 0 || p.Files["updated"]+p.Files["restored"] == 0 {
+			t.Errorf("files = %v, want one deleted, some unchanged and some written", p.Files)
+		}
+		if p.Warnings == nil {
+			t.Error("warnings = nil, want an empty list")
+		}
+		restictest.AssertTreeMatches(t, before, src)
+	})
+}
+
+func TestPreviewRestore_RefusesBadPayloads(t *testing.T) {
+	e := New(restictest.Wrapper(t), nil, nil, zap.NewNop(), "", "host")
+	for name, p := range map[string]restorePayload{
+		"unknown mode":    {ResticSnapshotID: "abc", TargetPath: "/r", Destination: destinationPayload{RepoURL: "/repo"}, RestoreOptions: restic.RestoreOptions{Overwrite: "sometimes"}},
+		"delete in place": {ResticSnapshotID: "abc", TargetPath: "/", Destination: destinationPayload{RepoURL: "/repo"}, RestoreOptions: restic.RestoreOptions{Delete: true}},
+		"no snapshot":     {TargetPath: "/r", Destination: destinationPayload{RepoURL: "/repo"}},
+	} {
+		raw, _ := json.Marshal(p)
+		if _, err := e.PreviewRestore(context.Background(), raw, 50); err == nil {
+			t.Errorf("%s: preview succeeded, want an error", name)
+		}
+	}
+}

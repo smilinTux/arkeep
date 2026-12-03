@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -200,7 +201,7 @@ func TestBuildBackupArgs_SourcesAfterEndOfOptions(t *testing.T) {
 // can never be parsed as a restic flag even though today's callers only ever
 // pass restic-generated snapshot hashes.
 func TestBuildRestoreArgs_SnapshotIDAfterEndOfOptions(t *testing.T) {
-	args := buildRestoreArgs("--password-command=touch /tmp/pwned", "/restore/target", []string{"/inc"}, []string{"/exc"}, "linux")
+	args := buildRestoreArgs("--password-command=touch /tmp/pwned", "/restore/target", []string{"/inc"}, []string{"/exc"}, RestoreOptions{}, "linux")
 
 	idx := slices.Index(args, "--")
 	if idx == -1 {
@@ -981,28 +982,88 @@ func TestParseCheckErrors_FatalBeforeCheck(t *testing.T) {
 	}
 }
 
-// TestEmptyRestoreSummary uses lines printed by restic 0.19.1: a selection
+// TestParseRestoreSummary uses lines printed by restic 0.19.1: a selection
 // that matches nothing ends with a summary without total_files.
-func TestEmptyRestoreSummary(t *testing.T) {
+func TestParseRestoreSummary(t *testing.T) {
 	tests := []struct {
-		name      string
-		line      string
-		wantEmpty bool
-		wantOK    bool
+		name   string
+		line   string
+		want   RestoreSummary
+		wantOK bool
 	}{
-		{"nothing matched", `{"message_type":"summary"}`, true, true},
-		{"one file", `{"message_type":"summary","total_files":1,"files_restored":9,"total_bytes":3,"bytes_restored":3}`, false, true},
-		{"empty directory", `{"message_type":"summary","total_files":7,"files_restored":7}`, false, true},
-		{"progress line", `{"message_type":"status","percent_done":0.5,"total_files":4}`, false, false},
-		{"not json", `restoring <Snapshot 1a2b3c4d>`, false, false},
+		{"nothing matched", `{"message_type":"summary"}`, RestoreSummary{}, true},
+		{"one file", `{"message_type":"summary","total_files":1,"files_restored":9,"total_bytes":3,"bytes_restored":3}`,
+			RestoreSummary{TotalFiles: 1, FilesRestored: 9, TotalBytes: 3, BytesRestored: 3}, true},
+		{"skipped and deleted", `{"message_type":"summary","total_files":7,"files_restored":13,"files_skipped":1,"files_deleted":1,"total_bytes":115239,"bytes_restored":115239,"bytes_skipped":64000}`,
+			RestoreSummary{TotalFiles: 7, FilesRestored: 13, FilesSkipped: 1, FilesDeleted: 1, TotalBytes: 115239, BytesRestored: 115239, BytesSkipped: 64000}, true},
+		{"progress line", `{"message_type":"status","percent_done":0.5,"total_files":4}`, RestoreSummary{}, false},
+		{"not json", `restoring <Snapshot 1a2b3c4d>`, RestoreSummary{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			empty, ok := emptyRestoreSummary([]byte(tt.line))
-			if empty != tt.wantEmpty || ok != tt.wantOK {
-				t.Errorf("emptyRestoreSummary(%s) = (%v, %v), want (%v, %v)", tt.line, empty, ok, tt.wantEmpty, tt.wantOK)
+			got, ok := parseRestoreSummary([]byte(tt.line))
+			if got != tt.want || ok != tt.wantOK {
+				t.Errorf("parseRestoreSummary(%s) = (%+v, %v), want (%+v, %v)", tt.line, got, ok, tt.want, tt.wantOK)
 			}
 		})
+	}
+}
+
+// TestPreviewCollector feeds restic 0.20.0 dry-run lines (an in-place restore
+// of one folder with --delete): directories come after their contents and are
+// not counted as files.
+func TestPreviewCollector(t *testing.T) {
+	lines := []string{
+		`{"message_type":"verbose_status","action":"updated","item":"/d/contracts/lease.pdf","size":5200}`,
+		`{"message_type":"verbose_status","action":"updated","item":"/d/notes.txt","size":19}`,
+		`{"message_type":"verbose_status","action":"restored","item":"/d/old-draft.md","size":20}`,
+		`{"message_type":"verbose_status","action":"unchanged","item":"/d/reports/budget.xlsx","size":64000}`,
+		`{"message_type":"verbose_status","action":"restored","item":"/d/contracts","size":0}`,
+		`{"message_type":"verbose_status","action":"deleted","item":"/d/reports/q4.xlsx","size":0}`,
+		`{"message_type":"verbose_status","action":"restored","item":"/d/reports","size":0}`,
+		`{"message_type":"verbose_status","action":"restored","item":"/d","size":0}`,
+		`{"message_type":"summary","total_files":7,"files_restored":6}`,
+		`not json`,
+	}
+	c := newPreviewCollector(1)
+	for _, l := range lines {
+		c.add([]byte(l))
+	}
+	got := c.result()
+
+	wantFiles := map[string]uint64{"updated": 2, "restored": 1, "unchanged": 1, "deleted": 1}
+	if !reflect.DeepEqual(got.Files, wantFiles) {
+		t.Errorf("Files = %v, want %v", got.Files, wantFiles)
+	}
+	wantBytes := map[string]uint64{"updated": 5219, "restored": 20, "unchanged": 64000, "deleted": 0}
+	if !reflect.DeepEqual(got.Bytes, wantBytes) {
+		t.Errorf("Bytes = %v, want %v", got.Bytes, wantBytes)
+	}
+	wantItems := []RestorePreviewItem{
+		{Action: "updated", Path: "/d/contracts/lease.pdf", Size: 5200},
+		{Action: "restored", Path: "/d/old-draft.md", Size: 20},
+		{Action: "unchanged", Path: "/d/reports/budget.xlsx", Size: 64000},
+		{Action: "deleted", Path: "/d/reports/q4.xlsx", Size: 0},
+	}
+	if !reflect.DeepEqual(got.Items, wantItems) {
+		t.Errorf("Items = %+v, want %+v", got.Items, wantItems)
+	}
+	if !got.Truncated {
+		t.Error("Truncated = false, want true: a second updated file was left out")
+	}
+}
+
+func TestParentPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/a/b/c.txt":  "/a/b",
+		"/a":          "",
+		"/":           "",
+		`C:\Users\a`: `C:\Users`,
+		"rel":         "",
+	} {
+		if got := parentPath(in); got != want {
+			t.Errorf("parentPath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -1265,10 +1326,33 @@ func TestEscapeGlob(t *testing.T) {
 	}
 }
 
+// TestBuildRestoreArgs_Options: the overwrite mode, --delete and --verify are
+// passed only when set, always before the "--" that ends the options.
+func TestBuildRestoreArgs_Options(t *testing.T) {
+	plain := buildRestoreArgs("abc123", "/", nil, nil, RestoreOptions{}, "linux")
+	for _, flag := range []string{"--overwrite", "--delete", "--verify"} {
+		if slices.Contains(plain, flag) {
+			t.Errorf("args without options = %v, want no %s", plain, flag)
+		}
+	}
+
+	args := buildRestoreArgs("abc123", "/", []string{"/srv"}, nil, RestoreOptions{Overwrite: "if-changed", Delete: true, Verify: true}, "linux")
+	end := slices.Index(args, "--")
+	i := slices.Index(args, "--overwrite")
+	if i < 0 || i+1 >= len(args) || args[i+1] != "if-changed" || i > end {
+		t.Errorf("args = %v, want --overwrite if-changed before --", args)
+	}
+	for _, flag := range []string{"--delete", "--verify"} {
+		if j := slices.Index(args, flag); j < 0 || j > end {
+			t.Errorf("args = %v, want %s before --", args, flag)
+		}
+	}
+}
+
 // TestBuildRestoreArgs_EscapesPaths: include and exclude paths are literal
 // paths, passed to restic escaped.
 func TestBuildRestoreArgs_EscapesPaths(t *testing.T) {
-	args := buildRestoreArgs("latest", "/", []string{"/srv/app[1]"}, []string{"/srv/b*x"}, "linux")
+	args := buildRestoreArgs("latest", "/", []string{"/srv/app[1]"}, []string{"/srv/b*x"}, RestoreOptions{}, "linux")
 	for _, want := range [][2]string{{"--include", `/srv/app\[1]`}, {"--exclude", `/srv/b\*x`}} {
 		i := slices.Index(args, want[0])
 		if i == -1 || args[i+1] != want[1] {
@@ -1313,7 +1397,7 @@ func TestBuildRestoreArgs_SELinuxLabel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			args := buildRestoreArgs("abc123", tt.targetDir, nil, nil, tt.goos)
+			args := buildRestoreArgs("abc123", tt.targetDir, nil, nil, RestoreOptions{}, tt.goos)
 			end := slices.Index(args, "--")
 			i := slices.Index(args, "--exclude-xattr")
 			got := i != -1 && i+1 < len(args) && args[i+1] == "security.selinux" && i < end
@@ -1374,7 +1458,7 @@ func TestRestore_InPlaceToleratesSELinuxLabelRemoval(t *testing.T) {
 	w := &Wrapper{resticBin: script, rcloneBin: "/fake/rclone", logger: zap.NewNop()}
 	dest := Destination{Type: DestLocal, RepoURL: dir, Password: "pw"}
 
-	if err := w.Restore(context.Background(), dest, "abc123", "/", nil, nil, ""); err != nil {
+	if _, err := w.Restore(context.Background(), dest, "abc123", "/", nil, nil, "", RestoreOptions{}); err != nil {
 		t.Fatalf("Restore() = %v, want nil: only the SELinux label removal failed", err)
 	}
 }
