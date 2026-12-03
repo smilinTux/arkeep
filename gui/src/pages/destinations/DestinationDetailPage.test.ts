@@ -36,6 +36,7 @@ async function mountAs(role: 'admin' | 'user', dest: Destination = destination) 
   vi.mocked(api).mockImplementation(async (url: string) => {
     if (url.includes('/jobs')) return { data: { items: [], total: 0 } }
     if (url.endsWith('/reset-repository')) return { data: { ...dest, repo_initialized_at: '' } }
+    if (url.endsWith('/external-removal/acknowledge')) return { data: { ...dest, external_removal_at: '' } }
     return { data: dest }
   })
   const pinia = createPinia()
@@ -73,5 +74,32 @@ describe('DestinationDetailPage', () => {
   it('does not offer it to the read-only user role', async () => {
     const wrapper = await mountAs('user')
     expect(wrapper.find('[data-testid="reset-repository"]').exists()).toBe(false)
+  })
+
+  describe('snapshots removed outside Arkeep', () => {
+    const alerted = { ...destination, external_removal_at: '2026-12-01T03:00:00Z' } as Destination
+
+    it('shows the alert and lets an admin acknowledge it', async () => {
+      const wrapper = await mountAs('admin', alerted)
+      expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(true)
+      expect(wrapper.text()).toContain('Retention on this destination is held until you acknowledge this.')
+
+      await wrapper.find('[data-testid="acknowledge-external-removal"]').trigger('click')
+      await settle()
+
+      expect(api).toHaveBeenCalledWith(expect.stringMatching(/\/external-removal\/acknowledge$/), { method: 'POST' })
+      expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(false)
+    })
+
+    it('shows the alert without the action to the read-only user role', async () => {
+      const wrapper = await mountAs('user', alerted)
+      expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="acknowledge-external-removal"]').exists()).toBe(false)
+    })
+
+    it('shows nothing without an alert', async () => {
+      const wrapper = await mountAs('admin')
+      expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(false)
+    })
   })
 })

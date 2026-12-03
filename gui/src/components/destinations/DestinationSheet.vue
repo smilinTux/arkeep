@@ -194,6 +194,7 @@ function defaultValues() {
         import_agent_id: '',
         import_repo_password: '',
         append_only: false,
+        external_prune_expected: false,
         retention_enabled: false,
         retention_agent_id: '',
         retention_schedule: '0 2 * * *',
@@ -277,6 +278,7 @@ const schema = toTypedSchema(
         import_agent_id: z.string(),
         import_repo_password: z.string(),
         append_only: z.boolean(),
+        external_prune_expected: z.boolean(),
         retention_enabled: z.boolean(),
         retention_agent_id: z.string(),
         retention_schedule: z.string(),
@@ -380,6 +382,7 @@ const { value: importRepoPassword, errorMessage: importPasswordError } = useFiel
 
 // Retention and integrity check
 const { value: appendOnly } = useField<boolean>('append_only')
+const { value: externalPruneExpected } = useField<boolean>('external_prune_expected')
 const { value: retentionEnabled } = useField<boolean>('retention_enabled')
 const { value: retentionAgentId, errorMessage: retentionAgentError } = useField<string>('retention_agent_id')
 const { value: retentionSchedule, errorMessage: retentionScheduleError } = useField<string>('retention_schedule')
@@ -438,6 +441,7 @@ function valuesFromDestination(dest: Destination, asClone: boolean): FormValues 
         name: asClone ? t('destinationSheet.cloneName', { name: dest.name }) : dest.name,
         enabled: dest.enabled,
         append_only: dest.append_only,
+        external_prune_expected: dest.external_prune_expected ?? false,
         retention_enabled: dest.retention_enabled,
         retention_agent_id: dest.retention_agent_id,
         retention_schedule: dest.retention_schedule || '0 2 * * *',
@@ -522,6 +526,7 @@ const onSubmit = handleSubmit(async (formValues) => {
     const { config, creds } = configAndCreds(values)
     const settings = {
         append_only: values.append_only,
+        external_prune_expected: values.external_prune_expected,
         retention_enabled: values.retention_enabled,
         retention_agent_id: values.retention_agent_id,
         retention_schedule: values.retention_schedule,
@@ -1186,6 +1191,21 @@ function onOpenChange(value: boolean) {
                             </Transition>
                         </div>
                     </template>
+
+                    <!-- Alerts on snapshots removed outside Arkeep (see the
+                         server's internal/vanished): off for a repository
+                         pruned elsewhere on purpose. -->
+                    <Separator />
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <p class="text-sm font-medium">{{ t('destinationSheet.externalPruneExpected') }}</p>
+                            <p class="text-muted-foreground text-xs">
+                                {{ t('destinationSheet.externalPruneExpectedHelp') }}
+                            </p>
+                        </div>
+                        <Switch data-testid="external-prune-expected" :model-value="externalPruneExpected"
+                            @update:model-value="(v: boolean) => { externalPruneExpected = v }" />
+                    </div>
 
                     <SheetFooter class="mt-2 px-0">
                         <Button type="button" variant="outline" :disabled="submitting" @click="onOpenChange(false)">

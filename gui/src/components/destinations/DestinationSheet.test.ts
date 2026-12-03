@@ -202,6 +202,36 @@ describe('DestinationSheet', () => {
     expect(savedBody()).toBeUndefined()
   })
 
+  describe('pruned outside Arkeep', () => {
+    // pruneSwitch is the switch that turns off the alerts on snapshots
+    // removed outside Arkeep.
+    function pruneSwitch(wrapper: Wrapper) {
+      return wrapper.findAllComponents({ name: 'Switch' }).find(
+        (c) => c.vm.$attrs['data-testid'] === 'external-prune-expected')!
+    }
+
+    it('is off for a new destination and sent when turned on', async () => {
+      const wrapper = await openSheet()
+      await wrapper.find('#dest-name').setValue('NAS')
+      await wrapper.find('#local-path').setValue('/mnt/backups')
+      await pickMaintenanceAgent(wrapper)
+      expect(pruneSwitch(wrapper).props('modelValue')).toBe(false)
+      pruneSwitch(wrapper).vm.$emit('update:modelValue', true)
+      await wrapper.vm.$nextTick()
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({ external_prune_expected: true })
+    })
+
+    it('loads the stored value on edit', async () => {
+      const wrapper = await openSheet({ ...s3Destination, external_prune_expected: true } as Destination)
+      expect(pruneSwitch(wrapper).props('modelValue')).toBe(true)
+      await submitForm(wrapper)
+
+      expect(savedBody()).toMatchObject({ external_prune_expected: true })
+    })
+  })
+
   it('updates a destination keeping the stored credentials when left blank', async () => {
     const wrapper = await openSheet(s3Destination)
     await wrapper.find('#dest-name').setValue('Offsite 2')
