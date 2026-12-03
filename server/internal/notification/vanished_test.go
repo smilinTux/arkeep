@@ -64,6 +64,37 @@ func TestNotifyExternalRemoval(t *testing.T) {
 			wantIDs: 2,
 		},
 		{
+			name: "one snapshot vanished",
+			send: func(s *NotificationService) error {
+				return s.NotifySnapshotsVanished(ctx, SnapshotsVanished{Destination: dest, Snapshots: []VanishedSnapshot{
+					{ID: "0123456789abcdef", SnapshotAt: at},
+				}})
+			},
+			wantType:  EventSnapshotsVanished,
+			wantTitle: "Snapshots removed outside Arkeep: nas",
+			wantInBody: []string{
+				`1 snapshot of destination "nas", taken at 2026-12-01T03:04:05Z, disappeared`,
+				"without an Arkeep retention sweep or repair removing it: 01234567.",
+			},
+			wantPayload: map[string]any{
+				"count": float64(1), "oldest_snapshot_at": "2026-12-01T03:04:05Z", "newest_snapshot_at": "2026-12-01T03:04:05Z",
+			},
+			wantIDs: 1,
+		},
+		{
+			name: "snapshots of the same time vanished",
+			send: func(s *NotificationService) error {
+				return s.NotifySnapshotsVanished(ctx, SnapshotsVanished{Destination: dest, Snapshots: []VanishedSnapshot{
+					{ID: "0123456789abcdef", SnapshotAt: at},
+					{ID: "fedcba9876543210", SnapshotAt: at},
+				}})
+			},
+			wantType:   EventSnapshotsVanished,
+			wantTitle:  "Snapshots removed outside Arkeep: nas",
+			wantInBody: []string{`2 snapshots of destination "nas", taken at 2026-12-01T03:04:05Z, disappeared`},
+			wantIDs:    2,
+		},
+		{
 			name: "many snapshots vanished",
 			send: func(s *NotificationService) error {
 				return s.NotifySnapshotsVanished(ctx, SnapshotsVanished{Destination: dest, Snapshots: many})

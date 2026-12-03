@@ -99,9 +99,15 @@ func (s *NotificationService) NotifySnapshotsVanished(ctx context.Context, v Sna
 		return nil
 	}
 	name := sanitizeHeader(v.Destination.Name)
-	noun := "snapshots"
+	noun, pronoun := "snapshots", "them"
 	if n == 1 {
-		noun = "snapshot"
+		noun, pronoun = "snapshot", "it"
+	}
+	oldest := v.Snapshots[0].SnapshotAt.UTC().Format(time.RFC3339)
+	newest := v.Snapshots[n-1].SnapshotAt.UTC().Format(time.RFC3339)
+	taken := "taken at " + oldest
+	if newest != oldest {
+		taken = fmt.Sprintf("taken between %s and %s", oldest, newest)
 	}
 	shown := make([]string, 0, min(n, 10))
 	for i, snap := range v.Snapshots {
@@ -114,11 +120,9 @@ func (s *NotificationService) NotifySnapshotsVanished(ctx context.Context, v Sna
 	if n > len(shown) {
 		list += fmt.Sprintf(" and %d more", n-len(shown))
 	}
-	body := fmt.Sprintf("%d %s of destination \"%s\", taken between %s and %s, disappeared from the repository "+
-		"without an Arkeep retention sweep or repair removing them: %s.%s",
-		n, noun, name,
-		v.Snapshots[0].SnapshotAt.UTC().Format(time.RFC3339), v.Snapshots[n-1].SnapshotAt.UTC().Format(time.RFC3339),
-		list, v.Destination.heldSentence())
+	body := fmt.Sprintf("%d %s of destination \"%s\", %s, disappeared from the repository "+
+		"without an Arkeep retention sweep or repair removing %s: %s.%s",
+		n, noun, name, taken, pronoun, list, v.Destination.heldSentence())
 	return s.notify(ctx, event{
 		notifType: EventSnapshotsVanished,
 		title:     fmt.Sprintf("Snapshots removed outside Arkeep: %s", name),
