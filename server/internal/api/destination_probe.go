@@ -1,8 +1,13 @@
 package api
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -41,23 +46,111 @@ type probePayload struct {
 	Env     map[string]string `json:"env"`
 }
 
-// destinationProbeRecord is one stored probe: who ran it, when, and what it
-// found. It is what destinations.probe_results holds per role, and what the
-// API returns.
+// destinationProbeRecord is one probe as the API returns it: who ran it,
+// when, what it found, and whether the destination changed since in a way
+// that matters to the probe.
 type destinationProbeRecord struct {
 	AgentID   string       `json:"agent_id"`
 	AgentName string       `json:"agent_name"`
 	ProbedAt  string       `json:"probed_at"` // RFC 3339
 	Result    probe.Result `json:"result"`
+	// Stale reports that the destination's type, config or the credentials
+	// of this role changed after the probe ran, so it may describe a
+	// location or a key that is gone. Computed on read, never stored.
+	Stale bool `json:"stale"`
 }
 
-// decodeProbeResults reads destinations.probe_results. A missing or unreadable
-// value gives an empty map: the probes are informative, never load-bearing.
-func decodeProbeResults(raw string) map[string]destinationProbeRecord {
-	out := map[string]destinationProbeRecord{}
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+// storedProbeRecord is what destinations.probe_results holds per role: the
+// record without Stale, plus the fingerprint of what was probed.
+type storedProbeRecord struct {
+	AgentID   string       `json:"agent_id"`
+	AgentName string       `json:"agent_name"`
+	ProbedAt  string       `json:"probed_at"`
+	Result    probe.Result `json:"result"`
+	// Fingerprint is probeFingerprint of the probed target. Empty in records
+	// stored before it existed.
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// probeFingerprint returns a salted fingerprint of what a probe of role
+// depends on: the destination's type, its config and the credentials that
+// role uses (probeTarget). Edits to anything else (name, retention, the other
+// role's credentials or probe, bookkeeping) leave it unchanged. The
+// credentials enter an HMAC keyed with a random salt, so the stored value
+// reveals nothing usable about them. Format: "v1:<salt hex>:<mac hex>".
+func probeFingerprint(dest *db.Destination, role string) string {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return ""
+	}
+	return fingerprintWithSalt(dest, role, salt)
+}
+
+func fingerprintWithSalt(dest *db.Destination, role string, salt []byte) string {
+	target := probeTarget(dest, role)
+	mac := hmac.New(sha256.New, salt)
+	for _, part := range []string{target.Type, canonicalJSON(target.Config), canonicalJSON(string(target.Credentials))} {
+		// Length-prefixed, so that no two different inputs read alike.
+		_, _ = fmt.Fprintf(mac, "%d:%s", len(part), part)
+	}
+	return "v1:" + hex.EncodeToString(salt) + ":" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// canonicalJSON re-encodes a JSON document with sorted keys, so that saving
+// the same settings in another key order is not a change. A value that does
+// not parse is used as it is.
+func canonicalJSON(raw string) string {
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return raw
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return string(out)
+}
+
+// probeStale reports whether the probe stored with fingerprint no longer
+// matches the destination for role. A record without a fingerprint, stored
+// before fingerprints existed, falls back to whether the destination was
+// edited after probedAt.
+func probeStale(dest *db.Destination, role, fingerprint, probedAt string) bool {
+	if salt, ok := fingerprintSalt(fingerprint); ok {
+		return !hmac.Equal([]byte(fingerprintWithSalt(dest, role, salt)), []byte(fingerprint))
+	}
+	at, err := time.Parse(time.RFC3339, probedAt)
+	return err == nil && dest.UpdatedAt.After(at)
+}
+
+// fingerprintSalt returns the salt of a probeFingerprint value.
+func fingerprintSalt(fingerprint string) ([]byte, bool) {
+	parts := strings.Split(fingerprint, ":")
+	if len(parts) != 3 || parts[0] != "v1" {
+		return nil, false
+	}
+	salt, err := hex.DecodeString(parts[1])
+	return salt, err == nil && len(salt) > 0
+}
+
+// decodeProbeResults reads the destination's probe_results. A missing or
+// unreadable value gives an empty map: the probes are informative, never
+// load-bearing.
+func decodeProbeResults(dest *db.Destination) map[string]destinationProbeRecord {
+	stored := map[string]storedProbeRecord{}
+	if dest.ProbeResults != "" {
+		if err := json.Unmarshal([]byte(dest.ProbeResults), &stored); err != nil {
 			return map[string]destinationProbeRecord{}
+		}
+	}
+	out := make(map[string]destinationProbeRecord, len(stored))
+	for role, rec := range stored {
+		out[role] = destinationProbeRecord{
+			AgentID:   rec.AgentID,
+			AgentName: rec.AgentName,
+			ProbedAt:  rec.ProbedAt,
+			Result:    rec.Result,
+			Stale:     probeStale(dest, role, rec.Fingerprint, rec.ProbedAt),
 		}
 	}
 	return out
@@ -177,13 +270,14 @@ func (h *DestinationHandler) Probe(w http.ResponseWriter, r *http.Request) {
 	}
 	found.Trim()
 
-	record := destinationProbeRecord{
-		AgentID:   agentID.String(),
-		AgentName: agent.Name,
-		ProbedAt:  time.Now().UTC().Format(time.RFC3339),
-		Result:    found,
+	stored := storedProbeRecord{
+		AgentID:     agentID.String(),
+		AgentName:   agent.Name,
+		ProbedAt:    time.Now().UTC().Format(time.RFC3339),
+		Result:      found,
+		Fingerprint: probeFingerprint(dest, req.Role),
 	}
-	encoded, err := json.Marshal(record)
+	encoded, err := json.Marshal(stored)
 	if err != nil {
 		h.logger.Error("failed to marshal probe record", zap.Error(err))
 		ErrInternal(w)
@@ -204,5 +298,10 @@ func (h *DestinationHandler) Probe(w http.ResponseWriter, r *http.Request) {
 		"role":     req.Role,
 		"agent_id": agentID.String(),
 	})
-	Ok(w, probeDestinationResponse{Role: req.Role, destinationProbeRecord: record})
+	Ok(w, probeDestinationResponse{Role: req.Role, destinationProbeRecord: destinationProbeRecord{
+		AgentID:   stored.AgentID,
+		AgentName: stored.AgentName,
+		ProbedAt:  stored.ProbedAt,
+		Result:    stored.Result,
+	}})
 }

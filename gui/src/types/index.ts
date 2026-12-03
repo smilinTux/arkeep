@@ -252,6 +252,9 @@ export interface DestinationProbeRecord {
   agent_name: string
   probed_at: string // RFC3339
   result: ProbeResult
+  // stale: the destination's type, config or the credentials of this role
+  // changed after the probe ran.
+  stale?: boolean
 }
 
 // POST /api/v1/destinations/{id}/probe
