@@ -33,6 +33,7 @@ import {
 } from '@lucide/vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -356,21 +357,12 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                 </DropdownMenu>
             </template>
             <template #empty>
-                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                    <div class="p-4 rounded-full bg-muted">
-                        <ShieldCheck class="w-10 h-10 text-muted-foreground" />
-                    </div>
-                    <div>
-                        <p class="font-medium">{{ t('policies.empty') }}</p>
-                        <p class="mt-1 text-sm text-muted-foreground">
-                            {{ t('policies.emptyDetail') }}
-                        </p>
-                    </div>
+                <EmptyState :icon="ShieldCheck" :title="t('policies.empty')" :description="t('policies.emptyDetail')">
                     <Button v-if="authStore.isAdmin" size="sm" @click="openCreate">
                         <Plus class="w-4 h-4" />
                         {{ t('policies.newPolicy') }}
                     </Button>
-                </div>
+                </EmptyState>
             </template>
         </ResponsiveList>
 

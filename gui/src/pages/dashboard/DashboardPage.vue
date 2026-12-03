@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Server, ShieldCheck, BriefcaseBusiness, Camera, AlertCircle, CheckCircle, XCircle } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -399,17 +400,7 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                         {{ formatElapsed(job.started_at, job.ended_at) }}
                     </template>
                     <template #empty>
-                        <div class="flex flex-col items-center justify-center gap-3 py-7 text-center">
-                            <div class="p-4 rounded-full bg-muted">
-                                <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
-                            </div>
-                            <div>
-                                <p class="font-medium">{{ t('dashboard.noJobs') }}</p>
-                                <p class="mt-1 text-sm text-muted-foreground">
-                                    {{ t('dashboard.noJobsDetail') }}
-                                </p>
-                            </div>
-                        </div>
+                        <EmptyState :icon="BriefcaseBusiness" :title="t('dashboard.noJobs')" :description="t('dashboard.noJobsDetail')" compact />
                     </template>
                 </ResponsiveList>
             </CardContent>

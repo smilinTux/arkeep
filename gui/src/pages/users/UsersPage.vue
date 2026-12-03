@@ -17,6 +17,7 @@ import { KeyRound, MoreHorizontal, PencilLine, Plus, ShieldOff, Trash2, Users } 
 import UserSheet from '@/components/users/UserSheet.vue'
 import SetPasswordDialog from '@/components/users/SetPasswordDialog.vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -305,17 +306,7 @@ async function confirmReset() {
                 </DropdownMenu>
             </template>
             <template #empty>
-                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                    <div class="p-4 rounded-full bg-muted">
-                        <Users class="w-8 h-8 text-muted-foreground" />
-                    </div>
-                    <div>
-                        <p class="font-medium">{{ t('users.empty') }}</p>
-                        <p class="mt-1 text-sm text-muted-foreground">
-                            {{ t('users.emptyDetail') }}
-                        </p>
-                    </div>
-                </div>
+                <EmptyState :icon="Users" :title="t('users.empty')" :description="t('users.emptyDetail')" />
             </template>
         </ResponsiveList>
 

@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ChevronLeft, ChevronRight, ScrollText } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -242,17 +243,7 @@ useLiveRefresh('audit', fetchEntries)
                 <pre class="p-4 text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all">{{ prettyDetails(entry.details) }}</pre>
             </template>
             <template #empty>
-                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                    <div class="p-4 rounded-full bg-muted">
-                        <ScrollText class="w-10 h-10 text-muted-foreground" />
-                    </div>
-                    <div>
-                        <p class="font-medium">{{ t('audit.empty') }}</p>
-                        <p class="mt-1 text-sm text-muted-foreground">
-                            {{ t('audit.emptyDetail') }}
-                        </p>
-                    </div>
-                </div>
+                <EmptyState :icon="ScrollText" :title="t('audit.empty')" :description="t('audit.emptyDetail')" />
             </template>
         </ResponsiveList>
 

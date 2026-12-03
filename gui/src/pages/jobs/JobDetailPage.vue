@@ -24,6 +24,7 @@ import {
     Hourglass,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
@@ -411,17 +412,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                     </div>
                 </template>
                 <template #empty>
-                    <div class="flex flex-col items-center justify-center gap-3 py-10 text-center">
-                        <div class="p-4 rounded-full bg-muted">
-                            <HardDrive class="w-10 h-10 text-muted-foreground" />
-                        </div>
-                        <div>
-                            <p class="font-medium">{{ t('jobDetail.noDestinationData') }}</p>
-                            <p class="mt-1 text-sm text-muted-foreground">
-                                {{ t('jobDetail.noDestinationDataDetail') }}
-                            </p>
-                        </div>
-                    </div>
+                    <EmptyState :icon="HardDrive" :title="t('jobDetail.noDestinationData')" :description="t('jobDetail.noDestinationDataDetail')" compact />
                 </template>
             </ResponsiveList>
         </div>

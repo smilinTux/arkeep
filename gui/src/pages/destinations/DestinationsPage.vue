@@ -21,6 +21,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { Button } from '@/components/ui/button'
 import {
   Plus,
@@ -353,21 +354,12 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
         </DropdownMenu>
       </template>
       <template #empty>
-        <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-          <div class="p-4 rounded-full bg-muted">
-            <HardDrive class="w-8 h-8 text-muted-foreground" />
-          </div>
-          <div>
-            <p class="font-medium">{{ t('destinations.empty') }}</p>
-            <p class="mt-1 text-sm text-muted-foreground">
-              {{ t('destinations.emptyDetail') }}
-            </p>
-          </div>
+        <EmptyState :icon="HardDrive" :title="t('destinations.empty')" :description="t('destinations.emptyDetail')">
           <Button v-if="authStore.isAdmin" size="sm" @click="openCreate">
             <Plus class="w-4 h-4" />
             {{ t('destinations.newDestination') }}
           </Button>
-        </div>
+        </EmptyState>
       </template>
     </ResponsiveList>
 

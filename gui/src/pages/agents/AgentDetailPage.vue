@@ -25,6 +25,7 @@ import {
     ClipboardList,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { agentBadge } from '@/lib/status'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -446,17 +447,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                         <TimeAgo :value="(job as any).finished_at ?? (job as any).ended_at" />
                     </template>
                     <template #empty>
-                        <div class="flex flex-col items-center justify-center gap-3 py-10 text-center">
-                            <div class="p-4 rounded-full bg-muted">
-                                <ClipboardList class="w-10 h-10 text-muted-foreground" />
-                            </div>
-                            <div>
-                                <p class="font-medium">{{ t('agentDetail.noJobs') }}</p>
-                                <p class="mt-1 text-sm text-muted-foreground">
-                                    {{ t('agentDetail.noJobsDetail') }}
-                                </p>
-                            </div>
-                        </div>
+                        <EmptyState :icon="ClipboardList" :title="t('agentDetail.noJobs')" :description="t('agentDetail.noJobsDetail')" compact />
                     </template>
                 </ResponsiveList>
                 <div class="flex justify-end px-4 py-2 border-t">

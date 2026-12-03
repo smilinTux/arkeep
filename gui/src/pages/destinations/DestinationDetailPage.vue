@@ -37,6 +37,7 @@ import {
     DatabaseBackup,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import type { PageAction } from '@/components/shared/pageActions'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -505,17 +506,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                         <template v-else-if="jobs.length === 0">
                             <TableRow>
                                 <TableCell colspan="4">
-                                    <div class="flex flex-col items-center justify-center gap-3 py-12 text-center">
-                                        <div class="p-3 rounded-full bg-muted">
-                                            <CalendarClock class="w-6 h-6 text-muted-foreground" />
-                                        </div>
-                                        <div>
-                                            <p class="font-medium text-sm">{{ t('destinationDetail.noJobs') }}</p>
-                                            <p class="mt-1 text-xs text-muted-foreground">
-                                                {{ t('destinationDetail.noJobsDetail') }}
-                                            </p>
-                                        </div>
-                                    </div>
+                                    <EmptyState :icon="CalendarClock" :title="t('destinationDetail.noJobs')" :description="t('destinationDetail.noJobsDetail')" compact />
                                 </TableCell>
                             </TableRow>
                         </template>

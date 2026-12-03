@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { BriefcaseBusiness } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -219,17 +220,7 @@ useLiveRefresh('jobs', fetchJobs)
                 {{ formatElapsed(job.started_at, job.ended_at) }}
             </template>
             <template #empty>
-                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                    <div class="p-4 rounded-full bg-muted">
-                        <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
-                    </div>
-                    <div>
-                        <p class="font-medium">{{ t('jobs.empty') }}</p>
-                        <p class="mt-1 text-sm text-muted-foreground">
-                            {{ t('jobs.emptyDetail') }}
-                        </p>
-                    </div>
-                </div>
+                <EmptyState :icon="BriefcaseBusiness" :title="t('jobs.empty')" :description="t('jobs.emptyDetail')" />
             </template>
         </ResponsiveList>
 

@@ -12,6 +12,7 @@ import { api, apiErrorMessage } from '@/services/api'
 import { formatDate } from '@/lib/format'
 import type { ApiResponse, ApiToken } from '@/types'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
 
@@ -97,12 +98,7 @@ function isExpired(t: ApiToken): boolean {
                 <Button variant="outline" size="sm" @click="revoking = token">{{ t('apiTokens.revoke') }}</Button>
             </template>
             <template #empty>
-                <div class="flex flex-col items-center justify-center gap-3 py-12 text-center">
-                    <div class="p-4 rounded-full bg-muted">
-                        <KeyRound class="w-8 h-8 text-muted-foreground" />
-                    </div>
-                    <p class="text-sm text-muted-foreground">{{ t('apiTokens.page.empty') }}</p>
-                </div>
+                <EmptyState :icon="KeyRound" :title="t('apiTokens.page.empty')" />
             </template>
         </ResponsiveList>
     </div>
