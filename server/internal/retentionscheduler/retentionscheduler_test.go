@@ -49,6 +49,8 @@ type testEnv struct {
 	policies repositories.PolicyRepository
 	agents   repositories.AgentRepository
 	jobs     repositories.JobRepository
+	snaps    repositories.SnapshotRepository
+	audit    repositories.AuditRepository
 	agentMgr *agentmanager.Manager
 	queue    *destqueue.Dispatcher
 }
@@ -64,6 +66,8 @@ func newTestEnv(t *testing.T) *testEnv {
 		policies: repositories.NewPolicyRepository(gormDB),
 		agents:   repositories.NewAgentRepository(gormDB),
 		jobs:     repositories.NewJobRepository(gormDB),
+		snaps:    repositories.NewSnapshotRepository(gormDB),
+		audit:    repositories.NewAuditRepository(gormDB),
 		agentMgr: agentmanager.New(zap.NewNop()),
 	}
 	e.queue = destqueue.New(e.jobs, e.dests, repositories.NewSettingsRepository(gormDB), e.agentMgr, zap.NewNop())

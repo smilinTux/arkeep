@@ -13,8 +13,11 @@
 //
 //   - An evicted record is explained when a retention sweep of Arkeep that
 //     covered one of its tags, or a repair, ran on the destination since the
-//     previous listing: that sweep may have forgotten it. Any other evicted
-//     record is a snapshot removed outside Arkeep.
+//     previous listing: that sweep may have forgotten it. The record of a
+//     snapshot made by an Arkeep backup stores no restic tags, only its
+//     policy, so its tag is the policy:<id> tag that backup gave it (see
+//     recordTags). Any other evicted record is a snapshot removed outside
+//     Arkeep.
 //   - A size measurement more than ShrinkPercent (and ShrinkMinBytes) below
 //     the previous one is explained when a retention sweep or a repair ran
 //     since that previous measurement. A backup never shrinks a repository.
@@ -259,23 +262,34 @@ func (w *Watcher) unexplained(ctx context.Context, destID uuid.UUID, evicted []d
 	}
 	var out []db.Snapshot
 	for _, s := range evicted {
-		if !sweptAny(s.Tags, swept) {
+		if !sweptAny(recordTags(s), swept) {
 			out = append(out, s)
 		}
 	}
 	return out, nil
 }
 
-// sweptAny reports whether one of the tags of a snapshot record (a JSON
-// array) was swept: a sweep only forgets the snapshots carrying its tag.
-func sweptAny(tagsJSON string, swept map[string]bool) bool {
-	if len(swept) == 0 {
-		return false
-	}
+// recordTags returns the restic tags of the snapshot a record stands for. A
+// record written by a backup run (createSnapshotRecord in the gRPC server)
+// stores no tags, "[]", but its policy: that backup tagged the snapshot
+// policy:<id>, the tag the retention sweeps of the policy cover (see
+// retentionscheduler.buildTags). Without it, every snapshot a sweep forgot by
+// its keep rules would be reported as removed outside Arkeep. A record from
+// the snapshot sync (an imported snapshot) carries restic's own tags.
+func recordTags(s db.Snapshot) []string {
 	var tags []string
-	if err := json.Unmarshal([]byte(tagsJSON), &tags); err != nil {
-		return false
+	if err := json.Unmarshal([]byte(s.Tags), &tags); err != nil {
+		tags = nil
 	}
+	if s.PolicyID != nil {
+		tags = append(tags, "policy:"+s.PolicyID.String())
+	}
+	return tags
+}
+
+// sweptAny reports whether one of the tags of a snapshot record was swept: a
+// sweep only forgets the snapshots carrying its tag.
+func sweptAny(tags []string, swept map[string]bool) bool {
 	for _, t := range tags {
 		if swept[t] {
 			return true
