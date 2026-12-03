@@ -69,18 +69,31 @@ export function useListSort(list: string, options: { keys: string[]; key?: strin
   // A column not sorted yet sorts in firstOrder, a second click reverses it, a
   // third goes back to the list's default order. The choice is remembered.
   function toggle(key: string, firstOrder: SortOrder = 'asc') {
-    const rest = { ...route.query }
-    delete rest.sort
-    delete rest.order
     let next: StoredSort | null = null
     if (sortKey.value !== key) {
       next = { key, order: firstOrder }
     } else if (sortOrder.value === firstOrder) {
       next = { key, order: firstOrder === 'asc' ? 'desc' : 'asc' }
     }
+    apply(next)
+  }
+
+  // set sorts by key in order directly, as the sort menu of the card list on
+  // phones does. The choice is remembered like a header click.
+  function set(key: string, order: SortOrder) {
+    if (!options.keys.includes(key)) return
+    apply({ key, order })
+  }
+
+  function apply(next: StoredSort | null) {
+    const rest = { ...route.query }
+    delete rest.sort
+    delete rest.order
     stored.value = next
     router.replace({ query: next ? { ...rest, sort: next.key, order: next.order } : rest })
   }
 
-  return { sortKey, sortOrder, queryParams, toggle }
+  return { sortKey, sortOrder, queryParams, toggle, set }
 }
+
+export type ListSort = ReturnType<typeof useListSort>

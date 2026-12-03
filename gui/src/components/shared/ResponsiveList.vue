@@ -1,0 +1,255 @@
+<script setup lang="ts" generic="T extends { id: string }">
+/**
+ * ResponsiveList draws a list as a table from the md breakpoint and as a
+ * stack of cards below it, from one column definition (ListColumn). Each
+ * column's content comes from the slot named after its key, so a cell is
+ * written once and drawn in both layouts. On a card the title column leads,
+ * the status column sits in the top corner next to the row actions, and the
+ * other columns form one muted line; a column can also stay off the card.
+ *
+ * A row either opens a page (to), runs an action such as expanding it
+ * (select), or does nothing. Sortable columns keep their header buttons in
+ * the table and get a "Sort by" select above the cards.
+ */
+import { computed, type VNode } from 'vue'
+import { RouterLink, useRouter, type RouteLocationRaw } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { useMediaQuery } from '@vueuse/core'
+import { cn } from '@/lib/utils'
+import { Skeleton } from '@/components/ui/skeleton'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@/components/ui/table'
+import SortableTableHead from '@/components/shared/SortableTableHead.vue'
+import type { ListSort } from '@/composables/useListSort'
+import type { ListColumn } from './listColumns'
+
+const props = withDefaults(defineProps<{
+    items: T[]
+    columns: ListColumn[]
+    loading?: boolean
+    /** Rows drawn as skeletons while loading. */
+    skeletonRows?: number
+    /** The page a row opens. */
+    to?: (item: T) => RouteLocationRaw
+    /** What a row does when chosen, for rows that open no page. */
+    select?: (item: T) => void
+    /** Accessible name of a row that opens a page or is chosen. */
+    rowLabel?: (item: T) => string
+    /** Whether the row shows its #detail slot under it. */
+    expanded?: (item: T) => boolean
+    /** Sort state of a server-sorted list (useListSort). */
+    sort?: ListSort
+    /** Accessible name of the list. */
+    label?: string
+}>(), {
+    loading: false,
+    skeletonRows: 5,
+    to: undefined,
+    select: undefined,
+    rowLabel: undefined,
+    expanded: undefined,
+    sort: undefined,
+    label: undefined,
+})
+
+const slots = defineSlots<{
+    [column: string]: (props: { item: T }) => VNode[]
+} & {
+    /** Row actions, usually a DropdownMenu: last table column, top corner of a card. */
+    actions?: (props: { item: T }) => VNode[]
+    /** Shown under a row while expanded(item) is true. */
+    detail?: (props: { item: T }) => VNode[]
+    /** Shown instead of the rows when there are none. */
+    empty?: () => VNode[]
+}>()
+
+const { t } = useI18n()
+const router = useRouter()
+
+// Tailwind's md breakpoint (48rem). Without matchMedia (tests) the table shows.
+const isPhone = useMediaQuery('(max-width: 47.99rem)')
+
+const hasActions = computed(() => !!slots.actions)
+
+const FROM: Record<NonNullable<ListColumn['from']>, string> = {
+    lg: 'hidden lg:table-cell',
+    xl: 'hidden xl:table-cell',
+}
+
+const tableColumnCount = computed(() => props.columns.length + (hasActions.value ? 1 : 0))
+const titleColumn = computed(() => props.columns.find((c) => c.mobile === 'title') ?? props.columns[0])
+const statusColumns = computed(() => props.columns.filter((c) => c.mobile === 'status'))
+const metaColumns = computed(() =>
+    props.columns.filter((c) => c !== titleColumn.value && (c.mobile ?? 'meta') === 'meta'),
+)
+
+const interactive = computed(() => !!(props.to || props.select))
+
+function choose(item: T) {
+    if (props.to) router.push(props.to(item))
+    else props.select?.(item)
+}
+
+// ── Phone sort menu ──────────────────────────────────────────────────────────
+
+const sortOptions = computed(() =>
+    props.sort
+        ? props.columns
+            .filter((c) => c.sort)
+            .flatMap((c) => (['asc', 'desc'] as const).map((order) => ({
+                value: `${c.sort}:${order}`,
+                label: t(order === 'asc' ? 'list.sortAsc' : 'list.sortDesc', { label: c.label ?? c.key }),
+            })))
+        : [],
+)
+
+const sortValue = computed({
+    get: () => (props.sort ? `${props.sort.sortKey.value}:${props.sort.sortOrder.value}` : ''),
+    set: (value: string) => {
+        const [key, order] = value.split(':')
+        if (key && (order === 'asc' || order === 'desc')) props.sort?.set(key, order)
+    },
+})
+</script>
+
+<template>
+    <!-- ── Phone: cards ─────────────────────────────────────────────────────── -->
+    <div v-if="isPhone" class="flex flex-col gap-3" data-testid="list-cards">
+        <label v-if="sortOptions.length && items.length > 1" class="flex items-center gap-2 text-sm text-muted-foreground">
+            <span class="shrink-0">{{ t('list.sortBy') }}</span>
+            <NativeSelect v-model="sortValue" class="h-8 w-auto py-1" data-testid="list-sort">
+                <NativeSelectOption v-for="o in sortOptions" :key="o.value" :value="o.value">{{ o.label }}</NativeSelectOption>
+            </NativeSelect>
+        </label>
+
+        <div class="rounded-md border">
+            <ul v-if="loading" class="divide-y" :aria-label="label" aria-busy="true">
+                <li v-for="n in skeletonRows" :key="n" class="flex flex-col gap-2 px-4 py-3">
+                    <Skeleton class="h-4 w-2/3" />
+                    <Skeleton class="h-3 w-1/2" />
+                </li>
+            </ul>
+
+            <div v-else-if="items.length === 0">
+                <slot name="empty" />
+            </div>
+
+            <ul v-else class="divide-y" :aria-label="label">
+                <li v-for="item in items" :key="item.id" data-testid="list-card"
+                    class="relative flex items-start gap-2 px-4 py-3 transition-colors"
+                    :class="{ 'hover:bg-muted/50 has-[[data-row-link]:focus-visible]:bg-muted/50': interactive }">
+                    <div class="flex min-w-0 flex-1 flex-col gap-1">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="min-w-0 break-words font-medium" :class="titleColumn?.class">
+                                <!-- The link covers the whole card (after:inset-0); other controls sit above it -->
+                                <RouterLink v-if="to" :to="to(item)" data-row-link
+                                    class="outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+                                    :aria-label="rowLabel?.(item)">
+                                    <slot :name="titleColumn!.key" :item="item">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
+                                </RouterLink>
+                                <button v-else-if="select" type="button" data-row-link
+                                    class="text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+                                    :aria-label="rowLabel?.(item)" :aria-expanded="expanded ? expanded(item) : undefined"
+                                    @click="choose(item)">
+                                    <slot :name="titleColumn!.key" :item="item">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
+                                </button>
+                                <slot v-else :name="titleColumn!.key" :item="item">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
+                            </div>
+                            <div v-for="c in statusColumns" :key="c.key"
+                                class="relative z-10 flex shrink-0 items-center gap-1.5 empty:hidden">
+                                <slot :name="c.key" :item="item" />
+                            </div>
+                        </div>
+                        <div v-if="metaColumns.length"
+                            class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted-foreground [&_a]:relative [&_a]:z-10 [&_button]:relative [&_button]:z-10">
+                            <div v-for="c in metaColumns" :key="c.key" :data-column="c.key"
+                                class="flex min-w-0 items-center gap-1.5 not-first:before:content-['·']" :class="c.class">
+                                <!-- The trailing space keeps label and value apart for screen readers -->
+                                <span v-if="c.mobileLabel && c.label">{{ `${c.label} ` }}</span>
+                                <slot :name="c.key" :item="item">{{ (item as Record<string, unknown>)[c.key] }}</slot>
+                            </div>
+                        </div>
+                        <div v-if="expanded?.(item) && $slots.detail" class="relative z-10 mt-1">
+                            <slot name="detail" :item="item" />
+                        </div>
+                    </div>
+                    <div v-if="hasActions" class="relative z-10 -my-1 -mr-2 shrink-0">
+                        <slot name="actions" :item="item" />
+                    </div>
+                </li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- ── md and up: table ─────────────────────────────────────────────────── -->
+    <!-- w-0 min-w-full: a table wider than the page scrolls inside it instead of widening it -->
+    <div v-else class="w-0 min-w-full overflow-x-auto rounded-md border" data-testid="list-table">
+        <Table>
+            <TableHeader>
+                <TableRow>
+                    <template v-for="c in columns" :key="c.key">
+                        <SortableTableHead v-if="sort && c.sort" :label="c.label ?? ''"
+                            :class="cn(c.from && FROM[c.from], c.headClass)"
+                            :active="sort.sortKey.value === c.sort" :order="sort.sortOrder.value"
+                            @toggle="sort.toggle(c.sort, c.sortFirst)" />
+                        <TableHead v-else :class="cn(c.from && FROM[c.from], c.headClass)" :title="c.title">
+                            {{ c.label }}
+                        </TableHead>
+                    </template>
+                    <TableHead v-if="hasActions" class="w-13">
+                        <span class="sr-only">{{ t('list.actions') }}</span>
+                    </TableHead>
+                </TableRow>
+            </TableHeader>
+
+            <TableBody>
+                <template v-if="loading">
+                    <TableRow v-for="n in skeletonRows" :key="n">
+                        <TableCell v-for="c in columns" :key="c.key" :class="c.from && FROM[c.from]">
+                            <Skeleton class="h-4 w-full" />
+                        </TableCell>
+                        <TableCell v-if="hasActions" />
+                    </TableRow>
+                </template>
+
+                <TableRow v-else-if="items.length === 0" class="hover:bg-transparent">
+                    <TableCell :colspan="tableColumnCount">
+                        <slot name="empty" />
+                    </TableCell>
+                </TableRow>
+
+                <template v-else>
+                    <template v-for="item in items" :key="item.id">
+                        <TableRow :class="{ 'cursor-pointer': interactive }"
+                            :tabindex="interactive ? 0 : undefined"
+                            :role="to ? 'link' : select ? 'button' : undefined"
+                            :aria-label="interactive ? rowLabel?.(item) : undefined"
+                            :aria-expanded="select && expanded ? expanded(item) : undefined"
+                            @click="interactive && choose(item)"
+                            @keyup.enter.self="interactive && choose(item)">
+                            <TableCell v-for="c in columns" :key="c.key" :class="cn(c.from && FROM[c.from], c.class)">
+                                <slot :name="c.key" :item="item">{{ (item as Record<string, unknown>)[c.key] }}</slot>
+                            </TableCell>
+                            <!-- Row actions do not open the row -->
+                            <TableCell v-if="hasActions" class="text-right" @click.stop @keyup.enter.stop>
+                                <slot name="actions" :item="item" />
+                            </TableCell>
+                        </TableRow>
+                        <TableRow v-if="expanded?.(item) && $slots.detail" class="hover:bg-transparent">
+                            <TableCell :colspan="tableColumnCount" class="bg-muted/30 p-0">
+                                <slot name="detail" :item="item" />
+                            </TableCell>
+                        </TableRow>
+                    </template>
+                </template>
+            </TableBody>
+        </Table>
+    </div>
+</template>

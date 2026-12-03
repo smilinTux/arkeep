@@ -3,14 +3,6 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
-import {
     Select,
     SelectContent,
     SelectItem,
@@ -20,7 +12,6 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { BriefcaseBusiness } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -32,6 +23,8 @@ import { formatElapsed } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -71,6 +64,16 @@ const page = ref(Number(route.query.page) || 1)
 // ---------------------------------------------------------------------------
 
 const offset = computed(() => (page.value - 1) * pageSize)
+
+// On a phone: policy and status on top, then type, agent, start and duration.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'policy', label: t('jobs.colPolicy'), mobile: 'title', class: 'font-medium' },
+    { key: 'type', label: t('jobs.colType') },
+    { key: 'agent', label: t('jobs.colAgent'), class: 'text-muted-foreground' },
+    { key: 'status', label: t('jobs.colStatus'), mobile: 'status' },
+    { key: 'started', label: t('jobs.colStarted'), class: 'text-sm text-muted-foreground' },
+    { key: 'duration', label: t('jobs.colDuration'), class: 'text-sm text-muted-foreground font-mono' },
+])
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 
 // ---------------------------------------------------------------------------
@@ -161,7 +164,7 @@ useLiveRefresh('jobs', fetchJobs)
         </Alert>
 
         <!-- Filter bar -->
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
             <Select v-model="statusFilter">
                 <SelectTrigger class="w-40">
                     <SelectValue :placeholder="t('jobs.allStatuses')" />
@@ -198,77 +201,36 @@ useLiveRefresh('jobs', fetchJobs)
             </span>
         </div>
 
-        <!-- Table -->
-        <div class="border rounded-md overflow-x-auto">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-                        <TableHead>{{ t('jobs.colPolicy') }}</TableHead>
-                        <TableHead>{{ t('jobs.colType') }}</TableHead>
-                        <TableHead>{{ t('jobs.colAgent') }}</TableHead>
-                        <TableHead>{{ t('jobs.colStatus') }}</TableHead>
-                        <TableHead>{{ t('jobs.colStarted') }}</TableHead>
-                        <TableHead>{{ t('jobs.colDuration') }}</TableHead>
-                    </TableRow>
-                </TableHeader>
-
-                <TableBody>
-                    <!-- Loading skeletons -->
-                    <template v-if="loading">
-                        <TableRow v-for="n in 5" :key="n">
-                            <TableCell v-for="col in 6" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Empty state -->
-                    <template v-else-if="jobs.length === 0">
-                        <TableRow>
-                            <TableCell colspan="6">
-                                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div class="p-4 rounded-full bg-muted">
-                                        <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
-                                    </div>
-                                    <div>
-                                        <p class="font-medium">{{ t('jobs.empty') }}</p>
-                                        <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ t('jobs.emptyDetail') }}
-                                        </p>
-                                    </div>
-                                </div>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Data rows -->
-                    <template v-else>
-                        <TableRow v-for="job in jobs" :key="job.id"
-                            class="cursor-pointer hover:bg-muted/50"
-                            tabindex="0"
-                            role="link"
-                            :aria-label="t('jobs.viewJob', { name: job.policy_name })"
-                            @click="router.push(`/jobs/${job.id}`)"
-                            @keyup.enter="router.push(`/jobs/${job.id}`)">
-                            <TableCell class="font-medium">{{ job.policy_name }}</TableCell>
-                            <TableCell>
-                                <Badge variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
-                            </TableCell>
-                            <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
-                            <TableCell>
-                                <StatusBadge v-bind="jobBadge(job.status)" />
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                <TimeAgo :value="job.started_at" />
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground font-mono">
-                                {{ formatElapsed(job.started_at, job.ended_at) }}
-                            </TableCell>
-                        </TableRow>
-                    </template>
-                </TableBody>
-            </Table>
-        </div>
+        <ResponsiveList :items="jobs" :columns="columns" :loading="loading" :label="t('jobs.title')"
+            :to="(job) => `/jobs/${job.id}`" :row-label="(job) => t('jobs.viewJob', { name: job.policy_name })">
+            <template #policy="{ item: job }">{{ job.policy_name }}</template>
+            <template #type="{ item: job }">
+                <Badge variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
+            </template>
+            <template #agent="{ item: job }">{{ job.agent_name }}</template>
+            <template #status="{ item: job }">
+                <StatusBadge v-bind="jobBadge(job.status)" />
+            </template>
+            <template #started="{ item: job }">
+                <TimeAgo :value="job.started_at" />
+            </template>
+            <template #duration="{ item: job }">
+                {{ formatElapsed(job.started_at, job.ended_at) }}
+            </template>
+            <template #empty>
+                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                    <div class="p-4 rounded-full bg-muted">
+                        <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
+                    </div>
+                    <div>
+                        <p class="font-medium">{{ t('jobs.empty') }}</p>
+                        <p class="mt-1 text-sm text-muted-foreground">
+                            {{ t('jobs.emptyDetail') }}
+                        </p>
+                    </div>
+                </div>
+            </template>
+        </ResponsiveList>
 
         <!-- Pagination -->
         <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">

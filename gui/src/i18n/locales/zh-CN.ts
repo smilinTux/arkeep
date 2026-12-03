@@ -282,6 +282,12 @@ const zhCN: MessageSchema = {
     interrupted: '已中断',
     skipped: '已跳过',
   },
+  list: {
+    sortBy: '排序方式',
+    sortAsc: '{label}，升序',
+    sortDesc: '{label}，降序',
+    actions: '操作',
+  },
   statusTone: {
     healthy: '正常',
     warning: '需要关注',

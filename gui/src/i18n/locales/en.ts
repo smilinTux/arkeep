@@ -289,6 +289,12 @@ const en = {
     skipped: 'Skipped',
   },
   // The six statuses of src/lib/status.ts, as a generic label.
+  list: {
+    sortBy: 'Sort by',
+    sortAsc: '{label}, ascending',
+    sortDesc: '{label}, descending',
+    actions: 'Actions',
+  },
   statusTone: {
     healthy: 'Healthy',
     warning: 'Needs attention',
