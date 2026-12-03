@@ -38,6 +38,7 @@ import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
 import type { PageAction } from '@/components/shared/pageActions'
+import { toast } from '@/composables/useToast'
 
 // ---------------------------------------------------------------------------
 // Route
@@ -208,9 +209,10 @@ async function cancelJob() {
     cancelling.value = true
     try {
         await api(`/api/v1/jobs/${jobId}/cancel`, { method: 'POST' })
+        toast.success(t('toast.jobCancelled'))
         // Optimistic UI: status will be updated via WebSocket event
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('jobDetail.cancelFailed'))
+        toast.error(e, t('jobDetail.cancelFailed'))
     } finally {
         cancelling.value = false
     }

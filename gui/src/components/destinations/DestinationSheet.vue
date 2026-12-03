@@ -38,6 +38,7 @@ import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AlertCircle, AlertTriangle, Archive, CheckCircle2, Loader2 } from '@lucide/vue'
+import { toast } from '@/composables/useToast'
 
 // ---------------------------------------------------------------------------
 // Props / emits
@@ -586,6 +587,7 @@ const onSubmit = handleSubmit(async (formValues) => {
                 await api(`/api/v1/destinations/${res.data.id}`, { method: 'PATCH', body: { enabled: false } })
             }
         }
+        toast.success(t(isEdit.value ? 'toast.saved' : 'toast.created', { name: values.name }))
         emit('update:open', false)
         emit('saved')
     } catch (e: any) {

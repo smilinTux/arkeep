@@ -26,6 +26,7 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import { toast } from '@/composables/useToast'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -188,6 +189,7 @@ async function confirmDelete() {
     deleteLoading.value = true
     try {
         await api(`/api/v1/users/${userToDelete.value.id}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: userToDelete.value.display_name || userToDelete.value.email }))
         deleteDialogOpen.value = false
         userToDelete.value = null
         if (users.value.length === 1 && page.value > 1) {
@@ -195,7 +197,7 @@ async function confirmDelete() {
         }
         await fetchUsers()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('users.deleteFailed'))
+        toast.error(e, t('users.deleteFailed'))
     } finally {
         deleteLoading.value = false
     }
@@ -215,11 +217,12 @@ async function confirmReset() {
     resetLoading.value = true
     try {
         await api(`/api/v1/users/${userToReset.value.id}/2fa/reset`, { method: 'POST' })
+        toast.success(t('toast.twoFactorReset', { name: userToReset.value.display_name || userToReset.value.email }))
         resetDialogOpen.value = false
         userToReset.value = null
         await fetchUsers()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('users.resetFailed'))
+        toast.error(e, t('users.resetFailed'))
     } finally {
         resetLoading.value = false
     }

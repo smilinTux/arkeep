@@ -49,6 +49,7 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import { toast } from '@/composables/useToast'
 
 interface PolicyListResponse {
     items: Policy[]
@@ -203,9 +204,10 @@ async function triggerPolicy(policy: Policy) {
     triggeringId.value = policy.id
     try {
         const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/policies/${policy.id}/trigger`, { method: 'POST' })
+        toast.success(t('toast.backupStarted', { name: policy.name }))
         router.push({ name: 'job-detail', params: { id: res.data.job_id } })
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policies.triggerFailed', { name: policy.name }))
+        toast.error(e, t('policies.triggerFailed', { name: policy.name }))
     } finally {
         triggeringId.value = null
     }
@@ -225,6 +227,7 @@ async function confirmDelete() {
     deleteLoading.value = true
     try {
         await api(`/api/v1/policies/${policyToDelete.value.id}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: policyToDelete.value.name }))
         deleteDialogOpen.value = false
         policyToDelete.value = null
         if (policies.value.length === 1 && page.value > 1) {
@@ -232,7 +235,7 @@ async function confirmDelete() {
         }
         await fetchPolicies()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policies.deleteFailed'))
+        toast.error(e, t('policies.deleteFailed'))
     } finally {
         deleteLoading.value = false
     }

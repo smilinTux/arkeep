@@ -35,6 +35,7 @@ import { Separator } from '@/components/ui/separator'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Agent, ApiResponse, RestoreResponse, Snapshot, SnapshotFileEntry } from '@/types'
 import SnapshotFileTree from '@/components/snapshots/SnapshotFileTree.vue'
+import { toast } from '@/composables/useToast'
 
 // ---------------------------------------------------------------------------
 // Props & emits
@@ -288,6 +289,7 @@ const onSubmit = handleSubmit(async () => {
                 }),
             },
         )
+        toast.success(t('toast.restoreStarted'))
         emit('update:open', false)
         router.push({ name: 'job-detail', params: { id: res.data.job_id } })
     } catch (e: any) {

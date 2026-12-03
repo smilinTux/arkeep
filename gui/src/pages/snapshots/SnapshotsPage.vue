@@ -37,6 +37,7 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import { toast } from '@/composables/useToast'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -90,7 +91,6 @@ const restoreSnapshot = ref<Snapshot | null>(null)
 
 // Sync
 const syncLoading = ref(false)
-const syncMessage = ref<string | null>(null)
 
 // Delete dialog
 const deleteDialogOpen = ref(false)
@@ -188,6 +188,7 @@ async function confirmDelete() {
     const deletedId = snapshotToDelete.value.id
     try {
         await api(`/api/v1/snapshots/${deletedId}`, { method: 'DELETE' })
+        toast.success(t('toast.snapshotDeleted', { id: abbreviate(snapshotToDelete.value.restic_snapshot_id) }))
         deleteDialogOpen.value = false
         snapshotToDelete.value = null
         if (snapshots.value.length === 1 && page.value > 1) {
@@ -195,7 +196,7 @@ async function confirmDelete() {
         }
         await fetchSnapshots()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('snapshots.deleteFailed'))
+        toast.error(e, t('snapshots.deleteFailed'))
     } finally {
         deleteLoading.value = false
     }
@@ -223,8 +224,6 @@ async function enabledDestinationIds(): Promise<string[]> {
 // that cannot be synced right now are reported without stopping the others.
 async function syncSnapshots() {
     syncLoading.value = true
-    error.value = null
-    syncMessage.value = null
     const results: SyncDestinationResponse[] = []
     const failures: string[] = []
     try {
@@ -239,21 +238,20 @@ async function syncSnapshots() {
             }
         }
         if (results.length > 0) {
-            syncMessage.value = summariseSync(results)
-            setTimeout(() => { syncMessage.value = null }, 6000)
+            toast.success(t('toast.snapshotsSynced'), { description: summariseSync(results) })
         }
         if (failures.length > 0) {
-            error.value = ids.length === 1
+            toast.error(new Error(ids.length === 1
                 ? failures[0]
                 : t('snapshots.syncFailures', {
                     failed: failures.length,
                     total: ids.length,
                     errors: failures.join('; '),
-                })
+                })), t('snapshots.syncFailed'))
         }
         await fetchSnapshots()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('snapshots.syncFailed'))
+        toast.error(e, t('snapshots.syncFailed'))
     } finally {
         syncLoading.value = false
     }
@@ -280,9 +278,6 @@ useLiveRefresh('snapshots', fetchSnapshots)
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>
-        </Alert>
-        <Alert v-if="syncMessage" variant="success">
-            <AlertDescription>{{ syncMessage }}</AlertDescription>
         </Alert>
 
         <!-- Filter bar -->

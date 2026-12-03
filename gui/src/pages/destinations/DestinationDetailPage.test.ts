@@ -4,6 +4,7 @@ import { mountPage, openMenu, settle } from '@/test/mount'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/services/api'
 import type { Destination, User } from '@/types'
+import { useToast } from '@/composables/useToast'
 import DestinationDetailPage from './DestinationDetailPage.vue'
 
 vi.mock('@/services/api', () => ({
@@ -48,6 +49,30 @@ async function mountAs(role: 'admin' | 'user', dest: Destination = destination) 
 describe('DestinationDetailPage', () => {
   beforeEach(() => {
     vi.mocked(api).mockReset()
+    useToast().toasts.value = []
+  })
+
+  // Retention and checks need a retention policy and an agent to run them.
+  const retaining: Destination = { ...destination, retention_enabled: true, retention_agent_id: 'a1', retention_schedule: '0 3 * * *' }
+
+  it('toasts when retention starts, with a link to its job', async () => {
+    const wrapper = await mountAs('admin', retaining)
+    vi.mocked(api).mockImplementation(async (url: string) =>
+      url.endsWith('/trigger-retention') ? { data: { job_id: 'j9' } } : { data: { items: [], total: 0 } })
+    await wrapper.get('[data-testid="run-retention"]').trigger('click')
+    await settle()
+    const [toast] = useToast().toasts.value
+    expect(toast).toMatchObject({ variant: 'success', title: 'Retention started on usb-disk' })
+    expect(toast!.action!.to).toEqual({ name: 'job-detail', params: { id: 'j9' } })
+  })
+
+  it('toasts why an action failed, in plain words', async () => {
+    const wrapper = await mountAs('admin', retaining)
+    vi.mocked(api).mockRejectedValue(Object.assign(new Error(''), { status: 403 }))
+    await wrapper.get('[data-testid="run-check"]').trigger('click')
+    await settle()
+    const [toast] = useToast().toasts.value
+    expect(toast).toMatchObject({ variant: 'destructive', description: 'You do not have permission to do this. Ask an administrator if you need it.' })
   })
 
   it('lets an admin start a new repository after confirming', async () => {

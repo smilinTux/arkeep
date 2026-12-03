@@ -58,6 +58,7 @@ import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import * as z from 'zod'
 import { integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MIN_REPO_PASSWORD_LENGTH } from '@/lib/validation'
+import { toast } from '@/composables/useToast'
 
 const authStore = useAuthStore()
 const { t } = useI18n()
@@ -882,6 +883,7 @@ const onSubmit = handleSubmit(async (values) => {
       }
     }
 
+    toast.success(t(isEdit.value ? 'toast.saved' : 'toast.created', { name: values.name }))
     emit('update:open', false)
     emit('saved')
   } catch (e: any) {

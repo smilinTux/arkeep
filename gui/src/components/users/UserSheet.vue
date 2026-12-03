@@ -21,6 +21,7 @@ import { AlertCircle, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { passwordSchema } from '@/lib/validation'
 import type { User } from '@/types'
+import { toast } from '@/composables/useToast'
 
 // ---------------------------------------------------------------------------
 // Props / emits
@@ -149,6 +150,7 @@ const onSubmit = handleSubmit(async (values) => {
                 },
             })
         }
+        toast.success(t(isEdit.value ? 'toast.saved' : 'toast.created', { name: values.display_name || values.email || '' }))
         emit('update:open', false)
         emit('saved')
     } catch (e: any) {

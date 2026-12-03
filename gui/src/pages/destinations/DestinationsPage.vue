@@ -50,6 +50,7 @@ import ImportSnapshotsDialog from '@/components/destinations/ImportSnapshotsDial
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import { toast } from '@/composables/useToast'
 
 interface DestinationListResponse {
   items: Destination[]
@@ -216,6 +217,7 @@ async function confirmDelete() {
   deleteLoading.value = true
   try {
     await api(`/api/v1/destinations/${destinationToDelete.value.id}`, { method: 'DELETE' })
+    toast.success(t('toast.deleted', { name: destinationToDelete.value.name }))
     deleteDialogOpen.value = false
     destinationToDelete.value = null
     if (destinations.value.length === 1 && page.value > 1) {
@@ -223,7 +225,7 @@ async function confirmDelete() {
     }
     await fetchDestinations()
   } catch (e: any) {
-    error.value = apiErrorMessage(e, t('destinations.deleteFailed'))
+    toast.error(e, t('destinations.deleteFailed'))
   } finally {
     deleteLoading.value = false
   }

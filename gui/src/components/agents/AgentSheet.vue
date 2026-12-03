@@ -24,6 +24,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Agent, ApiResponse } from '@/types'
+import { toast } from '@/composables/useToast'
 
 // ---------------------------------------------------------------------------
 // Props / emits
@@ -92,6 +93,7 @@ const onSubmit = handleSubmit(async (values) => {
             method: 'PATCH',
             body: { name: values.name },
         })
+        toast.success(t('toast.saved', { name: values.name }))
         emit('update:open', false)
         emit('saved')
         resetForm()

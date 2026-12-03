@@ -42,7 +42,7 @@ import type { PageAction } from '@/components/shared/pageActions'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
+import type { Destination, Job, ApiResponse, SyncDestinationResponse, TriggerResponse } from '@/types'
 import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import { formatDateTime, formatBytes } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
@@ -53,6 +53,7 @@ import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import { toast } from '@/composables/useToast'
 
 defineOptions({ inheritAttrs: false })
 
@@ -116,7 +117,6 @@ const deleteLoading = ref(false)
 const triggerLoading = ref(false)
 const checkLoading = ref(false)
 const syncLoading = ref(false)
-const syncMessage = ref<string | null>(null)
 const resetRepoDialogOpen = ref(false)
 const resetRepoLoading = ref(false)
 
@@ -179,14 +179,19 @@ function refreshAll(options: FetchOptions = {}) {
 // Actions
 // ---------------------------------------------------------------------------
 
+// The follow-up link of a toast about a job just started.
+function viewJob(jobId: string) {
+    return { label: t('toast.viewJob'), to: { name: 'job-detail', params: { id: jobId } } }
+}
+
 async function triggerRetention() {
     triggerLoading.value = true
-    error.value = null
     try {
-        await api(`/api/v1/destinations/${destinationId}/trigger-retention`, { method: 'POST' })
+        const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/destinations/${destinationId}/trigger-retention`, { method: 'POST' })
+        toast.success(t('toast.retentionStarted', { name: destination.value?.name ?? '' }), { action: viewJob(res.data.job_id) })
         setTimeout(fetchJobs, 800)
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.triggerRetentionFailed'))
+        toast.error(e, t('destinationDetail.triggerRetentionFailed'))
     } finally {
         triggerLoading.value = false
     }
@@ -196,12 +201,12 @@ async function triggerRetention() {
 // even when scheduled checks are off: it only needs the maintenance agent.
 async function triggerCheck() {
     checkLoading.value = true
-    error.value = null
     try {
-        await api(`/api/v1/destinations/${destinationId}/trigger-check`, { method: 'POST' })
+        const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/destinations/${destinationId}/trigger-check`, { method: 'POST' })
+        toast.success(t('toast.checkStarted', { name: destination.value?.name ?? '' }), { action: viewJob(res.data.job_id) })
         setTimeout(fetchJobs, 800)
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.triggerCheckFailed'))
+        toast.error(e, t('destinationDetail.triggerCheckFailed'))
     } finally {
         checkLoading.value = false
     }
@@ -211,16 +216,13 @@ async function triggerCheck() {
 // Arkeep are reflected in the snapshot list (issue #288).
 async function syncSnapshots() {
     syncLoading.value = true
-    error.value = null
-    syncMessage.value = null
     try {
         const res = await api<ApiResponse<SyncDestinationResponse>>(
             `/api/v1/destinations/${destinationId}/sync`, { method: 'POST' })
-        syncMessage.value = summariseSync([res.data])
-        setTimeout(() => { syncMessage.value = null }, 6000)
+        toast.success(t('toast.snapshotsSynced'), { description: summariseSync([res.data]) })
         fetchDestination()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.syncFailed'))
+        toast.error(e, t('destinationDetail.syncFailed'))
     } finally {
         syncLoading.value = false
     }
@@ -231,13 +233,13 @@ async function syncSnapshots() {
 // missing repository fails backups instead of being recreated empty.
 async function confirmResetRepository() {
     resetRepoLoading.value = true
-    error.value = null
     try {
         const res = await api<ApiResponse<Destination>>(
             `/api/v1/destinations/${destinationId}/reset-repository`, { method: 'POST' })
         destination.value = res.data
+        toast.success(t('toast.newRepository', { name: res.data.name }))
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.resetFailed'))
+        toast.error(e, t('destinationDetail.resetFailed'))
     } finally {
         resetRepoLoading.value = false
         resetRepoDialogOpen.value = false
@@ -248,9 +250,10 @@ async function confirmDelete() {
     deleteLoading.value = true
     try {
         await api(`/api/v1/destinations/${destinationId}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: destination.value?.name ?? '' }))
         router.push('/destinations')
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.deleteFailed'))
+        toast.error(e, t('destinationDetail.deleteFailed'))
     } finally {
         deleteLoading.value = false
         deleteDialogOpen.value = false
@@ -335,9 +338,6 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>
-        </Alert>
-        <Alert v-if="syncMessage" variant="success">
-            <AlertDescription>{{ syncMessage }}</AlertDescription>
         </Alert>
 
         <!-- ── Info cards ──────────────────────────────────────────────────── -->

@@ -20,6 +20,7 @@ import { AlertCircle, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { passwordSchema } from '@/lib/validation'
 import type { User } from '@/types'
+import { toast } from '@/composables/useToast'
 
 const props = defineProps<{
     open: boolean
@@ -72,6 +73,7 @@ const onSubmit = handleSubmit(async (values) => {
             method: 'POST',
             body: { password: values.password, must_change: values.must_change },
         })
+        toast.success(t('toast.passwordSet', { name: props.user.display_name || props.user.email }))
         emit('update:open', false)
         emit('saved')
     } catch (e) {

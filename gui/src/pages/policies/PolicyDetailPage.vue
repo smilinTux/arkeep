@@ -42,10 +42,11 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import { jobBadge } from '@/lib/jobUtils'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
-import type { Policy, Job, ApiResponse } from '@/types'
+import type { Policy, Job, ApiResponse, TriggerResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import { scheduleLabel } from '@/lib/cron'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import { toast } from '@/composables/useToast'
 
 defineOptions({ inheritAttrs: false })
 
@@ -152,13 +153,15 @@ function sourceTypeLabel(type: string): string {
 
 async function triggerPolicy() {
     triggerLoading.value = true
-    error.value = null
     try {
-        await api(`/api/v1/policies/${policyId}/trigger`, { method: 'POST' })
+        const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/policies/${policyId}/trigger`, { method: 'POST' })
+        toast.success(t('toast.backupStarted', { name: policy.value?.name ?? '' }), {
+            action: { label: t('toast.viewJob'), to: { name: 'job-detail', params: { id: res.data.job_id } } },
+        })
         // Refresh jobs after a short delay to pick up the new pending job
         setTimeout(fetchJobs, 800)
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policyDetail.triggerFailed'))
+        toast.error(e, t('policyDetail.triggerFailed'))
     } finally {
         triggerLoading.value = false
     }
@@ -168,9 +171,10 @@ async function confirmDelete() {
     deleteLoading.value = true
     try {
         await api(`/api/v1/policies/${policyId}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: policy.value?.name ?? '' }))
         router.push('/policies')
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policyDetail.deleteFailed'))
+        toast.error(e, t('policyDetail.deleteFailed'))
     } finally {
         deleteLoading.value = false
         deleteDialogOpen.value = false

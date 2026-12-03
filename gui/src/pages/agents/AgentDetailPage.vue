@@ -53,6 +53,7 @@ import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
 import type { PageAction } from '@/components/shared/pageActions'
 import { usePageTitle } from '@/composables/usePageTitle'
+import { toast } from '@/composables/useToast'
 
 defineOptions({ inheritAttrs: false })
 
@@ -235,9 +236,10 @@ async function confirmResetIdentity() {
     resetIdentityLoading.value = true
     try {
         await api(`/api/v1/agents/${agentId}/reset-identity`, { method: 'POST' })
+        toast.success(t('toast.identityReset', { name: mergedAgent.value?.name ?? '' }))
         await fetchAgent()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('agentDetail.resetFailed'))
+        toast.error(e, t('agentDetail.resetFailed'))
     } finally {
         resetIdentityLoading.value = false
         resetIdentityDialogOpen.value = false

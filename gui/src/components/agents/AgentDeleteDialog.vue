@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse } from '@/types'
+import { toast } from '@/composables/useToast'
 
 interface UsageRef { id: string; name: string }
 interface AgentUsage { policies: UsageRef[]; destinations: UsageRef[] }
@@ -65,6 +66,7 @@ async function confirmDelete(): Promise<void> {
     error.value = null
     try {
         await api(`/api/v1/agents/${props.agent.id}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: props.agent.name }))
         emit('update:open', false)
         emit('deleted')
     } catch (e) {
