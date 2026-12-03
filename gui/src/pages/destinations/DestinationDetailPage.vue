@@ -51,6 +51,7 @@ import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -476,7 +477,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <template v-if="destination.last_check_status">
                     <StatusBadge :status="checkStatus(destination.last_check_status)"
                         :label="destination.last_check_status === 'succeeded' ? t('destinationDetail.passed') : t('destinationDetail.failed')" />
-                    <span class="text-muted-foreground">{{ formatDateTime(destination.last_check_at) }}</span>
+                    <span class="text-muted-foreground"><TimeAgo :value="destination.last_check_at" /></span>
                     <RouterLink v-if="destination.last_check_job_id"
                         :to="{ name: 'job-detail', params: { id: destination.last_check_job_id } }"
                         class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
@@ -552,10 +553,10 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                                     <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDateTime(job.started_at) }}
+                                    <TimeAgo :value="job.started_at" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDateTime(job.ended_at) }}
+                                    <TimeAgo :value="job.ended_at" />
                                 </TableCell>
                             </TableRow>
                         </template>

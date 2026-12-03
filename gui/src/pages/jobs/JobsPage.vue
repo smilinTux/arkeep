@@ -28,8 +28,9 @@ import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
 import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
-import { formatDateTime, formatElapsed } from '@/lib/format'
+import { formatElapsed } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -263,7 +264,7 @@ useLiveRefresh('jobs', fetchJobs)
                                 <StatusBadge v-bind="jobBadge(job.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatDateTime(job.started_at) }}
+                                <TimeAgo :value="job.started_at" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground font-mono">
                                 {{ formatElapsed(job.started_at, job.ended_at) }}

@@ -15,6 +15,7 @@ import { AlertCircle, KeyRound } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { formatDateTime } from '@/lib/format'
 import type { ApiResponse, ApiToken } from '@/types'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 const { t } = useI18n()
 
@@ -99,9 +100,9 @@ function isExpired(t: ApiToken): boolean {
                             <TableCell class="text-sm">{{ token.user_email }}</TableCell>
                             <TableCell class="text-sm font-medium">{{ token.name }}</TableCell>
                             <TableCell><code class="text-xs">{{ token.hint }}…</code></TableCell>
-                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap">{{ formatDateTime(token.created_at) }}</TableCell>
+                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap"><TimeAgo :value="token.created_at" /></TableCell>
                             <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
-                                {{ token.last_used_at ? formatDateTime(token.last_used_at) : t('apiTokens.never') }}
+                                <TimeAgo :value="token.last_used_at" :fallback="t('apiTokens.never')" />
                             </TableCell>
                             <TableCell class="text-sm whitespace-nowrap"
                                 :class="isExpired(token) ? 'text-destructive' : 'text-muted-foreground'">
