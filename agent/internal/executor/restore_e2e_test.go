@@ -372,8 +372,8 @@ func TestPreviewRestoreE2E(t *testing.T) {
 
 		raw, err := json.Marshal(restorePayload{
 			ResticSnapshotID: id, TargetPath: "/", IncludePaths: []string{src},
-			RepoPassword: "test-password",
-			Destination:  destinationPayload{DestinationID: "dest-1", Type: "local", RepoURL: env.repoURL},
+			RepoPassword:   "test-password",
+			Destination:    destinationPayload{DestinationID: "dest-1", Type: "local", RepoURL: env.repoURL},
 			RestoreOptions: restic.RestoreOptions{Overwrite: "if-changed", Delete: true},
 		})
 		if err != nil {

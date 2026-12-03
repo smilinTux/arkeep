@@ -1055,11 +1055,11 @@ func TestPreviewCollector(t *testing.T) {
 
 func TestParentPath(t *testing.T) {
 	for in, want := range map[string]string{
-		"/a/b/c.txt":  "/a/b",
-		"/a":          "",
-		"/":           "",
+		"/a/b/c.txt": "/a/b",
+		"/a":         "",
+		"/":          "",
 		`C:\Users\a`: `C:\Users`,
-		"rel":         "",
+		"rel":        "",
 	} {
 		if got := parentPath(in); got != want {
 			t.Errorf("parentPath(%q) = %q, want %q", in, got, want)
