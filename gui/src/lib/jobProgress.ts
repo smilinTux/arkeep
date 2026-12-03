@@ -57,9 +57,12 @@ export function averageRate(p: Pick<JobProgress, 'bytes_done' | 'seconds_elapsed
  * rate yet).
  */
 export function secondsLeft(
-    p: Pick<JobProgress, 'seconds_remaining' | 'bytes_done' | 'total_bytes'>,
+    p: Pick<JobProgress, 'seconds_remaining' | 'bytes_done' | 'total_bytes'> & { percent_done?: number },
     rate: number | null = null,
 ): number | null {
+    // Both estimates are about reading; once everything is read, restic
+    // reports nothing about the upload still running (see backupStage).
+    if ((p.percent_done ?? 0) >= 1 || (p.total_bytes > 0 && p.bytes_done >= p.total_bytes)) return null
     if (p.seconds_remaining && p.seconds_remaining > 0) return p.seconds_remaining
     if (rate && rate > 0 && p.total_bytes > p.bytes_done) return (p.total_bytes - p.bytes_done) / rate
     return null
@@ -109,6 +112,37 @@ export function currentDestinationId(job: Pick<Job, 'destinations'>, progress?: 
     // The progress may still name a destination whose result just arrived.
     const named = open.find((d) => d.destination_id === progress?.destination_id)
     return (named ?? open[0])?.destination_id ?? null
+}
+
+/**
+ * The stage of a backup to one destination, from its progress:
+ *
+ * - counting: restic is still counting the files to back up, so the share
+ *   done means little yet;
+ * - reading: restic reads, splits and deduplicates the files; its byte
+ *   counts and percent_done measure this;
+ * - finishing: everything is read, but the job is not over. restic still
+ *   uploads the data it read (slowly with an upload limit) and then saves the
+ *   snapshot. It reports no progress for that, so neither a share done nor
+ *   a time left can be given.
+ */
+export type BackupStage = 'counting' | 'reading' | 'finishing'
+
+export function backupStage(p: Pick<JobProgress, 'percent_done' | 'bytes_done' | 'total_bytes' | 'total_files'>): BackupStage {
+    if (p.percent_done >= 1 || (p.total_bytes > 0 && p.bytes_done >= p.total_bytes)) return 'finishing'
+    if (p.total_files === 0) return 'counting'
+    return 'reading'
+}
+
+/**
+ * The share of a running backup to show, in percent: restic's share read, but
+ * never 100 while the job runs (the upload and the snapshot are still to
+ * come, see backupStage). null in the finishing stage, which has no share.
+ */
+export function runningPercent(p: Pick<JobProgress, 'percent_done' | 'bytes_done' | 'total_bytes' | 'total_files'>): number | null {
+    if (backupStage(p) === 'finishing') return null
+    const percent = Number.isFinite(p.percent_done) ? p.percent_done * 100 : 0
+    return Math.min(Math.max(percent, 0), 99)
 }
 
 /**

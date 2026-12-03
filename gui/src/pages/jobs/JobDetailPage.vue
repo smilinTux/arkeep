@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -27,7 +27,8 @@ import RefreshButton from '@/components/shared/RefreshButton.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import { useWebSocket } from '@/services/websocket'
+import { useWebSocket, wsClient } from '@/services/websocket'
+import { mergeJobLogs } from '@/lib/jobLogs'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Job, JobLog, JobProgress, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent, RepairParams } from '@/types'
 import { destinationFailureSummary, isPartial, jobBadge, destinationNames, withDestinationNames } from '@/lib/jobUtils'
@@ -120,6 +121,13 @@ useIntervalFn(() => { now.value = Date.now() }, 1_000)
 // Terminal job states. Once the job reaches one of these, an in-flight fetch
 // started while it was still running must not revert it back to a live state.
 const TERMINAL: JobStatus[] = ['succeeded', 'failed', 'cancelled', 'interrupted']
+
+// LOG_SYNC_MS is how often the stored log is fetched again while the job
+// runs, LOG_FINAL_FETCH_MS how long after the end it is fetched once more:
+// the server stores log lines within a few seconds (see fetchLogs).
+const LOG_SYNC_MS = 5_000
+const LOG_FINAL_FETCH_MS = 3_000
+let unmounted = false
 const terminalSeen = ref(false)
 
 // paramLines lists the options the job was started with: a repair's or a
@@ -178,10 +186,8 @@ async function fetchJob() {
     }
 }
 
-// refreshJobMeta fetches only the job metadata and destinations without touching
-// the logs array. Called on terminal WS status updates so that live WS log
-// entries already accumulated in memory are not wiped by a potentially-stale
-// DB fetch (the bulk log insert may not have completed yet at that point).
+// refreshJobMeta fetches only the job metadata and destinations, for the
+// status updates; the log has its own fetches (see fetchLogs).
 async function refreshJobMeta() {
     try {
         const res = await api<ApiResponse<Job>>(`/api/v1/jobs/${jobId}`)
@@ -193,10 +199,13 @@ async function refreshJobMeta() {
     }
 }
 
+// fetchLogs loads the stored log and merges it with the lines shown: it fills
+// in the lines this page missed live (sent before it subscribed, or while the
+// socket reopened) and keeps the live lines the server has not stored yet.
 async function fetchLogs() {
     try {
         const res = await api<ApiResponse<JobLog[]>>(`/api/v1/jobs/${jobId}/logs`)
-        logs.value = res.data.filter(l => !isResticJson(l.message))
+        logs.value = mergeJobLogs(res.data.filter(l => !isResticJson(l.message)), logs.value)
     } catch {
         // Non-fatal — the job detail is still usable without logs.
     }
@@ -297,13 +306,16 @@ useWebSocket<JobLogPayload>(`job:${jobId}`, (msg) => {
             job.value.ended_at = p.finished_at ?? job.value.ended_at
         }
 
-        // Once the job reaches a terminal state, refresh only the job metadata
-        // (status, destinations, timestamps) without touching the logs array.
-        // The bulk DB log insert may not have completed yet, so calling
-        // fetchLogs() here would wipe live WS log entries with an empty result.
+        // Once the job reaches a terminal state, refresh the job metadata
+        // (status, destinations, timestamps) and the log. The server stores
+        // the last lines when the agent's log stream ends, which can be a
+        // moment after the status, so the log is fetched again shortly after;
+        // fetchLogs merges, so live lines not stored yet are kept.
         if (TERMINAL.includes(p.status as JobStatus)) {
             terminalSeen.value = true
             refreshJobMeta()
+            fetchLogs()
+            setTimeout(() => { if (!unmounted) fetchLogs() }, LOG_FINAL_FETCH_MS)
         }
     }
 })
@@ -314,10 +326,24 @@ useWebSocket<JobLogPayload>(`job:${jobId}`, (msg) => {
 
 onMounted(fetchJob)
 
+// While the job runs, the stored log is fetched again every few seconds and
+// whenever the socket comes back: live lines sent before this page
+// subscribed, or while the socket reopened to add the job's topic, are
+// otherwise lost (e.g. a page opened from the Run Now toast).
+const { pause: pauseLogSync, resume: resumeLogSync } = useIntervalFn(() => { fetchLogs() }, LOG_SYNC_MS, { immediate: false })
+watch(() => !!job.value && isRunning.value && !terminalSeen.value, (live) => {
+    if (live) resumeLogSync()
+    else pauseLogSync()
+}, { immediate: true })
+const stopReconnect = wsClient.onReconnect(() => { fetchLogs() })
+onUnmounted(() => {
+    unmounted = true
+    stopReconnect()
+})
+
 // Refresh the job's metadata when it changes on the server (destinations
 // finishing, a cancel, an interruption), or when the socket comes back. Only
-// the metadata, like the terminal job.status handler above: the logs stay as
-// they arrived live.
+// the metadata: the log is kept in step by the fetches above.
 useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () => refreshJobMeta())
 
 // What only the live stream tells: the files restic reads now, how many it

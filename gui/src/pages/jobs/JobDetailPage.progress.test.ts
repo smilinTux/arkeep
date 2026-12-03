@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { mountPage } from '@/test/mount'
 import JobDetailPage from './JobDetailPage.vue'
+import { wsClient } from '@/services/websocket'
 
 const { api, ws } = vi.hoisted(() => ({
     api: vi.fn(),
@@ -35,9 +36,11 @@ function runningJob(progress?: unknown) {
     }
 }
 
-function log(message: string) {
-    ws.handler!({ type: 'job.log', topic: 'job:job-1', payload: { job_id: 'job-1', level: 'info', message, timestamp: '2026-12-03T02:53:04Z' } })
+function log(message: string, timestamp = '2026-12-03T02:53:04Z') {
+    ws.handler!({ type: 'job.log', topic: 'job:job-1', payload: { job_id: 'job-1', level: 'info', message, timestamp } })
 }
+
+const stored = (id: string, message: string, timestamp: string) => ({ id, level: 'info', message, timestamp })
 
 describe('JobDetailPage', () => {
     beforeEach(() => {
@@ -92,5 +95,71 @@ describe('JobDetailPage', () => {
         const lines = w.get('[data-testid="job-log"]').findAll('li').map((l) => l.text())
         expect(lines).toHaveLength(2)
         expect(lines[1]).toContain('backing up to destination USB rotation disk')
+    })
+
+    describe('log of a page opened while the job runs', () => {
+        let storedLogs: ReturnType<typeof stored>[] = []
+
+        async function mountWithLogs() {
+            api.mockImplementation((url: string) =>
+                Promise.resolve(url.endsWith('/logs') ? { data: [...storedLogs] } : runningJob()))
+            const { wrapper } = await mountPage(JobDetailPage, { path: '/jobs/job-1' })
+            return wrapper
+        }
+        const lines = (w: Awaited<ReturnType<typeof mountWithLogs>>) =>
+            w.get('[data-testid="job-log"]').findAll('li').map((l) => l.text())
+
+        beforeEach(() => {
+            // Opened from the Run Now toast: nothing is stored yet, and the
+            // first lines went out live before the page subscribed.
+            storedLogs = []
+        })
+        afterEach(() => {
+            vi.useRealTimers()
+            vi.restoreAllMocks()
+        })
+
+        it('fetches the stored log again while the job runs and fills in the lines it missed', async () => {
+            vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+            const w = await mountWithLogs()
+            expect(w.text()).toContain('Waiting for the first log line.')
+
+            log('backing up to destination usb', '2026-12-03T02:52:05Z')
+            storedLogs = [
+                stored('l1', 'backup started', '2026-12-03T02:52:00Z'),
+                stored('l2', 'backing up to destination usb', '2026-12-03T02:52:05Z'),
+            ]
+            vi.advanceTimersByTime(5_000)
+            await flushPromises()
+            const shown = lines(w)
+            expect(shown).toHaveLength(2)
+            expect(shown[0]).toContain('backup started')
+            expect(shown[1]).toContain('backing up to destination usb')
+        })
+
+        it('fetches the log when the socket comes back', async () => {
+            let reconnect: (() => void) | null = null
+            vi.spyOn(wsClient, 'onReconnect').mockImplementation((listener) => {
+                reconnect = listener
+                return () => {}
+            })
+            const w = await mountWithLogs()
+            storedLogs = [stored('l1', 'backup started', '2026-12-03T02:52:00Z')]
+            reconnect!()
+            await flushPromises()
+            expect(lines(w)[0]).toContain('backup started')
+        })
+
+        it('fetches the log when the job ends, keeping the live lines not stored yet', async () => {
+            const w = await mountWithLogs()
+            log('destination usb done', '2026-12-03T02:53:10Z')
+            storedLogs = [stored('l1', 'backup started', '2026-12-03T02:52:00Z')]
+            ws.handler!({ type: 'job.status', topic: 'job:job-1', payload: { job_id: 'job-1', status: 'succeeded', finished_at: '2026-12-03T02:53:11Z' } })
+            await flushPromises()
+            const shown = lines(w)
+            expect(shown).toHaveLength(2)
+            expect(shown[0]).toContain('backup started')
+            expect(shown[1]).toContain('destination usb done')
+        })
     })
 })

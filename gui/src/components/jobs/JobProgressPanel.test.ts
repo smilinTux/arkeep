@@ -81,6 +81,41 @@ describe('JobProgressPanel', () => {
         expect(current.text()).toContain('Preparing')
     })
 
+    it('says it is reading while restic reads the files', async () => {
+        const w = await render({
+            job: job({ destinations: [dest('usb', 'USB', 'pending')] }),
+            progress: progress(),
+        })
+        expect(w.text()).toContain('Reading and deduplicating')
+    })
+
+    it('never claims 100% while the upload goes on after everything was read', async () => {
+        // An upload limit: restic read all 64 MiB in seconds and keeps
+        // uploading, reporting only the bytes it read and a falling read rate.
+        const w = await render({
+            job: job({ destinations: [dest('usb', 'USB', 'pending')] }),
+            progress: progress({ percent_done: 1, bytes_done: 67_108_864, total_bytes: 67_108_864, files_done: 1, total_files: 1, seconds_remaining: 0 }),
+            rate: 174,
+        })
+        const current = w.get('li[data-state="current"]')
+        expect(current.text()).not.toContain('100%')
+        expect(current.text()).toContain('Finishing')
+        expect(current.get('[data-testid="job-progress-finishing"]').text()).toContain('All 64 MB read')
+        expect(current.text()).not.toContain('left')
+        expect(current.text()).not.toContain('B/s')
+        const bar = current.get('[role="progressbar"]')
+        expect(bar.attributes('data-state')).toBe('indeterminate')
+        expect(bar.attributes('aria-label')).toBe('USB: finishing, no share known')
+    })
+
+    it('caps the share at 99% until everything is read', async () => {
+        const w = await render({
+            job: job({ destinations: [dest('usb', 'USB', 'pending')] }),
+            progress: progress({ percent_done: 0.9996, bytes_done: 999, total_bytes: 1_000 }),
+        })
+        expect(w.get('li[data-state="current"]').text()).toContain('99%')
+    })
+
     it('says while restic is still counting the files', async () => {
         const w = await render({
             job: job({ destinations: [dest('usb', 'USB', 'pending')] }),

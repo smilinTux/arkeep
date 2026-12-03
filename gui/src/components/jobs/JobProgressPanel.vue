@@ -4,7 +4,9 @@
  * its destinations in the order they are written: the finished ones with
  * their result, the one being written with its bar, rate, size and file
  * counts, time left and the files restic is reading, and the ones still to
- * come. An integrity check shows its phases as steps. Other jobs (retention,
+ * come. Once restic has read everything it still uploads and saves the
+ * snapshot without reporting progress: the row then says so, with a bar that
+ * shows no share, instead of claiming 100%. An integrity check shows its phases as steps. Other jobs (retention,
  * repair, restore) report no progress, and say so.
  */
 import { computed } from 'vue'
@@ -13,9 +15,9 @@ import { CircleCheck, Circle, FileText, LoaderCircle, TerminalSquare, TriangleAl
 import { Progress } from '@/components/ui/progress'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
-import { checkPercent, checkPhaseLabel, jobBadge, progressPercent, statusIcon } from '@/lib/jobUtils'
+import { checkPercent, checkPhaseLabel, jobBadge, statusIcon } from '@/lib/jobUtils'
 import { jobStatus, type Status } from '@/lib/status'
-import { averageRate, CHECK_PHASES, currentDestinationId, secondsLeft, splitPath, wholePercent } from '@/lib/jobProgress'
+import { averageRate, backupStage, CHECK_PHASES, currentDestinationId, runningPercent, secondsLeft, splitPath, wholePercent } from '@/lib/jobProgress'
 import { formatBytes, formatCount, formatDuration, formatElapsed, formatRate } from '@/lib/format'
 import type { Job, JobDestination, JobProgress } from '@/types'
 
@@ -71,13 +73,19 @@ const rowProgress = computed(() => {
     if (p.destination_id && p.destination_id !== currentId.value) return null
     return p
 })
-const percent = computed(() => progressPercent(rowProgress.value?.percent_done))
-const rounded = computed(() => wholePercent(percent.value))
-const rate = computed(() => props.rate ?? (rowProgress.value ? averageRate(rowProgress.value) : null))
+// restic counts the files before it knows the total (the share done means
+// little until then), reads them, then uploads and saves the snapshot
+// without reporting progress (see backupStage).
+const stage = computed(() => (rowProgress.value ? backupStage(rowProgress.value) : null))
+const counting = computed(() => stage.value === 'counting')
+const finishing = computed(() => stage.value === 'finishing')
+// null while finishing: the bar then shows no share.
+const percent = computed(() => (rowProgress.value ? runningPercent(rowProgress.value) : 0))
+const rounded = computed(() => wholePercent(percent.value ?? 0))
+// The rate restic measures is the read rate, which says nothing once
+// everything is read.
+const rate = computed(() => finishing.value ? null : props.rate ?? (rowProgress.value ? averageRate(rowProgress.value) : null))
 const left = computed(() => (rowProgress.value ? secondsLeft(rowProgress.value, rate.value) : null))
-// restic counts the files before it knows the total: until then the share
-// done means little.
-const counting = computed(() => !!rowProgress.value && rowProgress.value.total_files === 0)
 const files = computed(() => props.currentFiles.slice(0, 2).map(splitPath))
 
 // Integrity check phases. restic reads pack data only when asked to, so the
@@ -164,7 +172,8 @@ const checkDone = computed(() => (props.checkCounts ? checkPercent(props.checkCo
                             <div v-if="rowState(d) === 'current' && rowProgress"
                                 class="flex items-baseline gap-3 tabular-nums">
                                 <span v-if="rate" class="text-xs text-muted-foreground">{{ formatRate(rate) }}</span>
-                                <span class="text-lg font-semibold leading-none">{{ t('jobProgress.percent', { n: rounded }) }}</span>
+                                <span v-if="finishing" class="text-sm font-medium" data-testid="job-progress-stage">{{ t('jobProgress.finishing') }}</span>
+                                <span v-else class="text-lg font-semibold leading-none">{{ t('jobProgress.percent', { n: rounded }) }}</span>
                             </div>
                             <!-- Finished: result, size added, time taken -->
                             <div v-else-if="rowState(d) === 'done'"
@@ -186,10 +195,16 @@ const checkDone = computed(() => (props.checkCounts ? checkPercent(props.checkCo
                         <template v-if="rowState(d) === 'current'">
                             <template v-if="rowProgress">
                                 <Progress :model-value="percent" class="h-2" indicator-class="bg-status-running-solid"
-                                    :aria-label="t('jobProgress.ariaDestination', { name: d.destination_name, n: rounded })" />
+                                    :aria-label="finishing
+                                        ? t('jobProgress.ariaFinishing', { name: d.destination_name })
+                                        : t('jobProgress.ariaDestination', { name: d.destination_name, n: rounded })" />
                                 <p class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
                                     <span v-if="counting">{{ t('jobProgress.counting') }}</span>
+                                    <span v-else-if="finishing" data-testid="job-progress-finishing">
+                                        {{ t('jobProgress.finishingDetail', { size: formatBytes(rowProgress.total_bytes) }) }}
+                                    </span>
                                     <template v-else>
+                                        <span>{{ t('jobProgress.reading') }}</span>
                                         <span>{{ t('jobProgress.bytesOf', { done: formatBytes(rowProgress.bytes_done), total: formatBytes(rowProgress.total_bytes) }) }}</span>
                                         <span>{{ t('jobProgress.filesOf', rowProgress.total_files, { named: { done: formatCount(rowProgress.files_done), total: formatCount(rowProgress.total_files) } }) }}</span>
                                     </template>
@@ -199,7 +214,7 @@ const checkDone = computed(() => (props.checkCounts ? checkPercent(props.checkCo
                                     <TerminalSquare class="size-3.5 shrink-0" aria-hidden="true" />
                                     {{ t('jobProgress.commandSource', { name: rowProgress.source }) }}
                                 </p>
-                                <div v-if="files.length" class="flex flex-col gap-1">
+                                <div v-if="files.length && !finishing" class="flex flex-col gap-1">
                                     <span class="sr-only">{{ t('jobProgress.nowReading') }}</span>
                                     <p v-for="(f, n) in files" :key="n" :title="f.dir + f.name"
                                         class="flex min-w-0 items-center gap-1.5 font-mono text-xs">
