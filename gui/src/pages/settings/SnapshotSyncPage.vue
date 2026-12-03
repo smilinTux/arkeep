@@ -6,7 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { FieldError } from '@/components/ui/field'
 import { integerInRange } from '@/lib/validation'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { toast } from '@/composables/useToast'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -23,7 +23,6 @@ import type { ApiResponse, SnapshotSyncSettings } from '@/types'
 const loading = ref(false)
 const { t } = useI18n()
 const submitError = ref<string | null>(null)
-const success = ref(false)
 
 // Mirrors maxSnapshotSyncIntervalHours on the server (30 days). An empty
 // field is an error rather than 0, which disables the sync.
@@ -58,7 +57,6 @@ onMounted(fetchSettings)
 
 const submit = handleSubmit(async (values) => {
     submitError.value = null
-    success.value = false
 
     try {
         await api('/api/v1/settings/snapshot-sync', {
@@ -67,8 +65,7 @@ const submit = handleSubmit(async (values) => {
         })
         // The saved values become the ones Discard returns to.
         resetForm({ values })
-        success.value = true
-        setTimeout(() => { success.value = false }, 3000)
+        toast.success(t('settingsSnapshotSync.saved'))
     } catch (e: any) {
         submitError.value = apiErrorMessage(e, t('settingsSnapshotSync.saveFailed'))
     }
@@ -103,14 +100,6 @@ function discard() {
     <!-- Form -->
     <form v-else novalidate @submit="submit">
         <div class="flex flex-col gap-6">
-
-            <Transition enter-active-class="transition-all duration-200" enter-from-class="-translate-y-1 opacity-0"
-                leave-active-class="transition-all duration-150" leave-to-class="-translate-y-1 opacity-0">
-                <Alert v-if="success"
-                    variant="success">
-                    <AlertDescription>{{ t('settingsSnapshotSync.saved') }}</AlertDescription>
-                </Alert>
-            </Transition>
 
             <!-- ── Interval ─────────────────────────────────────────────────── -->
             <div class="flex flex-col gap-2 rounded-lg border px-4 py-3">

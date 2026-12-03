@@ -195,7 +195,7 @@ function isExpired(t: ApiToken): boolean {
 </script>
 
 <template>
-    <div class="grid grid-cols-[280px_1fr] gap-12 py-8 border-b">
+    <div class="grid grid-cols-1 gap-4 py-8 border-b md:grid-cols-[280px_1fr] md:gap-12">
         <div>
             <h2 class="text-sm font-semibold">{{ t('apiTokens.title') }}</h2>
             <p class="mt-1 text-sm text-muted-foreground">

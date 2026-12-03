@@ -23,6 +23,8 @@ import {
 } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import type { PageAction } from '@/components/shared/pageActions'
 import NotificationItem from '@/components/notifications/NotificationItem.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { useNow } from '@/composables/useNow'
@@ -243,6 +245,15 @@ async function open(entry: CollapsedNotification, to: string): Promise<void> {
     router.push(to)
 }
 
+// Marking everything read is the page's main action; the notification
+// settings are one more click for an admin.
+const headerActions = computed<PageAction[]>(() => [
+    { key: 'page-settings', label: t('notifications.page.settings'), icon: Settings, hidden: !auth.isAdmin,
+        onSelect: () => router.push('/settings/notifications') },
+    { key: 'page-mark-all', kind: 'primary', label: t('notifications.markAllRead'), icon: CheckCheck,
+        disabled: notifStore.unreadCount === 0, onSelect: () => { void markAllRead() } },
+])
+
 async function markAllRead(): Promise<void> {
     if (await notifStore.markAllRead()) {
         if (unreadOnly.value) {
@@ -261,26 +272,8 @@ const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text
 <template>
     <div class="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4 sm:p-6">
         <!-- Header -->
-        <div class="flex flex-wrap items-start justify-between gap-4">
-            <div class="min-w-0">
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('notifications.page.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">{{ t('notifications.page.subtitle') }}</p>
-            </div>
-            <div class="flex items-center gap-2">
-                <Button v-if="auth.isAdmin" variant="ghost" size="sm" as-child class="text-muted-foreground">
-                    <RouterLink to="/settings/notifications">
-                        <Settings class="size-4" aria-hidden="true" />
-                        <span class="hidden sm:inline">{{ t('notifications.page.settings') }}</span>
-                        <span class="sr-only sm:hidden">{{ t('notifications.page.settings') }}</span>
-                    </RouterLink>
-                </Button>
-                <Button variant="outline" size="sm" :disabled="notifStore.unreadCount === 0"
-                    data-testid="page-mark-all" @click="markAllRead">
-                    <CheckCheck class="size-4" aria-hidden="true" />
-                    {{ t('notifications.markAllRead') }}
-                </Button>
-            </div>
-        </div>
+        <PageHeader :title="t('notifications.page.title')" :description="t('notifications.page.subtitle')"
+            :actions="headerActions" />
 
         <!-- Filters -->
         <div class="flex flex-col gap-3 rounded-xl border bg-card p-3 sm:p-4">

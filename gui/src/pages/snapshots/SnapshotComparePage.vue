@@ -9,13 +9,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ArrowLeftRight, ArrowUpDown, GitCompareArrows, Info, RefreshCw, ServerOff } from '@lucide/vue'
+import { ArrowLeftRight, ArrowUpDown, GitCompareArrows, Info, RefreshCw, ServerOff } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import FileVersions from '@/components/snapshots/FileVersions.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotDiff from '@/components/snapshots/SnapshotDiff.vue'
 import { useReadAgent } from '@/composables/useReadAgent'
@@ -179,10 +180,9 @@ function onAgentSelected(item: Record<string, unknown> | null) {
     compare()
 }
 
-function back() {
-    if (window.history.state?.back) router.back()
-    else router.push('/snapshots')
-}
+// The back arrow returns to the page the compare was opened from (the
+// snapshot browser, the snapshots list), else to the snapshots list.
+const backTo: string = typeof window.history.state?.back === 'string' ? window.history.state.back : '/snapshots'
 
 // ── Row actions ───────────────────────────────────────────────────────────
 // A removed file is only in From: its versions and restore start there.
@@ -255,18 +255,14 @@ watch(() => route.fullPath, (path) => {
     <div class="flex flex-col gap-6 p-4 sm:p-6">
 
         <!-- ── Header ─────────────────────────────────────────────────────── -->
-        <div class="flex min-w-0 items-center gap-3">
-            <Button variant="ghost" size="icon" :aria-label="t('snapshotCompare.back')" @click="back">
-                <ArrowLeft class="size-4" />
-            </Button>
-            <div class="min-w-0">
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('snapshotCompare.title') }}</h1>
-                <div v-if="loading" class="mt-1.5"><Skeleton class="h-4 w-48" /></div>
-                <p v-else-if="target" class="mt-0.5 truncate text-sm text-muted-foreground">
+        <PageHeader :title="t('snapshotCompare.title')" :back="backTo" :back-label="t('snapshotCompare.back')">
+            <template #description>
+                <Skeleton v-if="loading" class="mt-1 h-4 w-48" />
+                <span v-else-if="target" class="block truncate">
                     <span v-if="target.policy_name">{{ target.policy_name }} · </span>{{ target.destination_name }}
-                </p>
-            </div>
-        </div>
+                </span>
+            </template>
+        </PageHeader>
 
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>

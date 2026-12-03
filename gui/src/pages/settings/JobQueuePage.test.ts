@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountPage, settle, submitForm } from '@/test/mount'
 import { api } from '@/services/api'
+import { useToast } from '@/composables/useToast'
 import JobQueuePage from './JobQueuePage.vue'
 
 vi.mock('@/services/api', async (importActual) => ({
@@ -89,7 +90,7 @@ describe('JobQueuePage', () => {
       await click(wrapper, 'Save')
       expect(putBody()).toEqual({ timeout_minutes: 90 })
       expect(bar(wrapper).exists()).toBe(false)
-      expect(wrapper.text()).toContain('Job queue settings saved.')
+      expect(useToast().toasts.value.at(-1)).toMatchObject({ variant: 'success', title: 'Job queue settings saved.' })
     })
 
     it('keeps the changes and shows the error when the save fails', async () => {

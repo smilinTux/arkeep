@@ -230,7 +230,7 @@ const confirmRegenerate = regenerateForm.handleSubmit(async (values) => {
 </script>
 
 <template>
-    <div class="grid grid-cols-[280px_1fr] gap-12 py-8 border-b">
+    <div class="grid grid-cols-1 gap-4 py-8 border-b md:grid-cols-[280px_1fr] md:gap-12">
         <div>
             <h2 class="text-sm font-semibold">{{ t('twoFactor.title') }}</h2>
             <p class="mt-1 text-sm text-muted-foreground">

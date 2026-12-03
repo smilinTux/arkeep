@@ -12,6 +12,8 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { AlertCircle, Loader2 } from '@lucide/vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import { toast } from '@/composables/useToast'
 import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import TwoFactorSection from '@/components/users/TwoFactorSection.vue'
@@ -55,11 +57,9 @@ const { value: fieldDisplayName, errorMessage: displayNameError } =
 
 const { isSubmitting: profileSubmitting } = profileForm
 const profileError = ref<string | null>(null)
-const profileSuccess = ref(false)
 
 const submitProfile = profileForm.handleSubmit(async (values) => {
     profileError.value = null
-    profileSuccess.value = false
 
     try {
         const res = await api<ApiResponse<User>>('/api/v1/users/me', {
@@ -68,8 +68,7 @@ const submitProfile = profileForm.handleSubmit(async (values) => {
         })
         // Update the store so the sidebar and NavUser reflect the change immediately.
         if (auth.user) auth.user.display_name = res.data.display_name
-        profileSuccess.value = true
-        setTimeout(() => { profileSuccess.value = false }, 3000)
+        toast.success(t('profile.displayNameUpdated'))
     } catch (e: any) {
         profileError.value = apiErrorMessage(e, t('profile.profileUpdateFailed'))
     }
@@ -100,11 +99,9 @@ const { value: fieldConfirmPassword, errorMessage: confirmPasswordError } =
 
 const { isSubmitting: passwordSubmitting } = passwordForm
 const passwordError = ref<string | null>(null)
-const passwordSuccess = ref(false)
 
 const submitPassword = passwordForm.handleSubmit(async (values) => {
     passwordError.value = null
-    passwordSuccess.value = false
 
     try {
         // The server checks the current password and signs out every other
@@ -114,8 +111,7 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
             body: { password: values.new_password, current_password: values.current_password },
         })
         passwordForm.resetForm()
-        passwordSuccess.value = true
-        setTimeout(() => { passwordSuccess.value = false }, 3000)
+        toast.success(t('profile.passwordUpdated'))
     } catch (e: any) {
         passwordError.value = apiErrorMessage(e, t('profile.passwordUpdateFailed'))
     }
@@ -123,27 +119,25 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
 </script>
 
 <template>
-    <div class="flex flex-col p-6">
+    <div class="flex flex-col p-4 sm:p-6">
 
-        <!-- Avatar identity row -->
-        <div class="flex items-center gap-5 pb-8 border-b">
+        <!-- Avatar and identity -->
+        <div class="flex items-center gap-4 pb-8 border-b sm:gap-5">
             <Avatar class="w-16 h-16 rounded-xl shrink-0">
                 <AvatarFallback class="rounded-xl text-xl font-semibold">
                     {{ userInitials }}
                 </AvatarFallback>
             </Avatar>
-            <div class="min-w-0">
-                <h1 class="text-2xl font-semibold tracking-tight truncate">{{ auth.user?.display_name }}</h1>
-                <p class="text-sm text-muted-foreground truncate">{{ auth.user?.email }}</p>
-                <div class="flex items-center gap-2 mt-1">
+            <PageHeader class="min-w-0 flex-1" :title="auth.user?.display_name" :description="auth.user?.email">
+                <template #status>
                     <Badge v-if="auth.user" variant="outline" class="text-xs">{{ auth.user.role === 'admin' ? t('users.roles.admin') : t('users.roles.user') }}</Badge>
                     <Badge v-if="isOIDC" variant="secondary" class="text-xs">SSO</Badge>
-                </div>
-            </div>
+                </template>
+            </PageHeader>
         </div>
 
         <!-- ── Display Name section ──────────────────────────────────────────── -->
-        <div class="grid grid-cols-[280px_1fr] gap-12 py-8 border-b">
+        <div class="grid grid-cols-1 gap-4 py-8 border-b md:grid-cols-[280px_1fr] md:gap-12">
             <div>
                 <h2 class="text-sm font-semibold">{{ t('profile.displayNameSection') }}</h2>
                 <p class="mt-1 text-sm text-muted-foreground">
@@ -160,15 +154,6 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
                         <Alert v-if="profileError" variant="destructive">
                             <AlertCircle class="size-4" />
                             <AlertDescription>{{ profileError }}</AlertDescription>
-                        </Alert>
-                    </Transition>
-
-                    <Transition enter-active-class="transition-all duration-200"
-                        enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
-                        leave-to-class="-translate-y-1 opacity-0">
-                        <Alert v-if="profileSuccess"
-                            variant="success">
-                            <AlertDescription>{{ t('profile.displayNameUpdated') }}</AlertDescription>
                         </Alert>
                     </Transition>
 
@@ -191,7 +176,7 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
         </div>
 
         <!-- ── Password section ─────────────────────────────────────────────── -->
-        <div class="grid grid-cols-[280px_1fr] gap-12 py-8 border-b">
+        <div class="grid grid-cols-1 gap-4 py-8 border-b md:grid-cols-[280px_1fr] md:gap-12">
             <div>
                 <h2 class="text-sm font-semibold">{{ t('profile.passwordSection') }}</h2>
                 <p class="mt-1 text-sm text-muted-foreground">
@@ -221,15 +206,6 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
                         </Alert>
                     </Transition>
 
-                    <Transition enter-active-class="transition-all duration-200"
-                        enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
-                        leave-to-class="-translate-y-1 opacity-0">
-                        <Alert v-if="passwordSuccess"
-                            variant="success">
-                            <AlertDescription>{{ t('profile.passwordUpdated') }}</AlertDescription>
-                        </Alert>
-                    </Transition>
-
                     <Field>
                         <FieldLabel for="current-password">{{ t('profile.currentPassword') }}</FieldLabel>
                         <Input id="current-password" v-model="fieldCurrentPassword" type="password"
@@ -238,7 +214,7 @@ const submitPassword = passwordForm.handleSubmit(async (values) => {
                         <FieldError v-if="currentPasswordError">{{ currentPasswordError }}</FieldError>
                     </Field>
 
-                    <div class="grid grid-cols-2 gap-3">
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <Field>
                             <FieldLabel for="new-password">{{ t('profile.newPassword') }}</FieldLabel>
                             <Input id="new-password" v-model="fieldNewPassword" type="password"

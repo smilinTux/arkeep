@@ -6,6 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { integerInRange } from '@/lib/validation'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { toast } from '@/composables/useToast'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -30,7 +31,6 @@ const loading = ref(false)
 const { t } = useI18n()
 const smtpExists = ref(false)
 const submitError = ref<string | null>(null)
-const success = ref(false)
 
 const schema = toTypedSchema(
     z.object({
@@ -183,7 +183,6 @@ function savedBodyOf(values: FormValues): string {
 
 const submit = handleSubmit(async (values) => {
     submitError.value = null
-    success.value = false
     testResult.value = null
 
     try {
@@ -196,8 +195,7 @@ const submit = handleSubmit(async (values) => {
         // The saved values, without the password the server keeps, become
         // the ones Discard returns to.
         resetForm({ values: { ...values, password: '' } })
-        success.value = true
-        setTimeout(() => { success.value = false }, 3000)
+        toast.success(t('settingsSmtp.saved'))
     } catch (e: any) {
         submitError.value = apiErrorMessage(e, t('settingsSmtp.saveFailed'))
     }
@@ -214,7 +212,6 @@ const testResult = ref<{ ok: boolean; message: string; unsaved?: boolean } | nul
 
 const sendTest = handleSubmit(async (values) => {
     submitError.value = null
-    success.value = false
     testResult.value = null
     testing.value = true
     try {
@@ -271,14 +268,6 @@ function discard() {
     <!-- Form -->
     <form v-else novalidate @submit="submit">
         <FieldGroup class="flex flex-col gap-6">
-
-            <Transition enter-active-class="transition-all duration-200" enter-from-class="-translate-y-1 opacity-0"
-                leave-active-class="transition-all duration-150" leave-to-class="-translate-y-1 opacity-0">
-                <Alert v-if="success"
-                    variant="success">
-                    <AlertDescription>{{ t('settingsSmtp.saved') }}</AlertDescription>
-                </Alert>
-            </Transition>
 
             <Alert v-if="testResult" :variant="testResult.ok ? 'success' : 'destructive'" data-testid="smtp-test-result">
                 <AlertDescription>{{ testResult.message }}</AlertDescription>
