@@ -170,6 +170,7 @@ const CHECK_MODES = computed<{ value: CheckMode; label: string; description: str
     { value: 'structure', label: t('destinationSheet.checkStructure'), description: t('destinationSheet.checkStructureDescription') },
     { value: 'subset', label: t('destinationSheet.checkSubset'), description: t('destinationSheet.checkSubsetDescription') },
     { value: 'full', label: t('destinationSheet.checkFull'), description: t('destinationSheet.checkFullDescription') },
+    { value: 'rolling', label: t('destinationSheet.checkRolling'), description: t('destinationSheet.checkRollingDescription') },
 ])
 
 // ---------------------------------------------------------------------------
@@ -207,6 +208,7 @@ function defaultValues() {
         check_schedule: DEFAULT_CHECK_SCHEDULE,
         check_mode: 'subset' as CheckMode,
         check_subset_percent: 5 as number | string,
+        check_rolling_parts: 30 as number | string,
     }
 }
 
@@ -260,6 +262,8 @@ function hasEnteredCredentials(creds: Record<string, string>): boolean {
 
 const retentionKeep = integerInRange(0, MAX_RETENTION_KEEP)
 const subsetPercent = integerInRange(1, 100)
+// restic splits the pack data into at most 256 parts.
+const rollingParts = integerInRange(2, 256)
 
 const schema = toTypedSchema(
     z.object({
@@ -288,10 +292,11 @@ const schema = toTypedSchema(
         retention_yearly: retentionKeep,
         check_enabled: z.boolean(),
         check_schedule: z.string(),
-        check_mode: z.enum(['structure', 'subset', 'full']),
+        check_mode: z.enum(['structure', 'subset', 'full', 'rolling']),
         // Checked in superRefine, only for a subset check. Not a z.union:
         // @vee-validate/zod reads zod 3 union errors and fails on zod 4 ones.
         check_subset_percent: z.unknown(),
+        check_rolling_parts: z.unknown(),
     }).superRefine((v, ctx) => {
         const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
 
@@ -325,6 +330,10 @@ const schema = toTypedSchema(
             if (v.check_mode === 'subset') {
                 const result = subsetPercent.safeParse(v.check_subset_percent)
                 if (!result.success) issue('check_subset_percent', result.error.issues[0]!.message)
+            }
+            if (v.check_mode === 'rolling') {
+                const result = rollingParts.safeParse(v.check_rolling_parts)
+                if (!result.success) issue('check_rolling_parts', result.error.issues[0]!.message)
             }
         }
 
@@ -396,6 +405,7 @@ const { value: checkEnabled } = useField<boolean>('check_enabled')
 const { value: checkSchedule, errorMessage: checkScheduleError } = useField<string>('check_schedule')
 const { value: checkMode } = useField<CheckMode>('check_mode')
 const { value: checkSubsetPercent, errorMessage: checkSubsetPercentError } = useField<number | string>('check_subset_percent')
+const { value: checkRollingParts, errorMessage: checkRollingPartsError } = useField<number | string>('check_rolling_parts')
 
 const retentionNeedsReview = ref(false)
 const submitError = ref<string | null>(null)
@@ -451,6 +461,7 @@ function valuesFromDestination(dest: Destination, asClone: boolean): FormValues 
         check_schedule: dest.check_schedule || DEFAULT_CHECK_SCHEDULE,
         check_mode: dest.check_mode,
         check_subset_percent: dest.check_subset_percent,
+        check_rolling_parts: dest.check_rolling_parts || 30,
     }
 
     switch (dest.type as DestType) {
@@ -535,6 +546,7 @@ const onSubmit = handleSubmit(async (formValues) => {
         check_schedule: values.check_schedule,
         check_mode: values.check_mode,
         check_subset_percent: Number(values.check_subset_percent),
+        check_rolling_parts: Number(values.check_rolling_parts),
     }
 
     try {
@@ -1073,6 +1085,14 @@ function onOpenChange(value: boolean) {
                             <Input id="check-subset" v-model="checkSubsetPercent" type="number" min="1" max="100"
                                 :class="checkSubsetPercentError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                             <FieldError v-if="checkSubsetPercentError">{{ checkSubsetPercentError }}</FieldError>
+                        </Field>
+
+                        <Field v-if="checkMode === 'rolling'">
+                            <FieldLabel for="check-rolling-parts">{{ t('destinationSheet.rollingParts') }}</FieldLabel>
+                            <Input id="check-rolling-parts" v-model="checkRollingParts" type="number" min="2" max="256"
+                                :class="checkRollingPartsError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                            <FieldError v-if="checkRollingPartsError">{{ checkRollingPartsError }}</FieldError>
+                            <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.rollingPartsHelp') }}</p>
                         </Field>
 
                         <p class="text-sm font-medium">{{ t('destinationSheet.schedule') }}</p>
