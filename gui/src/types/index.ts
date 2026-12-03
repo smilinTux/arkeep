@@ -351,9 +351,10 @@ export interface Job {
   command_sources?: JobDestinationCommand[]
   retention_tags?: JobRetentionTag[]
   // params: the parameters of a job started from the GUI with options (a
-  // repair's RepairParams), null otherwise. requested_by: the email of the
-  // admin who started it, '' for scheduled jobs.
-  params?: RepairParams | null
+  // repair's RepairParams, a restore's RestoreJobParams), null otherwise.
+  // requested_by: the email of the admin who started it, '' for scheduled
+  // jobs.
+  params?: RepairParams | RestoreJobParams | null
   requested_by?: string
 }
 
@@ -636,6 +637,59 @@ export interface TokenResponse {
 
 export interface RestoreResponse {
   job_id: string
+}
+
+// ─── Restore options and preview ─────────────────────────────────────────────
+
+// OverwriteMode is restic restore --overwrite: what happens to a file that
+// already exists at the target.
+export type OverwriteMode = 'always' | 'if-changed' | 'if-newer' | 'never'
+
+// RestoreOptions are the optional restic restore flags of a restore request.
+export interface RestoreOptions {
+  overwrite?: OverwriteMode
+  // delete: remove files the snapshot does not hold from the restored
+  // folders, so they match the snapshot exactly.
+  delete?: boolean
+  // verify: read every restored file back and check it.
+  verify?: boolean
+}
+
+// RestoreAction is what a restore does with one file.
+export type RestoreAction = 'restored' | 'updated' | 'unchanged' | 'deleted'
+
+export interface RestorePreviewItem {
+  action: RestoreAction
+  path: string
+  size: number
+}
+
+// RestorePreview is the answer of POST /snapshots/{id}/restore/preview: what
+// the restore would do, from restic restore --dry-run. files and bytes count
+// every file per action; items is a sample of up to 50 files per action.
+export interface RestorePreview {
+  files: Partial<Record<RestoreAction, number>>
+  bytes: Partial<Record<RestoreAction, number>>
+  items: RestorePreviewItem[]
+  truncated: boolean
+  // warnings are paths an in-place restore leaves out.
+  warnings: string[]
+  summary: {
+    total_files: number
+    files_restored: number
+    files_skipped: number
+    files_deleted: number
+    total_bytes: number
+    bytes_restored: number
+    bytes_skipped: number
+  }
+}
+
+// RestoreJobParams are the parameters a restore job records (Job.params).
+export interface RestoreJobParams extends RestoreOptions {
+  target_path: string
+  // paths: how many files and folders were selected, 0 for the whole snapshot.
+  paths: number
 }
 
 export interface TriggerResponse {

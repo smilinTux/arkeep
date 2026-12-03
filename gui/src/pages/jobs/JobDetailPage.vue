@@ -36,6 +36,7 @@ import { formatDateTime, formatElapsed, formatBytes, formatTime } from '@/lib/fo
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { formatParams } from '@/lib/repair'
+import { formatRestoreParams, isRestoreParams } from '@/lib/restore'
 
 // ---------------------------------------------------------------------------
 // Route
@@ -64,6 +65,14 @@ const PROGRESS_KEY = `arkeep:job-progress:${jobId}`
 // started while it was still running must not revert it back to a live state.
 const TERMINAL: JobStatus[] = ['succeeded', 'failed', 'cancelled', 'interrupted']
 const terminalSeen = ref(false)
+
+// paramLines lists the options the job was started with: a repair's or a
+// restore's.
+const paramLines = computed(() => {
+    const p = job.value?.params
+    if (!p) return []
+    return isRestoreParams(p) ? formatRestoreParams(p) : formatParams(p)
+})
 
 // ---------------------------------------------------------------------------
 // Helpers — jobBadge/formatDate/formatDuration/formatBytes imported from
@@ -338,13 +347,13 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
 
         </div>
 
-        <!-- Repair parameters and requester (ADR 0026) -->
+        <!-- Repair or restore parameters and requester (ADR 0026) -->
         <div v-if="!loading && job && (job.params || job.requested_by)"
             class="border rounded-md p-4 flex flex-col gap-1 text-sm" data-testid="job-params">
             <i18n-t v-if="job.requested_by" keypath="jobDetail.startedBy" tag="p" scope="global" class="text-muted-foreground">
                 <template #user><span class="text-foreground">{{ job.requested_by }}</span></template>
             </i18n-t>
-            <p v-for="line in (job.params ? formatParams(job.params) : [])" :key="line" class="font-mono text-xs">
+            <p v-for="line in paramLines" :key="line" class="font-mono text-xs">
                 {{ line }}
             </p>
         </div>
