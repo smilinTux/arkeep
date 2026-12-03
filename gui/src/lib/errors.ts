@@ -88,6 +88,12 @@ export function describeMessage(message: string): HumaneError {
     return kind ? known(kind, message) : { kind: null, summary: message }
 }
 
+/** Whether an API error carries the server's own message ({ error: { message } }). */
+function hasServerMessage(err: unknown): boolean {
+    const message = (err as { data?: { error?: { message?: unknown } } } | null)?.data?.error?.message
+    return typeof message === 'string' && message !== ''
+}
+
 /**
  * describeError explains an error thrown by an API call. fallback names what
  * failed ("Could not delete the policy") and is the summary when nothing
@@ -101,8 +107,11 @@ export function describeError(err: unknown, fallback: string): HumaneError {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return known('offline', details)
     // No status at all: the request never got an answer.
     if (err instanceof FetchError && !status) return known('unreachable', details)
-    // apiErrorMessage already explains a gateway error: no details to add.
-    if (status === 502 || status === 503 || status === 504) return known('gateway')
+    // A 502, 503 or 504 without an Arkeep error body came from a proxy that
+    // got no answer, which apiErrorMessage already explains. One with a body
+    // is the server's own answer (a 503 when restic could not open the
+    // repository, for one) and is described like any other message below.
+    if ((status === 502 || status === 503 || status === 504) && !hasServerMessage(err)) return known('gateway')
     if (status === 403) return known('forbidden', details)
     if (status === 404) return known('notFound', details)
     if (status === 429) return known('rateLimited', details)
