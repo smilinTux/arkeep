@@ -148,7 +148,9 @@ export function policyReason(p: PolicyHealth, now: number = Date.now()): string 
             if (failing.length > 1) {
                 return t('dashboard.fleet.reason.destinationsFailing', { n: failing.length, span: spanSince(failing[0]!.since, now) })
             }
-            return t('dashboard.fleet.reason.lastFailed')
+            // A partial success whose failing destination is gone (deleted
+            // or detached since) is still a partial success.
+            return t(p.health === 'warning' ? 'dashboard.fleet.reason.lastPartial' : 'dashboard.fleet.reason.lastFailed')
         case 'stale':
             return p.last_success_at
                 ? t('dashboard.fleet.reason.noBackupFor', { span: spanSince(p.last_success_at, now) })

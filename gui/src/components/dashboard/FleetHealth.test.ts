@@ -75,7 +75,7 @@ describe('FleetHealth', () => {
     const tiles = wrapper.findAll('[data-testid="machine-tile"]')
     expect(tiles.map((t) => t.attributes('data-health'))).toEqual(['failing', 'stale', 'healthy'])
     expect(tiles[0]!.attributes('href')).toBe('/agents/agent-db-01')
-    expect(tiles[0]!.get('[data-testid="machine-reason"]').text()).toBe('Primary NAS failing for 1 day')
+    expect(tiles[0]!.get('[data-testid="machine-reason"]').text()).toBe('Destination Primary NAS failing for 1 day')
     expect(tiles[1]!.text()).toContain('Offline')
     expect(tiles[2]!.find('[data-testid="machine-reason"]').exists()).toBe(false)
     expect(tiles[0]!.get('[data-testid="sparkline"]').attributes('aria-label'))
