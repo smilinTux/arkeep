@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import {
     Table,
@@ -32,7 +33,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Camera, Info, Loader2, MoreHorizontal, RefreshCcw, RotateCcw, Trash2 } from '@lucide/vue'
+import { Camera, GitCompareArrows, Info, Loader2, MoreHorizontal, RefreshCcw, RotateCcw, Trash2 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
@@ -58,6 +59,7 @@ interface SnapshotListResponse {
 // ---------------------------------------------------------------------------
 
 const authStore = useAuthStore()
+const router = useRouter()
 const { t } = useI18n()
 
 const snapshots = ref<Snapshot[]>([])
@@ -411,6 +413,11 @@ useLiveRefresh('snapshots', fetchSnapshots)
                                             {{ t('snapshots.details') }}
                                         </DropdownMenuItem>
                                         <template v-if="authStore.isAdmin">
+                                            <DropdownMenuItem v-if="!snapshot.destination_deleted"
+                                                @click="router.push({ name: 'snapshot-compare', params: { id: snapshot.id } })">
+                                                <GitCompareArrows class="w-4 h-4 mr-2" />
+                                                {{ t('snapshots.compare') }}
+                                            </DropdownMenuItem>
                                             <DropdownMenuItem @click="openRestoreSheet(snapshot)">
                                                 <RotateCcw class="w-4 h-4 mr-2" />
                                                 {{ t('snapshots.restore') }}

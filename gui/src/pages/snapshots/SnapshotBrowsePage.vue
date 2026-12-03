@@ -16,6 +16,7 @@ import {
     ArrowLeft,
     ArrowUp,
     Download,
+    GitCompareArrows,
     History,
     Info,
     RefreshCw,
@@ -51,8 +52,9 @@ import SnapshotFileTree from '@/components/snapshots/SnapshotFileTree.vue'
 import { formatBytes } from '@/lib/format'
 import { commonDir, parentDir, pathCrumbs } from '@/lib/snapshotTree'
 import { api, apiErrorMessage } from '@/services/api'
+import { useReadAgent } from '@/composables/useReadAgent'
 import { useAuthStore } from '@/stores/auth'
-import type { Agent, ApiResponse, PaginatedResponse, Snapshot, SnapshotBrowseResponse, SnapshotFileEntry } from '@/types'
+import type { ApiResponse, Snapshot, SnapshotBrowseResponse, SnapshotFileEntry } from '@/types'
 
 defineOptions({ inheritAttrs: false })
 
@@ -68,10 +70,8 @@ const error = ref<string | null>(null)
 
 // The agent that reads the repository, and why it is not the snapshot's own
 // agent when that one is offline.
-const agentId = ref('')
-const agentName = ref('')
-const offlineAgentName = ref('')
-const noAgentOnline = ref(false)
+const reader = useReadAgent()
+const { agentId, agentName, offlineAgentName, noAgentOnline } = reader
 
 // The folder at the top of the tree, and its children.
 const currentPath = ref('/')
@@ -133,7 +133,7 @@ async function fetchSnapshot() {
         // A deleted destination's credentials were erased: there is nothing
         // to browse with, only a full restore with re-entered credentials.
         if (res.data.destination_deleted) return
-        await pickAgent(res.data)
+        await reader.pick(res.data)
         if (!agentId.value) return
         const asked = typeof route.query.path === 'string' ? route.query.path : ''
         await openStart(asked || commonDir(res.data.paths ?? []))
@@ -142,36 +142,6 @@ async function fetchSnapshot() {
     } finally {
         loading.value = false
     }
-}
-
-// pickAgent reads with the snapshot's own agent when it is online, otherwise
-// with the first online agent (an imported snapshot has no agent of its own).
-async function pickAgent(s: Snapshot) {
-    if (s.agent_id) {
-        try {
-            const res = await api<ApiResponse<Agent>>(`/api/v1/agents/${s.agent_id}`)
-            if (res.data.status === 'online') {
-                agentId.value = res.data.id
-                agentName.value = res.data.name
-                return
-            }
-            offlineAgentName.value = res.data.name
-        } catch {
-            offlineAgentName.value = s.agent_name
-        }
-    }
-    try {
-        const res = await api<ApiResponse<PaginatedResponse<Agent>>>('/api/v1/agents?status=online&limit=1')
-        const first = res.data.items?.[0]
-        if (first) {
-            agentId.value = first.id
-            agentName.value = first.name
-            return
-        }
-    } catch {
-        // Fall through: the user can still pick an agent by hand.
-    }
-    noAgentOnline.value = true
 }
 
 // loadChildren fetches the direct children of one directory; the root is
@@ -224,9 +194,7 @@ async function openStart(path: string) {
 }
 
 function onAgentSelected(item: Record<string, unknown> | null) {
-    agentName.value = (item?.name as string | undefined) ?? ''
-    noAgentOnline.value = false
-    offlineAgentName.value = ''
+    reader.chosen(item)
     browseTo(currentPath.value)
 }
 
@@ -289,10 +257,7 @@ onMounted(fetchSnapshot)
 watch(() => route.params.id, (id, old) => {
     if (!id || id === old) return
     snapshot.value = null
-    agentId.value = ''
-    agentName.value = ''
-    offlineAgentName.value = ''
-    noAgentOnline.value = false
+    reader.reset()
     versionsOpen.value = false
     entries.value = []
     selectedPaths.value = []
@@ -334,6 +299,11 @@ watch(() => route.params.id, (id, old) => {
             </div>
 
             <div v-if="!loading && snapshot && authStore.isAdmin && !snapshot.destination_deleted" class="flex items-center gap-2">
+                <Button variant="outline" size="sm" :aria-label="t('snapshotBrowse.compareAria')"
+                    @click="router.push({ name: 'snapshot-compare', params: { id: snapshot.id } })">
+                    <GitCompareArrows class="w-4 h-4 mr-1.5" aria-hidden="true" />
+                    {{ t('snapshotBrowse.compare') }}
+                </Button>
                 <Button variant="outline" size="sm" :disabled="!agentId || browsing" @click="download(null)">
                     <Download class="w-4 h-4 mr-1.5" aria-hidden="true" />
                     {{ t('snapshotBrowse.downloadAllZip') }}

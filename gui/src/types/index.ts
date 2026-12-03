@@ -419,6 +419,47 @@ export interface FileVersion {
   mtime?: string
 }
 
+/** How a file differs between two snapshots (GET /snapshots/{id}/diff). */
+export type DiffKind = 'added' | 'removed' | 'modified'
+
+export interface DiffChange {
+  path: string
+  kind: DiffKind
+  /** Type and sizes are looked up for the first changes only. */
+  type?: string
+  /** Size in the base snapshot. */
+  size_before?: number
+  /** Size in the target snapshot. */
+  size_after?: number
+}
+
+/** restic diff's tally of one side: bytes count the data blobs, deduplicated. */
+export interface DiffStats {
+  files: number
+  dirs: number
+  bytes: number
+}
+
+export interface SnapshotRef {
+  id: string
+  restic_snapshot_id: string
+  created_at: string
+}
+
+export interface SnapshotDiffResponse {
+  base: SnapshotRef
+  target: SnapshotRef
+  diff: {
+    /** Changed files in path order, capped; truncated says some were left out. */
+    changes: DiffChange[]
+    truncated: boolean
+    /** Every changed file, by kind. */
+    counts: Partial<Record<DiffKind, number>>
+    added: DiffStats
+    removed: DiffStats
+  }
+}
+
 export interface FileVersionsResponse {
   path: string
   /** Every snapshot searched, newest first. */

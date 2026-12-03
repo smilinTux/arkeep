@@ -159,6 +159,14 @@ const routes: RouteRecordRaw[] = [
             // reserves it to admins.
             meta: { breadcrumb: 'nav.browse', requiresRole: 'admin' },
           },
+          {
+            path: ':id/compare',
+            name: 'snapshot-compare',
+            component: () => import('@/pages/snapshots/SnapshotComparePage.vue'),
+            props: true,
+            // Comparing makes an agent open the repository, as browsing does.
+            meta: { breadcrumb: 'nav.compare', requiresRole: 'admin' },
+          },
         ],
       },
 
