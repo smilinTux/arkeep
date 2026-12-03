@@ -619,6 +619,10 @@ func applyJobFilter(q *gorm.DB, filter JobFilter) *gorm.DB {
 	if filter.DestinationID != nil {
 		q = q.Where("EXISTS (SELECT 1 FROM job_destinations jd WHERE jd.job_id = jobs.id AND jd.destination_id = ?)", *filter.DestinationID)
 	}
+	if filter.Day != nil {
+		start := filter.Day.UTC().Truncate(24 * time.Hour)
+		q = q.Where("jobs.created_at >= ? AND jobs.created_at < ?", start, start.Add(24*time.Hour))
+	}
 	return q
 }
 

@@ -400,6 +400,7 @@ type JobFilter struct {
 	PolicyID      *uuid.UUID // jobs of this policy
 	AgentID       *uuid.UUID // jobs run by this agent
 	DestinationID *uuid.UUID // jobs that wrote to or swept this destination
+	Day           *time.Time // jobs created on this UTC day (its midnight)
 }
 
 type JobRepository interface {

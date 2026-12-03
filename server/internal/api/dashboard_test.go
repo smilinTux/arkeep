@@ -181,3 +181,59 @@ func TestDashboardHandler_Health(t *testing.T) {
 		assertStatus(t, resp, http.StatusUnauthorized)
 	})
 }
+
+func TestDashboardHandler_Calendar(t *testing.T) {
+	type calendar struct {
+		Days  int     `json:"days"`
+		Since *string `json:"since"`
+		Items []struct {
+			Date      string `json:"date"`
+			Succeeded int64  `json:"succeeded"`
+			Failed    int64  `json:"failed"`
+			Missed    int64  `json:"missed"`
+		} `json:"items"`
+	}
+
+	t.Run("defaults to 365 days of the fleet, ending today", func(t *testing.T) {
+		e := newTestEnv(t)
+		job := createDBJobWith(t, e.deps, "backup", "failed")
+		resp := e.get(t, "/api/v1/dashboard/calendar", e.userToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		var data calendar
+		decodeData(t, resp, &data)
+		if data.Days != 365 || len(data.Items) != 365 || data.Since == nil {
+			t.Fatalf("days %d, %d items, since %v; want 365, 365 and a start", data.Days, len(data.Items), data.Since)
+		}
+		if last := data.Items[364]; last.Date != time.Now().UTC().Format("2006-01-02") || last.Failed != 1 {
+			t.Errorf("today = %+v, want today with the failed backup", last)
+		}
+
+		resp = e.get(t, "/api/v1/dashboard/calendar?days=7&policy_id="+job.PolicyID.String(), e.userToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		decodeData(t, resp, &data)
+		if data.Days != 7 || len(data.Items) != 7 || data.Items[6].Failed != 1 {
+			t.Errorf("policy calendar = %+v, want 7 days with today's failure", data)
+		}
+	})
+
+	t.Run("rejects a bad window or scope", func(t *testing.T) {
+		e := newTestEnv(t)
+		id := "0190a0a0-0000-7000-8000-000000000000"
+		for _, q := range []string{"days=0", "days=372", "days=year", "agent_id=nope", "agent_id=" + id + "&policy_id=" + id} {
+			resp := e.get(t, "/api/v1/dashboard/calendar?"+q, e.userToken(t))
+			assertStatus(t, resp, http.StatusBadRequest)
+		}
+	})
+
+	t.Run("returns 404 for an unknown policy", func(t *testing.T) {
+		e := newTestEnv(t)
+		resp := e.get(t, "/api/v1/dashboard/calendar?policy_id=0190a0a0-0000-7000-8000-000000000000", e.userToken(t))
+		assertStatus(t, resp, http.StatusNotFound)
+	})
+
+	t.Run("returns 401 without token", func(t *testing.T) {
+		e := newTestEnv(t)
+		resp := e.get(t, "/api/v1/dashboard/calendar", "")
+		assertStatus(t, resp, http.StatusUnauthorized)
+	})
+}

@@ -283,7 +283,7 @@ type listJobsResponse struct {
 
 // List handles GET /api/v1/jobs.
 // Supports optional filtering by policy_id, agent_id, destination_id, status,
-// and type via query parameters; filters combine with AND.
+// type and day (a UTC date) via query parameters; filters combine with AND.
 // Destinations are not included in list responses — use GET /jobs/{id} for details.
 func (h *JobHandler) List(w http.ResponseWriter, r *http.Request) {
 	opts := paginationOpts(r)
@@ -327,6 +327,17 @@ func (h *JobHandler) List(w http.ResponseWriter, r *http.Request) {
 			ErrBadRequest(w, "invalid type: must be one of backup, restore, retention, check, repair")
 			return
 		}
+	}
+
+	// day=YYYY-MM-DD: jobs created on that UTC day, as the dashboard
+	// calendar counts them.
+	if raw := r.URL.Query().Get("day"); raw != "" {
+		day, err := time.Parse("2006-01-02", raw)
+		if err != nil {
+			ErrBadRequest(w, "invalid day: must be a date as YYYY-MM-DD")
+			return
+		}
+		filter.Day = &day
 	}
 
 	jobs, total, err := h.repo.ListFiltered(r.Context(), filter, opts)

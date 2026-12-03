@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
@@ -289,4 +291,87 @@ func rfc3339(t *time.Time) *string {
 	}
 	s := t.UTC().Format(time.RFC3339)
 	return &s
+}
+
+// calendarDayResponse is one UTC day of the backup calendar. Partial is part
+// of Failed; Missed counts policies whose schedule fired without a backup.
+type calendarDayResponse struct {
+	Date      string `json:"date"`
+	Succeeded int64  `json:"succeeded"`
+	Failed    int64  `json:"failed"`
+	Partial   int64  `json:"partial"`
+	Running   int64  `json:"running"`
+	Missed    int64  `json:"missed"`
+	Bytes     int64  `json:"bytes"`
+}
+
+// calendarResponse is the payload of GET /api/v1/dashboard/calendar.
+type calendarResponse struct {
+	Days  int                   `json:"days"`
+	Since *string               `json:"since"` // when the scope began, RFC 3339
+	Items []calendarDayResponse `json:"items"` // oldest first, the last one today
+}
+
+// Calendar handles GET /api/v1/dashboard/calendar?days=N and at most one of
+// agent_id, policy_id or destination_id: backups per UTC day over the last N
+// days (default 365, at most repositories.MaxCalendarDays) for the fleet or
+// that object, with the scheduled runs that never happened. Read-only and
+// open to every signed-in user, like the rest of the dashboard.
+func (h *DashboardHandler) Calendar(w http.ResponseWriter, r *http.Request) {
+	days := 365
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > repositories.MaxCalendarDays {
+			ErrBadRequest(w, fmt.Sprintf("days must be a whole number from 1 to %d", repositories.MaxCalendarDays))
+			return
+		}
+		days = n
+	}
+
+	var scope repositories.CalendarScope
+	set := 0
+	for _, f := range []struct {
+		param string
+		dst   **uuid.UUID
+	}{
+		{"agent_id", &scope.AgentID},
+		{"policy_id", &scope.PolicyID},
+		{"destination_id", &scope.DestinationID},
+	} {
+		v := r.URL.Query().Get(f.param)
+		if v == "" {
+			continue
+		}
+		id, err := parseUUIDString(v)
+		if err != nil {
+			ErrBadRequest(w, "invalid "+f.param+": must be a valid UUID")
+			return
+		}
+		*f.dst = &id
+		set++
+	}
+	if set > 1 {
+		ErrBadRequest(w, "give at most one of agent_id, policy_id and destination_id")
+		return
+	}
+
+	cal, err := h.repo.GetCalendar(r.Context(), scope, days, time.Now().UTC(), time.Local)
+	if errors.Is(err, repositories.ErrNotFound) {
+		ErrNotFound(w)
+		return
+	}
+	if err != nil {
+		h.logger.Error("failed to compute backup calendar", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	resp := calendarResponse{Days: days, Since: rfc3339(cal.Since), Items: make([]calendarDayResponse, len(cal.Days))}
+	for i, d := range cal.Days {
+		resp.Items[i] = calendarDayResponse{
+			Date: d.Date, Succeeded: d.Succeeded, Failed: d.Failed, Partial: d.Partial,
+			Running: d.Running, Missed: d.Missed, Bytes: d.Bytes,
+		}
+	}
+	Ok(w, resp)
 }

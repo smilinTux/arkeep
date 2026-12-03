@@ -67,6 +67,10 @@ type DashboardRepository interface {
 	// GetHealth judges every machine and its policies at now, worst first,
 	// evaluating schedules without CRON_TZ= in location (the scheduler's).
 	GetHealth(ctx context.Context, now time.Time, location *time.Location) (*FleetHealth, error)
+	// GetCalendar returns the backups of scope per UTC day over the last
+	// days days (1 to MaxCalendarDays) and the scheduled runs that never
+	// happened, ErrNotFound when the scope's object does not exist.
+	GetCalendar(ctx context.Context, scope CalendarScope, days int, now time.Time, location *time.Location) (*BackupCalendar, error)
 }
 
 // DefaultActivityDays is the window of the activity arrays in GetStats.
