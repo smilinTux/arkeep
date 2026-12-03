@@ -35,6 +35,8 @@ import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { formatParams } from '@/lib/repair'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 import type { PageAction } from '@/components/shared/pageActions'
 
 // ---------------------------------------------------------------------------
@@ -44,6 +46,21 @@ import type { PageAction } from '@/components/shared/pageActions'
 const route = useRoute()
 const authStore = useAuthStore()
 const { t } = useI18n()
+
+// On a phone: destination and status on top, then size and duration.
+const destinationColumns = computed<ListColumn[]>(() => [
+    { key: 'destination', label: t('jobDetail.colDestination'), mobile: 'title', class: 'font-medium' },
+    { key: 'status', label: t('jobDetail.colStatus'), mobile: 'status' },
+    { key: 'added', label: t('jobDetail.colAdded'), class: 'text-sm font-mono text-muted-foreground' },
+    { key: 'duration', label: t('jobDetail.colDuration'), class: 'text-sm font-mono text-muted-foreground' },
+])
+const commandColumns = computed<ListColumn[]>(() => [
+    { key: 'destination', label: t('jobDetail.colDestination'), mobile: 'title', class: 'font-medium' },
+    { key: 'source', label: t('jobDetail.colSource'), class: 'font-mono text-sm' },
+    { key: 'status', label: t('jobDetail.colStatus'), mobile: 'status' },
+    { key: 'added', label: t('jobDetail.colAdded'), class: 'text-sm font-mono text-muted-foreground' },
+    { key: 'duration', label: t('jobDetail.colDuration'), class: 'text-sm font-mono text-muted-foreground' },
+])
 const jobId = route.params.id as string
 
 // ---------------------------------------------------------------------------
@@ -359,69 +376,32 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
         <!-- ── Destinations ────────────────────────────────────────────────── -->
         <div v-if="job?.type !== 'restore'" class="flex flex-col gap-3">
             <p class="text-sm font-medium">{{ t('jobDetail.destinations') }}</p>
-            <div class="border rounded-md overflow-x-auto">
-                <Table>
-                    <TableHeader>
-                        <TableRow>
-                            <TableHead>{{ t('jobDetail.colDestination') }}</TableHead>
-                            <TableHead>{{ t('jobDetail.colStatus') }}</TableHead>
-                            <TableHead>{{ t('jobDetail.colAdded') }}</TableHead>
-                            <TableHead>{{ t('jobDetail.colDuration') }}</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-
-                        <!-- Loading skeletons -->
-                        <template v-if="loading">
-                            <TableRow v-for="n in 5" :key="n">
-                                <TableCell v-for="col in 4" :key="col">
-                                    <Skeleton class="w-full h-4" />
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Empty state -->
-                        <template v-else-if="!job?.destinations?.length">
-                            <TableRow>
-                                <TableCell colspan="7">
-                                    <div class="flex flex-col items-center justify-center gap-3 py-10 text-center">
-                                        <div class="p-4 rounded-full bg-muted">
-                                            <HardDrive class="w-10 h-10 text-muted-foreground" />
-                                        </div>
-                                        <div>
-                                            <p class="font-medium">{{ t('jobDetail.noDestinationData') }}</p>
-                                            <p class="mt-1 text-sm text-muted-foreground">
-                                                {{ t('jobDetail.noDestinationDataDetail') }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Data rows -->
-                        <template v-else>
-                            <TableRow v-for="dest in job.destinations" :key="dest.id">
-                                <TableCell class="font-medium">{{ dest.destination_name }}</TableCell>
-                                <TableCell>
-                                    <StatusBadge v-bind="jobBadge(dest.status)" />
-                                    <!-- Why a destination was skipped or failed (e.g. busy gate, issue #290) -->
-                                    <p v-if="dest.error" class="mt-1 max-w-md text-xs text-muted-foreground whitespace-normal">
-                                        {{ dest.error }}
-                                    </p>
-                                </TableCell>
-                                <TableCell class="text-sm font-mono text-muted-foreground">
-                                    {{ formatBytes(dest.size_bytes) }}
-                                </TableCell>
-                                <TableCell class="text-sm font-mono text-muted-foreground">
-                                    {{ formatElapsed(dest.started_at, dest.ended_at) }}
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                    </TableBody>
-                </Table>
-            </div>
+            <!-- Why a destination was skipped or failed (e.g. busy gate, issue #290) shows under its row -->
+            <ResponsiveList :items="job?.destinations ?? []" :columns="destinationColumns" :loading="loading"
+                :label="t('jobDetail.destinations')" :expanded="(dest) => !!dest.error">
+                <template #destination="{ item: dest }">{{ dest.destination_name }}</template>
+                <template #status="{ item: dest }">
+                    <StatusBadge v-bind="jobBadge(dest.status)" />
+                </template>
+                <template #added="{ item: dest }">{{ formatBytes(dest.size_bytes) }}</template>
+                <template #duration="{ item: dest }">{{ formatElapsed(dest.started_at, dest.ended_at) }}</template>
+                <template #detail="{ item: dest }">
+                    <p class="px-3 py-2 text-xs text-muted-foreground whitespace-pre-wrap break-words">{{ dest.error }}</p>
+                </template>
+                <template #empty>
+                    <div class="flex flex-col items-center justify-center gap-3 py-10 text-center">
+                        <div class="p-4 rounded-full bg-muted">
+                            <HardDrive class="w-10 h-10 text-muted-foreground" />
+                        </div>
+                        <div>
+                            <p class="font-medium">{{ t('jobDetail.noDestinationData') }}</p>
+                            <p class="mt-1 text-sm text-muted-foreground">
+                                {{ t('jobDetail.noDestinationDataDetail') }}
+                            </p>
+                        </div>
+                    </div>
+                </template>
+            </ResponsiveList>
         </div>
 
         <!-- ── Command Sources ──────────────────────────────────────────────── -->
@@ -429,34 +409,16 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
              jobs have none, so unlike Destinations there is no empty state. -->
         <div v-if="job?.command_sources?.length" class="flex flex-col gap-3">
             <p class="text-sm font-medium">{{ t('jobDetail.commandSources') }}</p>
-            <div class="border rounded-md overflow-x-auto">
-                <Table>
-                    <TableHeader>
-                        <TableRow>
-                            <TableHead>{{ t('jobDetail.colDestination') }}</TableHead>
-                            <TableHead>{{ t('jobDetail.colSource') }}</TableHead>
-                            <TableHead>{{ t('jobDetail.colStatus') }}</TableHead>
-                            <TableHead>{{ t('jobDetail.colAdded') }}</TableHead>
-                            <TableHead>{{ t('jobDetail.colDuration') }}</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        <TableRow v-for="cmd in job.command_sources" :key="cmd.id">
-                            <TableCell class="font-medium">{{ cmd.destination_name }}</TableCell>
-                            <TableCell class="font-mono text-sm">{{ cmd.source_name }}</TableCell>
-                            <TableCell>
-                                <StatusBadge v-bind="jobBadge(cmd.status)" />
-                            </TableCell>
-                            <TableCell class="text-sm font-mono text-muted-foreground">
-                                {{ formatBytes(cmd.size_bytes) }}
-                            </TableCell>
-                            <TableCell class="text-sm font-mono text-muted-foreground">
-                                {{ formatElapsed(cmd.started_at, cmd.ended_at) }}
-                            </TableCell>
-                        </TableRow>
-                    </TableBody>
-                </Table>
-            </div>
+            <ResponsiveList :items="job?.command_sources ?? []" :columns="commandColumns"
+                :label="t('jobDetail.commandSources')">
+                <template #destination="{ item: cmd }">{{ cmd.destination_name }}</template>
+                <template #source="{ item: cmd }">{{ cmd.source_name }}</template>
+                <template #status="{ item: cmd }">
+                    <StatusBadge v-bind="jobBadge(cmd.status)" />
+                </template>
+                <template #added="{ item: cmd }">{{ formatBytes(cmd.size_bytes) }}</template>
+                <template #duration="{ item: cmd }">{{ formatElapsed(cmd.started_at, cmd.ended_at) }}</template>
+            </ResponsiveList>
         </div>
 
         <!-- ── Retention Tags ──────────────────────────────────────────────── -->
