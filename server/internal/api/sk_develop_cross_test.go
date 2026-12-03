@@ -24,7 +24,7 @@ func TestPreviewRetentionScope_MaintenanceCredentialsAndKeepOptions(t *testing.T
 		if err := e.deps.agents.Create(ctx, agent); err != nil {
 			t.Fatalf("create agent: %v", err)
 		}
-		dest := &db.Destination{Name: "offsite", Type: "s3", Config: `{"bucket":"b","endpoint":"s3.example.com"}`,
+		dest := &db.Destination{Name: "offsite", Type: "s3", Config: `{"bucket":"backups","endpoint":"s3.example.com"}`,
 			Credentials:            db.EncryptedString(`{"access_key":"BACKUPKEY","secret_key":"backup-secret"}`),
 			MaintenanceCredentials: db.EncryptedString(`{"access_key":"MAINTENANCEKEY","secret_key":"maintenance-secret"}`),
 			Enabled:                true, RetentionEnabled: true, RetentionSchedule: "0 2 * * *",
@@ -85,7 +85,7 @@ func TestAPITokens_MaintenanceCredentialsTakeASession(t *testing.T) {
 	const maintenance = `{"access_key":"m","secret_key":"ms"}`
 	s3 := map[string]any{
 		"name": "offsite", "type": "s3",
-		"config":                  `{"bucket":"b","endpoint":"s3.example.com"}`,
+		"config":                  `{"bucket":"backups","endpoint":"s3.example.com"}`,
 		"maintenance_credentials": maintenance,
 	}
 
