@@ -117,3 +117,22 @@ func TestTracker_Nil(t *testing.T) {
 	}
 	tr.Remove("job-1")
 }
+
+// TestParse_UploadEstimate checks that the upload estimate an agent adds to
+// the status events of a throttled backup is kept for the job lists.
+func TestParse_UploadEstimate(t *testing.T) {
+	got, ok := Parse(`{"message_type":"status","percent_done":1,"total_bytes":30000000,"bytes_done":30000000,` +
+		`"upload_estimate":{"limit_bytes_per_second":1048576,"total_bytes":30001384,"bytes_done":10485760,"seconds_remaining":19}}`)
+	if !ok {
+		t.Fatal("status event not parsed")
+	}
+	want := UploadEstimate{LimitBytesPerSecond: 1048576, TotalBytes: 30001384, BytesDone: 10485760, SecondsRemaining: 19}
+	if got.UploadEstimate == nil || *got.UploadEstimate != want {
+		t.Errorf("upload estimate = %+v, want %+v", got.UploadEstimate, want)
+	}
+
+	got, _ = Parse(`{"message_type":"status","percent_done":0.5}`)
+	if got.UploadEstimate != nil {
+		t.Errorf("upload estimate = %+v without one in the event", got.UploadEstimate)
+	}
+}
