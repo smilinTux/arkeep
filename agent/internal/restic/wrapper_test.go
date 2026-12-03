@@ -2,6 +2,7 @@ package restic
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 
 	"go.uber.org/zap"
 )
@@ -444,7 +446,7 @@ func TestBuildCmd_ResticCacheDir(t *testing.T) {
 // "-o" "rclone.program=<bin>".
 func hasRcloneProgramOpt(args []string, bin string) bool {
 	for i := 0; i+1 < len(args); i++ {
-		if args[i] == "-o" && args[i+1] == "rclone.program="+bin {
+		if args[i] == "-o" && args[i+1] == rcloneProgramOption(bin) {
 			return true
 		}
 	}
@@ -1654,5 +1656,76 @@ func TestCommandSource_DoesNotSeeSecrets(t *testing.T) {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
 		t.Errorf("exit status = %v, want 3", err)
+	}
+}
+
+// splitLikeRestic splits a command string the way restic's
+// backend.SplitShellStrings does (internal/backend/shell_split.go, v0.18):
+// single and double quotes group, and outside quotes a backslash or a space
+// separates arguments. The quotes themselves are dropped.
+func splitLikeRestic(data string) []string {
+	var quote, last rune
+	isSplit := func(c rune) bool {
+		if last != '\\' {
+			if quote != 0 && c == quote {
+				quote = 0
+				return true
+			}
+			if quote == 0 && (c == '"' || c == '\'') {
+				quote = c
+				return true
+			}
+		}
+		last = c
+		if quote != 0 {
+			return false
+		}
+		return c == '\\' || unicode.IsSpace(c)
+	}
+	var out []string
+	start := -1
+	for i, r := range data {
+		if isSplit(r) {
+			if start >= 0 {
+				out = append(out, data[start:i])
+				start = -1
+			}
+		} else if start == -1 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		out = append(out, data[start:])
+	}
+	return out
+}
+
+// restic must read the "-o" value back, through its CSV flag parsing and then
+// its shell splitting, as exactly one argument: the binary path. Windows paths
+// and paths with spaces included.
+func TestRcloneProgramOption_SurvivesResticParsing(t *testing.T) {
+	for _, bin := range []string{
+		"/var/lib/arkeep-agent/rclone",
+		`C:\ProgramData\Arkeep\state\rclone.exe`,
+		`C:\Program Files\Arkeep\rclone.exe`,
+		"/opt/my backups/rclone",
+	} {
+		fields, err := csv.NewReader(strings.NewReader(rcloneProgramOption(bin))).Read()
+		if err != nil || len(fields) != 1 {
+			t.Errorf("-o value for %q is not one CSV field: %q, %v", bin, fields, err)
+			continue
+		}
+		value, ok := strings.CutPrefix(fields[0], "rclone.program=")
+		if !ok {
+			t.Errorf("-o value for %q does not set rclone.program: %q", bin, fields[0])
+			continue
+		}
+		if got := splitLikeRestic(value); len(got) != 1 || got[0] != bin {
+			t.Errorf("rclone.program for %q is read by restic as %q", bin, got)
+		}
+	}
+	// The unquoted value, as passed before, is what broke Windows agents.
+	if got := splitLikeRestic(`C:\ProgramData\rclone.exe`); len(got) == 1 {
+		t.Fatalf("splitLikeRestic does not reproduce restic: %q", got)
 	}
 }
