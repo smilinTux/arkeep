@@ -86,23 +86,34 @@ func (r *gormNotificationRepository) Delete(ctx context.Context, id uuid.UUID) e
 	return nil
 }
 
-// ListByUser returns a paginated list of notifications for a given user,
-// ordered by creation time descending (most recent first).
-// Unread notifications are returned regardless of age. Read notifications
+// ListByUser returns a page of the notifications of a user that match filter,
+// ordered by creation time descending (most recent first), and the number
+// that match. Unread notifications are kept regardless of age; read ones
 // older than 30 days are purged by DeleteReadOlderThan.
-func (r *gormNotificationRepository) ListByUser(ctx context.Context, userID uuid.UUID, opts ListOptions) ([]db.Notification, int64, error) {
+func (r *gormNotificationRepository) ListByUser(ctx context.Context, userID uuid.UUID, filter NotificationFilter, opts ListOptions) ([]db.Notification, int64, error) {
 	var notifications []db.Notification
 	var total int64
 
+	scope := func(q *gorm.DB) *gorm.DB {
+		q = q.Where("user_id = ?", userID)
+		if filter.UnreadOnly {
+			q = q.Where("read_at IS NULL")
+		}
+		if len(filter.Types) > 0 {
+			q = q.Where("type IN ?", filter.Types)
+		}
+		return q
+	}
+
 	if err := r.db.WithContext(ctx).
 		Model(&db.Notification{}).
-		Where("user_id = ?", userID).
+		Scopes(scope).
 		Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("notifications: list by user count: %w", err)
 	}
 
 	if err := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
+		Scopes(scope).
 		Limit(opts.Limit).
 		Offset(opts.Offset).
 		Order("created_at DESC").
@@ -111,6 +122,19 @@ func (r *gormNotificationRepository) ListByUser(ctx context.Context, userID uuid
 	}
 
 	return notifications, total, nil
+}
+
+// CountUnreadByUser returns how many notifications of a user are unread, for
+// the badge on the bell, which only lists the latest few.
+func (r *gormNotificationRepository) CountUnreadByUser(ctx context.Context, userID uuid.UUID) (int64, error) {
+	var n int64
+	if err := r.db.WithContext(ctx).
+		Model(&db.Notification{}).
+		Where("user_id = ? AND read_at IS NULL", userID).
+		Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("notifications: count unread: %w", err)
+	}
+	return n, nil
 }
 
 // DeleteReadOlderThan permanently removes notifications read before the given

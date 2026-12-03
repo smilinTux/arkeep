@@ -255,6 +255,13 @@ const routes: RouteRecordRaw[] = [
 
       // Profile — accessible to all authenticated users
       {
+        path: 'notifications',
+        name: 'notifications',
+        component: () => import('@/pages/notifications/NotificationsPage.vue'),
+        meta: { breadcrumb: 'nav.notifications' },
+      },
+
+      {
         path: 'profile',
         name: 'profile',
         component: () => import('@/pages/users/ProfilePage.vue'),

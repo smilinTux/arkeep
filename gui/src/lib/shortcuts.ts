@@ -18,6 +18,7 @@ export type ShortcutId =
     | 'goDestinations'
     | 'goSnapshots'
     | 'goJobs'
+    | 'goNotifications'
 
 export interface Shortcut {
     id: ShortcutId
@@ -40,6 +41,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     { id: 'goDestinations', keys: ['g', 't'], group: 'navigation', label: 'nav.destinations', to: '/destinations' },
     { id: 'goSnapshots', keys: ['g', 's'], group: 'navigation', label: 'nav.snapshots', to: '/snapshots' },
     { id: 'goJobs', keys: ['g', 'j'], group: 'navigation', label: 'nav.jobs', to: '/jobs' },
+    { id: 'goNotifications', keys: ['g', 'n'], group: 'navigation', label: 'nav.notifications', to: '/notifications' },
 ]
 
 /** The shortcut with this id. */

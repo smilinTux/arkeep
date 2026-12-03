@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -70,6 +71,92 @@ func TestNotificationHandler_List(t *testing.T) {
 		if data.Total != 2 {
 			t.Errorf("total = %d, want 2 (scoped to user)", data.Total)
 		}
+	})
+}
+
+func TestNotificationHandler_ListFilters(t *testing.T) {
+	type listData struct {
+		Items []struct {
+			Type   string  `json:"type"`
+			ReadAt *string `json:"read_at"`
+		} `json:"items"`
+		Total  int64 `json:"total"`
+		Unread int64 `json:"unread"`
+	}
+
+	// seed gives a user two unread failures, one unread agent alert and one
+	// read success.
+	seed := func(t *testing.T, e *testEnv) string {
+		t.Helper()
+		userID := createDBUser(t, e.deps, "filters@example.com", "user")
+		for _, typ := range []string{"job_failure", "job_failure", "agent_offline", "job_success"} {
+			n := createDBNotification(t, e.deps, userID)
+			n.Type = typ
+			if err := e.deps.gdb.Save(n).Error; err != nil {
+				t.Fatalf("save notification: %v", err)
+			}
+			if typ == "job_success" {
+				if err := e.deps.notifs.MarkAsRead(context.Background(), n.ID); err != nil {
+					t.Fatalf("MarkAsRead: %v", err)
+				}
+			}
+		}
+		return e.tokenForUser(t, userID, "user")
+	}
+
+	t.Run("counts every unread notification, whatever the page size", func(t *testing.T) {
+		e := newTestEnv(t)
+		token := seed(t, e)
+		resp := e.get(t, "/api/v1/notifications?limit=1", token)
+		assertStatus(t, resp, http.StatusOK)
+		var data listData
+		decodeData(t, resp, &data)
+		if len(data.Items) != 1 || data.Total != 4 || data.Unread != 3 {
+			t.Errorf("items=%d total=%d unread=%d, want 1, 4, 3", len(data.Items), data.Total, data.Unread)
+		}
+	})
+
+	t.Run("keeps unread notifications", func(t *testing.T) {
+		e := newTestEnv(t)
+		token := seed(t, e)
+		resp := e.get(t, "/api/v1/notifications?unread=true", token)
+		assertStatus(t, resp, http.StatusOK)
+		var data listData
+		decodeData(t, resp, &data)
+		if data.Total != 3 {
+			t.Errorf("total = %d, want 3", data.Total)
+		}
+		for _, it := range data.Items {
+			if it.ReadAt != nil {
+				t.Errorf("read notification %s listed as unread", it.Type)
+			}
+		}
+	})
+
+	t.Run("keeps the given event types", func(t *testing.T) {
+		e := newTestEnv(t)
+		token := seed(t, e)
+		resp := e.get(t, "/api/v1/notifications?type=agent_offline,job_success", token)
+		assertStatus(t, resp, http.StatusOK)
+		var data listData
+		decodeData(t, resp, &data)
+		if data.Total != 2 || data.Unread != 3 {
+			t.Errorf("total=%d unread=%d, want 2 and 3 (unread ignores the filter)", data.Total, data.Unread)
+		}
+		for _, it := range data.Items {
+			if it.Type != "agent_offline" && it.Type != "job_success" {
+				t.Errorf("unexpected type %s", it.Type)
+			}
+		}
+	})
+
+	t.Run("refuses a malformed filter", func(t *testing.T) {
+		e := newTestEnv(t)
+		token := seed(t, e)
+		resp := e.get(t, "/api/v1/notifications?unread=maybe", token)
+		assertStatus(t, resp, http.StatusBadRequest)
+		resp = e.get(t, "/api/v1/notifications?type="+strings.Repeat("x,", maxNotificationTypes+1), token)
+		assertStatus(t, resp, http.StatusBadRequest)
 	})
 }
 
