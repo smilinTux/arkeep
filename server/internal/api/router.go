@@ -314,6 +314,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 
 			// Jobs
 			r.Get("/jobs", jobHandler.List)
+			r.Get("/jobs/counts", jobHandler.Counts)
 			r.Get("/jobs/{id}", jobHandler.GetByID)
 			r.Get("/jobs/{id}/logs", jobHandler.GetLogs)
 			r.With(RequireRole("admin")).Post("/jobs/{id}/cancel", jobHandler.Cancel)

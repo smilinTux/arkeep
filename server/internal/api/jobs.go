@@ -240,50 +240,16 @@ type listJobsResponse struct {
 
 // List handles GET /api/v1/jobs.
 // Supports optional filtering by policy_id, agent_id, destination_id, status,
-// and type via query parameters; filters combine with AND.
+// type and a creation time range (from inclusive, to exclusive, RFC 3339)
+// via query parameters; filters combine with AND.
 // Destinations are not included in list responses — use GET /jobs/{id} for details.
 func (h *JobHandler) List(w http.ResponseWriter, r *http.Request) {
 	opts := paginationOpts(r)
 
-	var filter repositories.JobFilter
-	for _, f := range []struct {
-		param string
-		dst   **uuid.UUID
-	}{
-		{"policy_id", &filter.PolicyID},
-		{"agent_id", &filter.AgentID},
-		{"destination_id", &filter.DestinationID},
-	} {
-		v := r.URL.Query().Get(f.param)
-		if v == "" {
-			continue
-		}
-		id, err := parseUUIDString(v)
-		if err != nil {
-			ErrBadRequest(w, "invalid "+f.param+": must be a valid UUID")
-			return
-		}
-		*f.dst = &id
-	}
-
-	if status := r.URL.Query().Get("status"); status != "" {
-		switch status {
-		case "pending", "waiting", "running", "succeeded", "failed", "cancelled", "interrupted":
-			filter.Status = status
-		default:
-			ErrBadRequest(w, "invalid status: must be one of pending, waiting, running, succeeded, failed, cancelled, interrupted")
-			return
-		}
-	}
-
-	if jobType := r.URL.Query().Get("type"); jobType != "" {
-		switch jobType {
-		case "backup", "restore", "retention", "check", "repair":
-			filter.Type = jobType
-		default:
-			ErrBadRequest(w, "invalid type: must be one of backup, restore, retention, check, repair")
-			return
-		}
+	filter, msg := parseJobFilter(r)
+	if msg != "" {
+		ErrBadRequest(w, msg)
+		return
 	}
 
 	jobs, total, err := h.repo.ListFiltered(r.Context(), filter, opts)
@@ -293,6 +259,97 @@ func (h *JobHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJobList(w, r, jobs, total)
+}
+
+// jobCountsResponse counts the jobs of a filter by status and by type.
+type jobCountsResponse struct {
+	Status map[string]int64 `json:"status"`
+	Type   map[string]int64 `json:"type"`
+}
+
+// Counts handles GET /api/v1/jobs/counts. It takes the filters of List and
+// counts the matching jobs by status and by type, each count leaving out
+// its own filter: the status counts say how many jobs each status would
+// list with the other filters kept.
+func (h *JobHandler) Counts(w http.ResponseWriter, r *http.Request) {
+	filter, msg := parseJobFilter(r)
+	if msg != "" {
+		ErrBadRequest(w, msg)
+		return
+	}
+	counts, err := h.repo.CountFacets(r.Context(), filter)
+	if err != nil {
+		h.logger.Error("failed to count jobs", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	Ok(w, jobCountsResponse{Status: counts.Status, Type: counts.Type})
+}
+
+// parseJobFilter reads the job list filters from the query string. It
+// returns the message of a bad request when a parameter is invalid.
+func parseJobFilter(r *http.Request) (repositories.JobFilter, string) {
+	var filter repositories.JobFilter
+	q := r.URL.Query()
+	for _, f := range []struct {
+		param string
+		dst   **uuid.UUID
+	}{
+		{"policy_id", &filter.PolicyID},
+		{"agent_id", &filter.AgentID},
+		{"destination_id", &filter.DestinationID},
+	} {
+		v := q.Get(f.param)
+		if v == "" {
+			continue
+		}
+		id, err := parseUUIDString(v)
+		if err != nil {
+			return filter, "invalid " + f.param + ": must be a valid UUID"
+		}
+		*f.dst = &id
+	}
+
+	if status := q.Get("status"); status != "" {
+		switch status {
+		case "pending", "waiting", "running", "succeeded", "failed", "cancelled", "interrupted":
+			filter.Status = status
+		default:
+			return filter, "invalid status: must be one of pending, waiting, running, succeeded, failed, cancelled, interrupted"
+		}
+	}
+
+	if jobType := q.Get("type"); jobType != "" {
+		switch jobType {
+		case "backup", "restore", "retention", "check", "repair":
+			filter.Type = jobType
+		default:
+			return filter, "invalid type: must be one of backup, restore, retention, check, repair"
+		}
+	}
+
+	for _, f := range []struct {
+		param string
+		dst   **time.Time
+	}{
+		{"from", &filter.CreatedFrom},
+		{"to", &filter.CreatedBefore},
+	} {
+		v := q.Get(f.param)
+		if v == "" {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return filter, "invalid " + f.param + ": must be an RFC 3339 time"
+		}
+		*f.dst = &at
+	}
+	if filter.CreatedFrom != nil && filter.CreatedBefore != nil && !filter.CreatedFrom.Before(*filter.CreatedBefore) {
+		return filter, "invalid range: from must be before to"
+	}
+
+	return filter, ""
 }
 
 // GetByID handles GET /api/v1/jobs/{id}.

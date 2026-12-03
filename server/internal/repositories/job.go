@@ -573,7 +573,43 @@ func applyJobFilter(q *gorm.DB, filter JobFilter) *gorm.DB {
 	if filter.DestinationID != nil {
 		q = q.Where("EXISTS (SELECT 1 FROM job_destinations jd WHERE jd.job_id = jobs.id AND jd.destination_id = ?)", *filter.DestinationID)
 	}
+	if filter.CreatedFrom != nil {
+		q = q.Where("jobs.created_at >= ?", filter.CreatedFrom.UTC())
+	}
+	if filter.CreatedBefore != nil {
+		q = q.Where("jobs.created_at < ?", filter.CreatedBefore.UTC())
+	}
 	return q
+}
+
+// CountFacets counts the jobs matching filter by status, ignoring
+// filter.Status, and by type, ignoring filter.Type.
+func (r *gormJobRepository) CountFacets(ctx context.Context, filter JobFilter) (JobFacetCounts, error) {
+	counts := JobFacetCounts{Status: map[string]int64{}, Type: map[string]int64{}}
+	type row struct {
+		Value string
+		N     int64
+	}
+	for _, facet := range []struct {
+		column string
+		into   map[string]int64
+		filter JobFilter
+	}{
+		{"status", counts.Status, func() JobFilter { f := filter; f.Status = ""; return f }()},
+		{"type", counts.Type, func() JobFilter { f := filter; f.Type = ""; return f }()},
+	} {
+		var rows []row
+		if err := applyJobFilter(r.db.WithContext(ctx).Model(&db.Job{}), facet.filter).
+			Select("jobs." + facet.column + " AS value, COUNT(*) AS n").
+			Group("jobs." + facet.column).
+			Scan(&rows).Error; err != nil {
+			return JobFacetCounts{}, fmt.Errorf("jobs: count by %s: %w", facet.column, err)
+		}
+		for _, r := range rows {
+			facet.into[r.Value] = r.N
+		}
+	}
+	return counts, nil
 }
 
 // -----------------------------------------------------------------------------

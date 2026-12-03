@@ -400,6 +400,16 @@ type JobFilter struct {
 	PolicyID      *uuid.UUID // jobs of this policy
 	AgentID       *uuid.UUID // jobs run by this agent
 	DestinationID *uuid.UUID // jobs that wrote to or swept this destination
+	CreatedFrom   *time.Time // jobs created at or after this instant
+	CreatedBefore *time.Time // jobs created before this instant
+}
+
+// JobFacetCounts counts the jobs of a filter by status and by type. Each
+// count leaves out its own part of the filter (the status counts ignore
+// filter.Status), so a count says how many jobs picking that value would list.
+type JobFacetCounts struct {
+	Status map[string]int64
+	Type   map[string]int64
 }
 
 type JobRepository interface {
@@ -414,6 +424,8 @@ type JobRepository interface {
 	MarkResumeExhausted(ctx context.Context, id uuid.UUID, errMsg string) error
 	List(ctx context.Context, opts ListOptions) ([]JobWithNames, int64, error)
 	ListFiltered(ctx context.Context, filter JobFilter, opts ListOptions) ([]JobWithNames, int64, error)
+	// CountFacets counts the jobs matching filter by status and by type.
+	CountFacets(ctx context.Context, filter JobFilter) (JobFacetCounts, error)
 	ListByPolicy(ctx context.Context, policyID uuid.UUID, opts ListOptions) ([]JobWithNames, int64, error)
 	ListByAgentAndStatus(ctx context.Context, agentID uuid.UUID, jobStatus string, opts ListOptions) ([]JobWithNames, error)
 	HasJobForPolicyAfter(ctx context.Context, policyID uuid.UUID, after time.Time) (bool, error)
