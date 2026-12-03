@@ -174,7 +174,7 @@ func TestNotifyExternalRemoval(t *testing.T) {
 				t.Fatalf("notify: %v", err)
 			}
 
-			list, _, err := notifs.ListByUser(ctx, admin.ID, repositories.ListOptions{Limit: 10})
+			list, _, err := notifs.ListByUser(ctx, admin.ID, repositories.NotificationFilter{}, repositories.ListOptions{Limit: 10})
 			if err != nil || len(list) != 1 {
 				t.Fatalf("in-app notifications = %v, %v; want one", list, err)
 			}

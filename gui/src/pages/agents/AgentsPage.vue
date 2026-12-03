@@ -17,6 +17,7 @@ import {
     Trash2,
     Server,
     Eye,
+    Plus,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
@@ -29,6 +30,7 @@ import { useI18n } from 'vue-i18n'
 import { wsClient } from '@/services/websocket'
 import type { Agent, AgentStatus, ApiResponse } from '@/types'
 import AgentSheet from '@/components/agents/AgentSheet.vue'
+import { useAddAgent } from '@/composables/useAddAgent'
 import AgentDeleteDialog from '@/components/agents/AgentDeleteDialog.vue'
 import UpgradeIndicator from '@/components/shared/UpgradeIndicator.vue'
 import { useListSort } from '@/composables/useListSort'
@@ -38,6 +40,7 @@ import { EMPTY_VALUE } from '@/lib/format'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import type { PageAction } from '@/components/shared/pageActions'
 
 // The list endpoint returns { items, total } — not aligned with PaginatedResponse
 // in types/index.ts which reflects a different shape. We type it inline here.
@@ -53,6 +56,12 @@ interface AgentListResponse {
 const router = useRouter()
 const updateStore = useUpdateStore()
 const authStore = useAuthStore()
+const { openAddAgent } = useAddAgent()
+
+// Adding an agent is the page's main action, for admins.
+const headerActions = computed<PageAction[]>(() => [
+    { key: 'add-agent', label: t('agents.addAgent'), icon: Plus, kind: 'primary', hidden: !authStore.isAdmin, onSelect: openAddAgent },
+])
 const { t } = useI18n()
 
 const agents = ref<Agent[]>([])
@@ -259,7 +268,7 @@ useLiveRefresh('agents', fetchAgents)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Header -->
-        <PageHeader :title="t('agents.title')" :description="t('agents.subtitle')">
+        <PageHeader :title="t('agents.title')" :description="t('agents.subtitle')" :actions="headerActions">
             <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchAgents" />
             </template>
@@ -326,7 +335,12 @@ useLiveRefresh('agents', fetchAgents)
                 </DropdownMenu>
             </template>
             <template #empty>
-                <EmptyState :icon="Server" :title="t('agents.empty')" :description="t('agents.emptyDetail')" />
+                <EmptyState :icon="Server" :title="t('agents.empty')" :description="t('agents.emptyDetail')">
+                    <Button v-if="authStore.isAdmin" size="sm" @click="openAddAgent">
+                        <Plus class="w-4 h-4" />
+                        {{ t('agents.addAgent') }}
+                    </Button>
+                </EmptyState>
             </template>
         </ResponsiveList>
 

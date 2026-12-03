@@ -83,6 +83,9 @@ const props = defineProps<{
   // cloneFrom pre-fills the form from an existing policy but submits as a
   // create (POST). Sensitive fields (repo password) are never copied.
   cloneFrom?: Policy | null
+  // defaults pre-fills a new policy (the getting-started checklist): its
+  // name, agent and destinations.
+  defaults?: { name?: string; agent?: { id: string; name: string } | null; destinationIds?: string[] } | null
 }>()
 
 const emit = defineEmits<{
@@ -735,7 +738,15 @@ watch(
     if (source) {
       populateForm(source, isClone.value)
     } else {
-      resetForm({ values: defaultValues() })
+      const d = props.defaults
+      resetForm({
+        values: {
+          ...defaultValues(),
+          ...(d?.name ? { name: d.name } : {}),
+          ...(d?.agent ? { agent_id: d.agent.id } : {}),
+          ...(d?.destinationIds?.length ? { ordered_destination_ids: [...d.destinationIds] } : {}),
+        },
+      })
       selectedPreset.value = '0 2 * * *'
     }
 
@@ -1163,7 +1174,7 @@ function onOpenChange(value: boolean) {
                 <AsyncCombobox
                   endpoint="/api/v1/agents"
                   :model-value="agentValue ?? ''"
-                  :initial-label="props.policy?.agent_name ?? props.cloneFrom?.agent_name"
+                  :initial-label="props.policy?.agent_name ?? props.cloneFrom?.agent_name ?? props.defaults?.agent?.name"
                   :placeholder="t('policySheet.selectAgent')"
                   :class="agentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
                   @update:model-value="agentValue = $event"

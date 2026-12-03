@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -59,10 +60,41 @@ func notificationToResponse(n *db.Notification) notificationResponse {
 	return resp
 }
 
-// listNotificationsResponse wraps a paginated list of notifications.
+// listNotificationsResponse wraps a paginated list of notifications. Total
+// counts the notifications that match the filter; Unread counts every unread
+// notification of the user, whatever the filter, for the bell badge.
 type listNotificationsResponse struct {
-	Items []notificationResponse `json:"items"`
-	Total int64                  `json:"total"`
+	Items  []notificationResponse `json:"items"`
+	Total  int64                  `json:"total"`
+	Unread int64                  `json:"unread"`
+}
+
+// maxNotificationTypes bounds the ?type= list of a notification query.
+const maxNotificationTypes = 32
+
+// notificationFilter reads the optional ?unread=true and ?type=a,b filters of
+// GET /api/v1/notifications.
+func notificationFilter(r *http.Request) (repositories.NotificationFilter, bool) {
+	var f repositories.NotificationFilter
+	q := r.URL.Query()
+	switch q.Get("unread") {
+	case "", "false":
+	case "true":
+		f.UnreadOnly = true
+	default:
+		return f, false
+	}
+	if raw := q.Get("type"); raw != "" {
+		for _, t := range strings.Split(raw, ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				f.Types = append(f.Types, t)
+			}
+		}
+		if len(f.Types) > maxNotificationTypes {
+			return f, false
+		}
+	}
+	return f, true
 }
 
 // -----------------------------------------------------------------------------
@@ -71,7 +103,9 @@ type listNotificationsResponse struct {
 
 // List handles GET /api/v1/notifications.
 // Returns a paginated list of notifications for the authenticated user,
-// ordered by creation time descending (most recent first).
+// ordered by creation time descending (most recent first). Optional filters:
+// ?unread=true keeps unread ones, ?type=job_failure,agent_offline keeps those
+// event types.
 func (h *NotificationHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := claimsFromCtx(r.Context())
 	if claims == nil {
@@ -85,11 +119,26 @@ func (h *NotificationHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	filter, ok := notificationFilter(r)
+	if !ok {
+		ErrBadRequest(w, "unread must be true or false, and type a list of at most 32 event types")
+		return
+	}
 	opts := paginationOpts(r)
 
-	notifications, total, err := h.repo.ListByUser(r.Context(), userID, opts)
+	notifications, total, err := h.repo.ListByUser(r.Context(), userID, filter, opts)
 	if err != nil {
 		h.logger.Error("failed to list notifications",
+			zap.String("user_id", claims.UserID),
+			zap.Error(err),
+		)
+		ErrInternal(w)
+		return
+	}
+
+	unread, err := h.repo.CountUnreadByUser(r.Context(), userID)
+	if err != nil {
+		h.logger.Error("failed to count unread notifications",
 			zap.String("user_id", claims.UserID),
 			zap.Error(err),
 		)
@@ -102,7 +151,7 @@ func (h *NotificationHandler) List(w http.ResponseWriter, r *http.Request) {
 		items[i] = notificationToResponse(&notifications[i])
 	}
 
-	Ok(w, listNotificationsResponse{Items: items, Total: total})
+	Ok(w, listNotificationsResponse{Items: items, Total: total, Unread: unread})
 }
 
 // MarkAsRead handles PATCH /api/v1/notifications/{id}/read.

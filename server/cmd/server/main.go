@@ -602,6 +602,8 @@ func run(ctx context.Context, cfg *config) error {
 		MetricsToken:       cfg.metricsToken,
 		AutoCerts:          autoCerts,
 		AgentSecret:        cfg.agentSecret,
+		GRPCAddr:           cfg.grpcAddr,
+		GRPCInsecure:       cfg.grpcInsecure,
 		ServerVersion:      version,
 		UpdateCheck:        cfg.updateCheck,
 

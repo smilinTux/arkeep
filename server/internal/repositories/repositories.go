@@ -613,13 +613,26 @@ type SnapshotGroup struct {
 // NotificationRepository
 // -----------------------------------------------------------------------------
 
+// NotificationFilter narrows a list of notifications. The zero value matches
+// every notification.
+type NotificationFilter struct {
+	// UnreadOnly keeps the notifications not read yet.
+	UnreadOnly bool
+	// Types keeps the notifications of these event types; empty keeps all.
+	Types []string
+}
+
 type NotificationRepository interface {
 	Create(ctx context.Context, notification *db.Notification) error
 	GetByID(ctx context.Context, id uuid.UUID) (*db.Notification, error)
 	MarkAsRead(ctx context.Context, id uuid.UUID) error
 	MarkAllAsRead(ctx context.Context, userID uuid.UUID) error
 	Delete(ctx context.Context, id uuid.UUID) error
-	ListByUser(ctx context.Context, userID uuid.UUID, opts ListOptions) ([]db.Notification, int64, error)
+	// ListByUser returns the notifications of a user that match filter,
+	// newest first, and how many match.
+	ListByUser(ctx context.Context, userID uuid.UUID, filter NotificationFilter, opts ListOptions) ([]db.Notification, int64, error)
+	// CountUnreadByUser returns how many notifications of a user are unread.
+	CountUnreadByUser(ctx context.Context, userID uuid.UUID) (int64, error)
 	DeleteReadOlderThan(ctx context.Context, t time.Time) error
 
 	// Delivery queue — used by the notification retrier goroutine.

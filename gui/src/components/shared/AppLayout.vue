@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import AppSidebar from "@/components/shared/AppSidebar.vue"
+import ConnectionBanner from "@/components/shared/ConnectionBanner.vue"
+import CommandPalette from "@/components/shared/CommandPalette.vue"
+import CommandPaletteTrigger from "@/components/shared/CommandPaletteTrigger.vue"
 import NotificationBell from "@/components/shared/NotificationBell.vue"
+import ShortcutsDialog from "@/components/shared/ShortcutsDialog.vue"
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -15,11 +19,16 @@ import {
     SidebarProvider,
     SidebarTrigger,
 } from "@/components/ui/sidebar"
-import { computed } from "vue"
+import { computed, defineAsyncComponent, ref, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useI18n } from "vue-i18n"
 import { useAuthStore } from "@/stores/auth"
 import { pageTitleFor } from "@/composables/usePageTitle"
+import { useAppShortcuts } from "@/composables/useShortcuts"
+import { useAddAgent } from "@/composables/useAddAgent"
+
+// The "Add agent" dialog, for admins, loaded the first time it opens.
+const AddAgentDialog = defineAsyncComponent(() => import("@/components/agents/AddAgentDialog.vue"))
 
 type Crumb = {
     label: string
@@ -31,7 +40,12 @@ const { t } = useI18n()
 // In-app notifications are created for administrators only: the read-only
 // user role would only ever see an empty bell.
 const auth = useAuthStore()
+// Ctrl+K, "?" and the "g" navigation sequences, everywhere in the app.
+useAppShortcuts()
 
+const { addAgentOpen } = useAddAgent()
+const addAgentUsed = ref(false)
+watch(addAgentOpen, (open) => { if (open) addAgentUsed.value = true }, { immediate: true })
 
 const breadcrumbs = computed<Crumb[]>(() => {
     const crumbs = route.matched.filter((r) => r.meta?.breadcrumb)
@@ -50,7 +64,6 @@ const breadcrumbs = computed<Crumb[]>(() => {
             }
         })
 })
-import ConnectionBanner from './ConnectionBanner.vue'
 </script>
 
 <template>
@@ -65,7 +78,7 @@ import ConnectionBanner from './ConnectionBanner.vue'
             <header class="flex items-center h-16 gap-2 shrink-0 border-b px-4">
                 <SidebarTrigger class="-ml-1" :aria-label="t('common.toggleSidebar')" />
                 <Separator orientation="vertical" class="mr-2 data-[orientation=vertical]:h-4" />
-                <Breadcrumb>
+                <Breadcrumb class="min-w-0">
                     <BreadcrumbList>
                         <template v-for="(c, i) in breadcrumbs" :key="i">
                             <BreadcrumbItem>
@@ -85,8 +98,9 @@ import ConnectionBanner from './ConnectionBanner.vue'
                         </template>
                     </BreadcrumbList>
                 </Breadcrumb>
-                <div v-if="auth.isAdmin" class="ml-auto">
-                    <NotificationBell />
+                <div class="ml-auto flex items-center gap-2">
+                    <CommandPaletteTrigger />
+                    <NotificationBell v-if="auth.isAdmin" />
                 </div>
             </header>
             <ConnectionBanner />
@@ -100,5 +114,8 @@ import ConnectionBanner from './ConnectionBanner.vue'
                 </RouterView>
             </div>
         </SidebarInset>
+        <CommandPalette />
+        <ShortcutsDialog />
+        <AddAgentDialog v-if="auth.isAdmin && addAgentUsed" />
     </SidebarProvider>
 </template>

@@ -109,7 +109,7 @@ func TestNotify_Channels(t *testing.T) {
 				t.Fatalf("NotifyAgentOffline: %v", err)
 			}
 
-			_, total, err := notifs.ListByUser(ctx, admin.ID, repositories.ListOptions{Limit: 10})
+			_, total, err := notifs.ListByUser(ctx, admin.ID, repositories.NotificationFilter{}, repositories.ListOptions{Limit: 10})
 			if err != nil {
 				t.Fatalf("ListByUser: %v", err)
 			}

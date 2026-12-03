@@ -22,6 +22,7 @@ import StatusBadge from '@/components/shared/StatusBadge.vue'
 import ActivityCharts from '@/components/dashboard/ActivityCharts.vue'
 import FleetHealth from '@/components/dashboard/FleetHealth.vue'
 import BackupCalendar from '@/components/shared/BackupCalendar.vue'
+import OnboardingChecklist from '@/components/onboarding/OnboardingChecklist.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -142,6 +143,9 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                 <RouterLink to="/destinations" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewDestinations') }}</RouterLink>
             </AlertDescription>
         </Alert>
+
+        <!-- Getting started, for admins, until the first restore is tested -->
+        <OnboardingChecklist />
 
         <!-- ── Fleet health: headline, needs attention, machine tiles ──────────── -->
         <FleetHealth ref="fleetHealth" />
