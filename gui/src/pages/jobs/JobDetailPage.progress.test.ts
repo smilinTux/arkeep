@@ -134,7 +134,7 @@ describe('JobDetailPage', () => {
             const shown = lines(w)
             expect(shown).toHaveLength(2)
             expect(shown[0]).toContain('backup started')
-            expect(shown[1]).toContain('backing up to destination usb')
+            expect(shown[1]).toContain('backing up to destination USB rotation disk')
         })
 
         it('fetches the log when the socket comes back', async () => {
@@ -159,7 +159,7 @@ describe('JobDetailPage', () => {
             const shown = lines(w)
             expect(shown).toHaveLength(2)
             expect(shown[0]).toContain('backup started')
-            expect(shown[1]).toContain('destination usb done')
+            expect(shown[1]).toContain('destination USB rotation disk done')
         })
     })
 })
