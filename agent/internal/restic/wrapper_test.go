@@ -2,6 +2,7 @@ package restic
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2058,16 +2059,26 @@ func splitLikeRestic(data string) []string {
 	return out
 }
 
-// restic must read the rclone.program value back as exactly one argument, the
-// binary path, for Windows paths and paths with spaces too.
-func TestRcloneProgramOption_SurvivesResticSplitting(t *testing.T) {
+// restic must read the "-o" value back, through its CSV flag parsing and then
+// its shell splitting, as exactly one argument: the binary path. Windows paths
+// and paths with spaces included.
+func TestRcloneProgramOption_SurvivesResticParsing(t *testing.T) {
 	for _, bin := range []string{
 		"/var/lib/arkeep-agent/rclone",
 		`C:\ProgramData\Arkeep\state\rclone.exe`,
 		`C:\Program Files\Arkeep\rclone.exe`,
 		"/opt/my backups/rclone",
 	} {
-		value := strings.TrimPrefix(rcloneProgramOption(bin), "rclone.program=")
+		fields, err := csv.NewReader(strings.NewReader(rcloneProgramOption(bin))).Read()
+		if err != nil || len(fields) != 1 {
+			t.Errorf("-o value for %q is not one CSV field: %q, %v", bin, fields, err)
+			continue
+		}
+		value, ok := strings.CutPrefix(fields[0], "rclone.program=")
+		if !ok {
+			t.Errorf("-o value for %q does not set rclone.program: %q", bin, fields[0])
+			continue
+		}
 		if got := splitLikeRestic(value); len(got) != 1 || got[0] != bin {
 			t.Errorf("rclone.program for %q is read by restic as %q", bin, got)
 		}

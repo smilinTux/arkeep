@@ -2069,15 +2069,18 @@ func killAndWait(cmd *exec.Cmd) {
 	_ = cmd.Wait()
 }
 
-// rcloneProgramOption returns restic's "rclone.program" option for the rclone
-// binary at bin. restic splits the option value like a shell command line
-// (internal/backend/shell_split.go): outside quotes a backslash or a space
-// separates arguments, so an unquoted Windows path such as
-// C:\ProgramData\Arkeep\rclone.exe runs "C:", and any path with a space breaks
-// on every platform. Inside double quotes neither splits, and restic drops the
-// quotes, so the path is passed quoted.
+// rcloneProgramOption returns the value of restic's "-o" flag that points the
+// rclone backend at the binary bin. Two parsers read it, so it is quoted twice:
+//   - restic reads "-o" as a string slice flag, which parses its value as CSV;
+//     a field holding a double quote must itself be quoted, inner quotes doubled.
+//   - restic then splits the rclone.program value like a shell command line
+//     (internal/backend/shell_split.go): outside quotes a backslash or a space
+//     separates arguments, so an unquoted Windows path such as
+//     C:\ProgramData\Arkeep\rclone.exe runs "C:", and a path with a space
+//     breaks on every platform. Inside double quotes neither splits.
 func rcloneProgramOption(bin string) string {
-	return `rclone.program="` + bin + `"`
+	value := `rclone.program="` + bin + `"`
+	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
 }
 
 // buildCmd constructs the exec.Cmd for a restic invocation.
