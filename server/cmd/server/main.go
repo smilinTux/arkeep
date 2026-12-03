@@ -546,6 +546,7 @@ func run(ctx context.Context, cfg *config) error {
 		SnapshotSync:       snapshotSyncSvc,
 		Secure:             cfg.secureCookies,
 		Dashboard:          dashboardRepo,
+		Space:              repositories.NewSpaceRepository(gormDB),
 		Audit:              auditRepo,
 		ResetTokens:        resetTokenRepo,
 		RefreshTokens:      refreshTokenRepo,

@@ -53,6 +53,7 @@ type RouterConfig struct {
 	OIDCProviders repositories.OIDCProviderRepository
 	Settings      repositories.SettingsRepository
 	Dashboard     repositories.DashboardRepository
+	Space         repositories.SpaceRepository
 	Audit         repositories.AuditRepository
 	ResetTokens   repositories.PasswordResetTokenRepository
 	RefreshTokens repositories.RefreshTokenRepository
@@ -175,6 +176,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
 	dashboardHandler := NewDashboardHandler(cfg.Dashboard, cfg.Logger)
+	spaceHandler := NewSpaceHandler(cfg.Space, cfg.Destinations, cfg.Policies, cfg.Logger)
 	versionHandler := newVersionHandler(cfg.ServerVersion, cfg.UpdateCheck)
 	auditHandler := NewAuditHandler(cfg.Audit, cfg.Logger)
 	repairHandler := NewRepairHandler(cfg.Destinations,
@@ -293,6 +295,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.Get("/destinations", destinationHandler.List)
 			r.With(RequireRole("admin")).Post("/destinations", destinationHandler.Create)
 			r.Get("/destinations/{id}", destinationHandler.GetByID)
+			r.Get("/destinations/{id}/space", spaceHandler.Destination)
 			r.With(RequireRole("admin")).Patch("/destinations/{id}", destinationHandler.Update)
 			r.With(RequireRole("admin")).Delete("/destinations/{id}", destinationHandler.Delete)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/import", destinationHandler.Import)
@@ -312,6 +315,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RequireRole("admin")).Post("/policies", policyHandler.Create)
 			r.With(RequireRole("admin")).Post("/policies/healthcheck/test", policyHandler.TestHealthcheck)
 			r.Get("/policies/{id}", policyHandler.GetByID)
+			r.Get("/policies/{id}/space", spaceHandler.Policy)
 			r.With(RequireRole("admin")).Patch("/policies/{id}", policyHandler.Update)
 			r.With(RequireRole("admin")).Delete("/policies/{id}", policyHandler.Delete)
 			r.With(RequireRole("admin")).Post("/policies/{id}/trigger", policyHandler.Trigger)

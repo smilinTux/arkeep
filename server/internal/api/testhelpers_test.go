@@ -72,6 +72,7 @@ type testDeps struct {
 	settings        repositories.SettingsRepository
 	audit           repositories.AuditRepository
 	dash            repositories.DashboardRepository
+	space           repositories.SpaceRepository
 	resets          repositories.PasswordResetTokenRepository
 	challenges      repositories.TwoFactorChallengeRepository
 	recoveryCodes   repositories.RecoveryCodeRepository
@@ -99,6 +100,7 @@ func newTestDeps(t *testing.T) *testDeps {
 		settings:        repositories.NewSettingsRepository(gdb),
 		audit:           repositories.NewAuditRepository(gdb),
 		dash:            repositories.NewDashboardRepository(gdb),
+		space:           repositories.NewSpaceRepository(gdb),
 		resets:          repositories.NewPasswordResetTokenRepository(gdb),
 		challenges:      repositories.NewTwoFactorChallengeRepository(gdb),
 		recoveryCodes:   repositories.NewRecoveryCodeRepository(gdb),
@@ -233,6 +235,7 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		JobReport:       jobReport,
 		SnapshotSync:    snapshotsync.NewService(deps.dests, deps.snaps, deps.settings, mgr, zap.NewNop()),
 		Dashboard:       deps.dash,
+		Space:           deps.space,
 		Audit:           deps.audit,
 		ResetTokens:     deps.resets,
 		RefreshTokens:   deps.tokens,

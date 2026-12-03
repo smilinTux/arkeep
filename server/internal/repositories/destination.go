@@ -79,21 +79,48 @@ func (r *gormDestinationRepository) Update(ctx context.Context, destination *db.
 // UpdateRepoSize updates only the cached restic repository size and its
 // timestamp for a destination, without touching other fields (credentials,
 // config, etc.). Used to refresh per-destination usage after a backup.
+//
+// It also records the size in the destination's size history: as a new
+// sample, or in place of the newest one when that is less than
+// db.SizeSampleInterval older than at.
 func (r *gormDestinationRepository) UpdateRepoSize(ctx context.Context, id uuid.UUID, sizeBytes int64, at time.Time) error {
-	result := r.db.WithContext(ctx).
-		Model(&db.Destination{}).
-		Where("id = ?", id).
-		Updates(map[string]any{
-			"repo_size_bytes":      sizeBytes,
-			"repo_size_updated_at": at,
-		})
-	if result.Error != nil {
-		return fmt.Errorf("destinations: update repo size: %w", result.Error)
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&db.Destination{}).
+			Where("id = ?", id).
+			Updates(map[string]any{
+				"repo_size_bytes":      sizeBytes,
+				"repo_size_updated_at": at,
+			})
+		if result.Error != nil {
+			return fmt.Errorf("destinations: update repo size: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		if err := recordSizeSample(tx, id, sizeBytes, at); err != nil {
+			return fmt.Errorf("destinations: record size sample: %w", err)
+		}
+		return nil
+	})
+}
+
+// recordSizeSample adds a size sample for a destination, or overwrites its
+// newest sample when that one is less than db.SizeSampleInterval older.
+func recordSizeSample(tx *gorm.DB, id uuid.UUID, sizeBytes int64, at time.Time) error {
+	var newest db.DestinationSizeSample
+	err := tx.Where("destination_id = ?", id).Order("sampled_at DESC").Limit(1).Take(&newest).Error
+	switch {
+	case err == nil && at.Sub(newest.SampledAt) < db.SizeSampleInterval:
+		return tx.Model(&db.DestinationSizeSample{}).Where("id = ?", newest.ID).
+			Updates(map[string]any{"size_bytes": sizeBytes, "sampled_at": at}).Error
+	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
+		return err
 	}
-	if result.RowsAffected == 0 {
-		return ErrNotFound
+	sampleID, err := uuid.NewV7()
+	if err != nil {
+		return err
 	}
-	return nil
+	return tx.Create(&db.DestinationSizeSample{ID: sampleID, DestinationID: id, SizeBytes: sizeBytes, SampledAt: at}).Error
 }
 
 // MarkRepoInitialized sets repo_initialized_at only if it is not set yet, so

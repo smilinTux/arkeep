@@ -541,6 +541,24 @@ type Snapshot struct {
 	SnapshotSummary
 }
 
+// DestinationSizeSample is one point in the history of a destination's
+// repository size (restic raw-data total_size), recorded whenever the agent
+// reports that size. Samples less than SizeSampleInterval apart are merged
+// into the newest one. It has no CreatedAt/UpdatedAt: SampledAt is its time.
+type DestinationSizeSample struct {
+	ID            uuid.UUID `gorm:"type:text;primaryKey"`
+	DestinationID uuid.UUID `gorm:"type:text;not null;index"`
+	SizeBytes     int64     `gorm:"not null;default:0"`
+	SampledAt     time.Time `gorm:"not null"`
+}
+
+// TableName pins the table name to the migration's.
+func (DestinationSizeSample) TableName() string { return "destination_size_samples" }
+
+// SizeSampleInterval is the shortest time between two kept size samples of a
+// destination; a newer report within it replaces the newest sample.
+const SizeSampleInterval = time.Hour
+
 // SnapshotSummary holds the statistics restic records about a snapshot that
 // Snapshot does not already carry as SizeBytes (data_added_packed) and
 // FileCount (total_files_processed). BackupEnd is nil while the summary is
