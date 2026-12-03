@@ -499,7 +499,7 @@
             "$ref": "#/components/responses/E422"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only.",
+        "description": "Needs an admin's write API token, or an admin session. Non-blank credentials or maintenance_credentials need a session: a token gets 403 api_token_forbidden.",
         "requestBody": {
           "required": true,
           "content": {
@@ -599,7 +599,7 @@
             "$ref": "#/components/responses/E404"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. Only the fields sent are changed.",
+        "description": "Needs an admin's write API token, or an admin session. Only the fields sent are changed. Non-blank credentials or maintenance_credentials need a session: a token gets 403 api_token_forbidden.",
         "parameters": [
           {
             "name": "id",
@@ -642,9 +642,12 @@
           },
           "404": {
             "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. Detaches the destination from its policies; check policy_count first. The repository data is not deleted.",
+        "description": "Needs an admin's write API token, or an admin session. While policies use the destination it answers 409 destination_in_use, naming them, unless force=true. The repository data is not deleted.",
         "parameters": [
           {
             "name": "id",
@@ -654,6 +657,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Delete even though policies use it, detaching it from them. Only when explicitly asked."
           }
         ],
         "security": [
@@ -709,7 +721,7 @@
             "$ref": "#/components/responses/E409"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. Deletes the snapshots the retention rules no longer keep.",
+        "description": "Needs an admin's operate or write API token, or an admin session. Deletes the snapshots the retention rules no longer keep.",
         "parameters": [
           {
             "name": "id",
@@ -774,7 +786,7 @@
             "$ref": "#/components/responses/E409"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only.",
+        "description": "Needs an admin's operate or write API token, or an admin session.",
         "parameters": [
           {
             "name": "id",
@@ -847,7 +859,7 @@
             "$ref": "#/components/responses/E503"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only.",
+        "description": "Needs an admin's operate or write API token, or an admin session.",
         "parameters": [
           {
             "name": "id",
@@ -967,7 +979,7 @@
             "$ref": "#/components/responses/E403"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only.",
+        "description": "Needs an admin's write API token, or an admin session.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1067,7 +1079,7 @@
             "$ref": "#/components/responses/E404"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. Only the fields sent are changed.",
+        "description": "Needs an admin's write API token, or an admin session. Only the fields sent are changed.",
         "parameters": [
           {
             "name": "id",
@@ -1112,7 +1124,7 @@
             "$ref": "#/components/responses/E404"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. Its snapshots stay in the repositories.",
+        "description": "Needs an admin's write API token, or an admin session. Its snapshots stay in the repositories.",
         "parameters": [
           {
             "name": "id",
@@ -1177,7 +1189,7 @@
             "$ref": "#/components/responses/E409"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. 409 when the policy is disabled or a run is already queued.",
+        "description": "Needs an admin's operate or write API token, or an admin session. 409 when the policy is disabled or a run is already queued.",
         "parameters": [
           {
             "name": "id",
@@ -1549,7 +1561,7 @@
             "$ref": "#/components/responses/E409"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only.",
+        "description": "Needs an admin's operate or write API token, or an admin session.",
         "parameters": [
           {
             "name": "id",
@@ -1721,7 +1733,7 @@
             "$ref": "#/components/responses/E404"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. Removes Arkeep's record only; the data stays in the repository.",
+        "description": "Needs an admin's write API token, or an admin session. Removes Arkeep's record only; the data stays in the repository.",
         "parameters": [
           {
             "name": "id",
@@ -1798,7 +1810,7 @@
             "$ref": "#/components/responses/E503"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only.",
+        "description": "Needs an admin's write API token, or an admin session.",
         "parameters": [
           {
             "name": "id",
@@ -1886,7 +1898,7 @@
             "$ref": "#/components/responses/E503"
           }
         },
-        "description": "Needs an admin session: API tokens are read-only. The agent must be online; a restore is never queued.",
+        "description": "Needs an admin's write API token, or an admin session. The agent must be online; a restore is never queued.",
         "parameters": [
           {
             "name": "id",
@@ -1914,6 +1926,586 @@
           }
         ]
       }
+    },
+    "/api/v1/destinations/{id}/usage": {
+      "get": {
+        "summary": "List the policies that use a destination",
+        "operationId": "destinationUsage",
+        "description": "Admin only.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "policies": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/v1/destinations/{id}/retention-scope/preview": {
+      "post": {
+        "summary": "Preview a repository-wide retention sweep",
+        "operationId": "previewRetentionScope",
+        "description": "Needs an admin's operate or write API token, or an admin session. A dry run (restic forget --dry-run) with the destination's saved keep rules; nothing is removed. The agent must be online.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "policies",
+                      "repository"
+                    ]
+                  },
+                  "group_by": {
+                    "type": "string",
+                    "enum": [
+                      "host,paths,tags",
+                      "host,paths"
+                    ]
+                  },
+                  "hosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "description": "The destination's name; required to switch to the repository scope."
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keep_count": {
+                          "type": "integer"
+                        },
+                        "remove_count": {
+                          "type": "integer"
+                        },
+                        "remove_policy_count": {
+                          "type": "integer"
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        },
+                        "groups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/destinations/{id}/retention-scope": {
+      "put": {
+        "summary": "Set the retention scope of a destination",
+        "operationId": "setRetentionScope",
+        "description": "Needs an admin's write API token, or an admin session. Switching to the repository scope needs confirm set to the destination's name and lets retention remove snapshots Arkeep did not make: preview first.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "policies",
+                      "repository"
+                    ]
+                  },
+                  "group_by": {
+                    "type": "string",
+                    "enum": [
+                      "host,paths,tags",
+                      "host,paths"
+                    ]
+                  },
+                  "hosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "description": "The destination's name; required to switch to the repository scope."
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Destination"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/v1/destinations/{id}/external-removal/acknowledge": {
+      "post": {
+        "summary": "Acknowledge snapshots removed outside Arkeep",
+        "operationId": "acknowledgeExternalRemoval",
+        "description": "Needs an admin's write API token, or an admin session. Releases the retention held since the removal. Only when the person asks.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Destination"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/v1/dashboard/health": {
+      "get": {
+        "summary": "Fleet health: what needs attention",
+        "operationId": "fleetHealth",
+        "description": "Every machine with its policies, and every destination with retention or a check on schedule, worst first. health is failing, stale, warning, running, healthy or idle.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "generated_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "days": {
+                          "type": "integer"
+                        },
+                        "machines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "agent_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "online": {
+                                "type": "boolean"
+                              },
+                              "health": {
+                                "type": "string"
+                              },
+                              "last_success_at": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "date-time"
+                              },
+                              "policies": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object"
+                                }
+                              },
+                              "overdue_maintenance": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "destination_id": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "retention",
+                                        "check"
+                                      ]
+                                    },
+                                    "last_success_at": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "format": "date-time"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "destinations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "destination_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "health": {
+                                "type": "string"
+                              },
+                              "agent_id": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "retention": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "overdue": {
+                                    "type": "boolean"
+                                  },
+                                  "last_success_at": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "format": "date-time"
+                                  },
+                                  "stale_after_hours": {
+                                    "type": "integer"
+                                  },
+                                  "stale_since": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "format": "date-time"
+                                  }
+                                }
+                              },
+                              "check": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "overdue": {
+                                    "type": "boolean"
+                                  },
+                                  "last_success_at": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "format": "date-time"
+                                  },
+                                  "stale_after_hours": {
+                                    "type": "integer"
+                                  },
+                                  "stale_since": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "format": "date-time"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      }
+    },
+    "/api/v1/snapshots/{id}/restore/preview": {
+      "post": {
+        "summary": "Preview a restore",
+        "operationId": "previewRestore",
+        "description": "Needs an admin's write API token, or an admin session. Takes the same body as the restore and returns what it would do (restic restore --dry-run): counts and sizes per action and a sample of the files. Nothing is written and no job is created. The agent must be online.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1921,7 +2513,7 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "An API token (ark_..., read-only: GET requests with the user role) or a session access token from POST /api/v1/auth/login (carries the account's role)."
+        "description": "An API token (ark_...) or a session access token from POST /api/v1/auth/login (carries the account's role). A token has a scope: read (GET requests with the user role), operate (also runs, cancels, syncs and retention previews, with its owner's role) or write (also every other change its owner's role allows, except accounts, tokens and destination credentials, which take a session). See /llms.txt."
       }
     },
     "responses": {
@@ -2231,6 +2823,40 @@
           },
           "repair_available": {
             "type": "boolean"
+          },
+          "retention_scope": {
+            "type": "string",
+            "enum": [
+              "policies",
+              "repository"
+            ]
+          },
+          "retention_group_by": {
+            "type": "string"
+          },
+          "retention_stale_after_hours": {
+            "type": "integer"
+          },
+          "retention_stale_limit_hours": {
+            "type": "integer"
+          },
+          "retention_stale_since": {
+            "type": "string",
+            "description": "When the retention sweep was reported overdue, \"\" when it is not."
+          },
+          "check_stale_after_hours": {
+            "type": "integer"
+          },
+          "check_stale_limit_hours": {
+            "type": "integer"
+          },
+          "check_stale_since": {
+            "type": "string",
+            "description": "When the integrity check was reported overdue, \"\" when it is not."
+          },
+          "external_removal_at": {
+            "type": "string",
+            "description": "Snapshots were removed outside Arkeep and not acknowledged yet (retention is held); \"\" otherwise."
           }
         }
       },
@@ -2320,6 +2946,16 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "retention_stale_after_hours": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
+          },
+          "check_stale_after_hours": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
           }
         },
         "required": [
@@ -2400,6 +3036,16 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "retention_stale_after_hours": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
+          },
+          "check_stale_after_hours": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
           }
         },
         "additionalProperties": false
@@ -2540,6 +3186,36 @@
                 }
               }
             }
+          },
+          "exclude_caches": {
+            "type": "boolean"
+          },
+          "exclude_if_present": {
+            "type": "string",
+            "description": "JSON array as a string, entries filename or filename:header."
+          },
+          "one_file_system": {
+            "type": "boolean"
+          },
+          "limit_upload_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default."
+          },
+          "limit_download_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default."
+          },
+          "stale_after_hours": {
+            "type": "integer"
+          },
+          "stale_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -2606,6 +3282,26 @@
             "items": {
               "$ref": "#/components/schemas/DestinationEntry"
             }
+          },
+          "exclude_caches": {
+            "type": "boolean"
+          },
+          "exclude_if_present": {
+            "type": "string",
+            "description": "JSON array as a string, entries filename or filename:header."
+          },
+          "one_file_system": {
+            "type": "boolean"
+          },
+          "limit_upload_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default."
+          },
+          "limit_download_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default."
           }
         },
         "required": [
@@ -2665,6 +3361,26 @@
             "items": {
               "$ref": "#/components/schemas/DestinationEntry"
             }
+          },
+          "exclude_caches": {
+            "type": "boolean"
+          },
+          "exclude_if_present": {
+            "type": "string",
+            "description": "JSON array as a string, entries filename or filename:header."
+          },
+          "one_file_system": {
+            "type": "boolean"
+          },
+          "limit_upload_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default."
+          },
+          "limit_download_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default."
           }
         },
         "additionalProperties": false
@@ -3070,6 +3786,16 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "read",
+              "operate",
+              "write"
+            ],
+            "default": "read",
+            "description": "operate and write need an admin (403 api_token_scope_forbidden otherwise)."
           }
         },
         "required": [
@@ -3092,7 +3818,9 @@
           "scope": {
             "type": "string",
             "enum": [
-              "read"
+              "read",
+              "operate",
+              "write"
             ]
           },
           "expires_at": {

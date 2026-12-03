@@ -179,3 +179,37 @@ func TestOpenAPISpecCoversLLMsTxt(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenAPISpecOperateScopeMatchesTokens checks that the operations the
+// OpenAPI document says an operate token may call are exactly the routes
+// Authenticate lets an operate token through (apiTokenOperateRoutes, ADR
+// 0032), so the documented scopes cannot drift from the enforced ones.
+func TestOpenAPISpecOperateScopeMatchesTokens(t *testing.T) {
+	var spec struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(openAPISpec, &spec); err != nil {
+		t.Fatalf("openapi.json does not parse: %v", err)
+	}
+	documented := make(map[string]bool)
+	for path, item := range spec.Paths {
+		for method, raw := range item {
+			var op struct {
+				Description string `json:"description"`
+			}
+			if json.Unmarshal(raw, &op) == nil && strings.Contains(op.Description, "operate or write API token") {
+				documented[strings.ToUpper(method)+" "+path] = true
+			}
+		}
+	}
+	for route := range apiTokenOperateRoutes {
+		if !documented[route] {
+			t.Errorf("an operate token may call %s, but openapi.json does not say so", route)
+		}
+	}
+	for route := range documented {
+		if !apiTokenOperateRoutes[route] {
+			t.Errorf("openapi.json says an operate token may call %s, but it needs write", route)
+		}
+	}
+}

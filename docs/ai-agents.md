@@ -21,40 +21,48 @@ data about your server, so they are served without authentication.
 1. In Arkeep, open your profile (or, as an admin, Settings > API Tokens) and
    find **Use with an AI agent**. Copy the starter prompt: it already holds
    this server's address.
-2. Create an API token in the API tokens section of your profile, and give it
-   to the agent the way it keeps secrets (an environment variable, a secret
-   store). Never paste it into a shared chat.
+2. Create an API token in the API tokens section of your profile, with the
+   smallest scope the agent needs, and give it to the agent the way it keeps
+   secrets (an environment variable, a secret store). Never paste it into a
+   shared chat.
 3. Give the agent the starter prompt. It reads `/llms.txt` and starts from
    there.
 
 ## What a token allows
 
-An API token is read-only (see
-[ADR 0027](adr/0027-read-only-api-tokens-for-programs-that-read-the-api.md)).
-With it an agent can read agents, destinations, policies, jobs, job logs,
-snapshots and the dashboard, which covers monitoring and reporting: "which
-backups failed this week", "when did this policy last succeed", "how much
-space does this destination use".
+An API token has one of three scopes (see
+[ADR 0032](adr/0032-scoped-api-tokens-read-operate-and-write.md)):
 
-Configuring Arkeep or starting work (creating a destination or a policy,
-running a backup, restoring) needs a session of an admin account, obtained by
-logging in with a password. `/llms.txt` explains how. Give an agent admin
-access only for the task at hand, and prefer reviewing its plan first.
+- `read`: agents, destinations, policies, jobs, job logs, snapshots, the
+  dashboard and fleet health. This covers monitoring and reporting: "which
+  backups failed this week", "when did this policy last succeed", "how much
+  space does this destination use".
+- `operate` (admins only): also run a policy, a retention sweep or an
+  integrity check, sync a destination, cancel a job and preview a retention
+  scope. It changes no configuration.
+- `write` (admins only): also create and change destinations and policies,
+  browse and restore snapshots. Setting a destination's credentials, and
+  everything about accounts and tokens, still needs a session.
+
+Give an agent the smallest scope for the task at hand, with an expiry, and
+prefer reviewing its plan before it changes anything. Every change made with
+a token is in the audit log, with the token's name.
 
 ## Safety
 
 `/llms.txt` tells agents to:
 
-- prefer the read-only token, and ask before any change;
-- check which snapshots a retention rule would remove before enabling or
-  tightening it, since retention cannot be undone;
+- use the smallest token scope, and ask before any change;
+- preview what a retention rule would remove before enabling, tightening or
+  widening it, since retention cannot be undone;
 - never delete a destination that policies still use, and never delete
   snapshots, policies or destinations, or restore in place, unless asked;
 - never print credentials, repository passwords or tokens.
 
 These rules are guidance for the agent, not a security boundary. The
-boundary is the credential you hand it: a read-only token cannot change
-anything, whatever the agent does.
+boundary is the credential you hand it: a `read` token cannot change
+anything, and an `operate` token cannot change the configuration, whatever
+the agent does.
 
 ## Keeping the description accurate
 
