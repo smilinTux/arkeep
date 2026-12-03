@@ -3,6 +3,7 @@ package retentionscheduler
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,30 @@ func raiseAlert(t *testing.T, e *testEnv, destID uuid.UUID) {
 	at := time.Now().UTC()
 	if changed, err := e.dests.SetExternalRemovalAt(context.Background(), destID, &at); err != nil || !changed {
 		t.Fatalf("SetExternalRemovalAt: changed=%v err=%v", changed, err)
+	}
+}
+
+// TestTriggerNow_RetentionNotEnabled: a destination without retention says
+// so, also while an alert is recorded on it (there is no hold to claim).
+func TestTriggerNow_RetentionNotEnabled(t *testing.T) {
+	ctx := context.Background()
+	e, _, dest := heldEnv(t)
+	dest.RetentionEnabled = false
+	if err := e.dests.Update(ctx, dest); err != nil {
+		t.Fatalf("disable retention: %v", err)
+	}
+	raiseAlert(t, e, dest.ID)
+	s := e.newScheduler(t)
+
+	_, err := s.TriggerNow(ctx, dest.ID)
+	if !errors.Is(err, ErrNotEnabled) {
+		t.Fatalf("TriggerNow without retention: err = %v, want ErrNotEnabled", err)
+	}
+	if strings.Contains(err.Error(), "held") {
+		t.Errorf("error %q claims a hold", err)
+	}
+	if _, total, err := e.jobs.List(ctx, repositories.ListOptions{Limit: 10}); err != nil || total != 0 {
+		t.Fatalf("jobs created = %d (%v), want 0", total, err)
 	}
 }
 

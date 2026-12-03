@@ -169,6 +169,22 @@ func TestRetentionTagsSweptSinceAndHasJobRunSince(t *testing.T) {
 	}
 	job("retention", destIDs[0], "succeeded", &before, "policy:ended-before")
 	job("retention", destIDs[0], "succeeded", &after, "policy:b", "policy:a")
+	// A sweep that ended after since, but whose forget of these tags ended
+	// before it: the listing at since already showed what it removed.
+	j := &db.Job{AgentID: agent.ID, Type: "retention", Status: "succeeded", EndedAt: &after}
+	if err := jobs.Create(ctx, j); err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	for _, tc := range []struct {
+		tag   string
+		ended time.Time
+	}{{"policy:forgot-before", before}, {"policy:forgot-after", after}} {
+		ended := tc.ended
+		if err := jobs.CreateRetentionTag(ctx, &db.JobRetentionTag{JobID: j.ID, DestinationID: destIDs[0], Tag: tc.tag,
+			Status: "succeeded", EndedAt: &ended}); err != nil {
+			t.Fatalf("create retention tag: %v", err)
+		}
+	}
 	job("retention", destIDs[0], "running", nil, "policy:a", "policy:running")
 	job("retention", destIDs[1], "succeeded", &after, "policy:other-destination")
 	job("repair", destIDs[1], "succeeded", &before)
@@ -178,7 +194,7 @@ func TestRetentionTagsSweptSinceAndHasJobRunSince(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RetentionTagsSweptSince: %v", err)
 	}
-	if want := []string{"policy:a", "policy:b", "policy:running"}; !reflect.DeepEqual(tags, want) {
+	if want := []string{"policy:a", "policy:b", "policy:forgot-after", "policy:running"}; !reflect.DeepEqual(tags, want) {
 		t.Errorf("RetentionTagsSweptSince = %v, want %v", tags, want)
 	}
 
