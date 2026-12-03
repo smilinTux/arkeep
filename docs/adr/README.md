@@ -72,3 +72,5 @@ describe the architecture as implemented and are marked **Accepted**.
 | [0028](0028-refresh-gui-pages-from-change-events-published-by-the-repositories.md) | Refresh GUI pages from change events published by the repositories | Accepted |
 | [0029](0029-translate-the-gui-with-vue-i18n.md) | Translate the GUI with vue-i18n, English as the source locale | Proposed |
 | [0030](0030-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md) | Keep delete rights on the maintenance agent with separate credentials | Proposed |
+| [0031](0031-let-retention-sweep-the-whole-repository-after-a-preview.md) | Let retention sweep the whole repository, opt in and after a preview | Proposed |
+| [0032](0032-scoped-api-tokens-read-operate-and-write.md) | Scoped API tokens: read, operate and write | Proposed |
