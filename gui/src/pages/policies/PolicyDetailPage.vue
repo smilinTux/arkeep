@@ -46,6 +46,7 @@ import type { Policy, Job, ApiResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import { scheduleLabel } from '@/lib/cron'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PolicySpaceSection from '@/components/space/PolicySpaceSection.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -352,6 +353,9 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                 <Skeleton class="w-full h-8" />
             </div>
         </div>
+
+        <!-- Storage: what this policy stores and how it grows -->
+        <PolicySpaceSection v-if="policy" :policy-id="policyId" />
 
         <!-- ── Recent Jobs ─────────────────────────────────────────────────── -->
         <div class="flex flex-col gap-3">

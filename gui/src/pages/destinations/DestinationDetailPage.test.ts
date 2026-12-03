@@ -41,13 +41,18 @@ async function mountAs(role: 'admin' | 'user', dest: Destination = destination) 
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role } as User
-  const { wrapper } = await mountPage(DestinationDetailPage, { pinia, stubs: { DestinationSheet: true, RouterLink: true } })
+  const { wrapper } = await mountPage(DestinationDetailPage, { pinia, stubs: { DestinationSheet: true, RouterLink: true, DestinationSpaceSection: true } })
   return wrapper
 }
 
 describe('DestinationDetailPage', () => {
   beforeEach(() => {
     vi.mocked(api).mockReset()
+  })
+
+  it('shows the storage section once the destination is loaded', async () => {
+    const wrapper = await mountAs('user')
+    expect(wrapper.findComponent({ name: 'DestinationSpaceSection' }).exists()).toBe(true)
   })
 
   it('lets an admin start a new repository after confirming', async () => {

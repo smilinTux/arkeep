@@ -29,11 +29,16 @@ async function mountWithSources(sources: string) {
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role: 'user' } as User
-  const { wrapper } = await mountPage(PolicyDetailPage, { pinia, stubs: { PolicySheet: true, RouterLink: true } })
+  const { wrapper } = await mountPage(PolicyDetailPage, { pinia, stubs: { PolicySheet: true, RouterLink: true, PolicySpaceSection: true } })
   return wrapper
 }
 
 describe('PolicyDetailPage', () => {
+  it('shows the storage section once the policy is loaded', async () => {
+    const wrapper = await mountWithSources('[]')
+    expect(wrapper.findComponent({ name: 'PolicySpaceSection' }).exists()).toBe(true)
+  })
+
   it('says a command source command is hidden when the server withholds it', async () => {
     const wrapper = await mountWithSources('[{"type":"command","path":"","label":"app-db"},{"type":"directory","path":"/data"}]')
     expect(wrapper.find('[data-testid="command-hidden"]').exists()).toBe(true)

@@ -52,6 +52,7 @@ import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import DestinationSpaceSection from '@/components/space/DestinationSpaceSection.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -387,6 +388,9 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <p class="text-sm font-medium">{{ formatDateTime(destination.created_at) }}</p>
             </div>
         </div>
+
+        <!-- Storage: size, deduplication, growth -->
+        <DestinationSpaceSection v-if="!loading && destination" :destination-id="destinationId" />
 
         <!-- ── Retention ───────────────────────────────────────────────────── -->
         <div v-if="!loading && destination" class="border rounded-md p-4 flex flex-col gap-3">

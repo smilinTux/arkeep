@@ -432,6 +432,82 @@ export interface SnapshotBrowseResponse {
 
 // ─── Snapshot ─────────────────────────────────────────────────────────────────
 
+// Space figures (GET /destinations/{id}/space and /policies/{id}/space).
+// Sizes come from restic: logical_bytes is total_bytes_processed (what a
+// restore writes), data_added and data_added_packed what snapshots added to
+// the repository before and after compression. A ratio of 0 means unknown.
+export interface SpaceTotals {
+  snapshot_count: number
+  summary_count: number
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+}
+
+export interface SpaceGrowth {
+  method: 'history' | 'backups'
+  bytes_per_day: number
+  basis_days: number
+}
+
+export interface SizeSample {
+  at: string
+  size_bytes: number
+}
+
+export interface SpaceDay {
+  day: string // YYYY-MM-DD, UTC
+  snapshots: number
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+}
+
+// SpaceShare is one policy's part of a destination or one destination's part
+// of a policy. id is empty for snapshots imported without a policy.
+export interface SpaceShare {
+  id: string
+  name: string
+  snapshot_count: number
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+  latest_logical_bytes: number
+  latest_at: string
+}
+
+export interface DestinationSpace extends SpaceTotals {
+  stored_bytes: number
+  stored_updated_at: string
+  dedup_ratio: number
+  compression_ratio: number
+  growth: SpaceGrowth | null
+  size_history: SizeSample[]
+  added_by_day: SpaceDay[]
+  policies: SpaceShare[]
+  window_days: number
+}
+
+export interface BackupSpace {
+  at: string
+  destination_id: string
+  destination_name: string
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+  has_summary: boolean
+}
+
+export interface PolicySpace extends SpaceTotals {
+  dedup_ratio: number
+  compression_ratio: number
+  growth: SpaceGrowth | null
+  backups: BackupSpace[]
+  added_by_day: SpaceDay[]
+  destinations: SpaceShare[]
+  window_days: number
+}
+
 export interface Snapshot {
   id: string
   policy_id: string | null
