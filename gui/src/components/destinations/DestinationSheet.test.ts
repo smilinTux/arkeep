@@ -211,4 +211,46 @@ describe('DestinationSheet', () => {
     expect(body).toMatchObject({ name: 'Offsite 2', retention_agent_id: 'a1' })
     expect(body).not.toHaveProperty('credentials')
   })
+
+  describe('sections', () => {
+    it('names the sections that need attention after a failed save', async () => {
+      const wrapper = await openSheet()
+      await submitForm(wrapper)
+
+      const summary = wrapper.find('[data-testid="form-error-summary"]')
+      expect(summary.findAll('button').map((b) => b.text())).toEqual(['General', 'Connection', 'Agent'])
+    })
+
+    it('shows the maintenance agent only while retention or checks are on', async () => {
+      const wrapper = await openSheet()
+      await toggle(wrapper, 'Integrity check', false)
+      expect(wrapper.find('#destination-section-agent').exists()).toBe(false)
+
+      await toggle(wrapper, 'Enable retention', true)
+      expect(wrapper.find('#destination-section-agent').exists()).toBe(true)
+    })
+
+    it('folds the S3 region and prefix away and still saves them', async () => {
+      const wrapper = await openSheet({ ...s3Destination, config: JSON.stringify({ bucket: 'backups', endpoint: 's3.example.com', region: 'eu-west-1', prefix: 'web/' }) } as Destination)
+      const more = wrapper.findAll('button').find((b) => b.text().startsWith('Region and path prefix'))!
+      expect(more.text()).toContain('eu-west-1, web/')
+      expect(wrapper.find('#s3-region').exists()).toBe(false)
+
+      await submitForm(wrapper)
+
+      expect(JSON.parse(savedBody()!.config as string)).toMatchObject({ region: 'eu-west-1', prefix: 'web/' })
+    })
+
+    it('offers the import as its own section on create only', async () => {
+      const wrapper = await openSheet()
+      expect(wrapper.find('#destination-section-import').exists()).toBe(true)
+      expect(wrapper.find('#import-password').exists()).toBe(false)
+
+      await toggle(wrapper, 'Import existing repository', true)
+      expect(wrapper.find('#import-password').exists()).toBe(true)
+
+      const edit = await openSheet(s3Destination)
+      expect(edit.find('#destination-section-import').exists()).toBe(false)
+    })
+  })
 })
