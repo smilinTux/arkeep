@@ -4,7 +4,8 @@
  * deduplication and compression. The tooltip adds the size before
  * compression and the number of snapshots.
  */
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { VisAxis, VisGroupedBar, VisXYContainer } from '@unovis/vue'
 import { ChartContainer, ChartCrosshair, ChartTooltip, ChartTooltipContent, componentToString, type ChartConfig } from '@/components/ui/chart'
@@ -23,11 +24,15 @@ const config = {
 const x = (_d: SpaceDay, i: number) => i
 const y = (d: SpaceDay) => d.data_added_packed
 
-// About six labels whatever the period, always including the last day.
+// As many date labels as fit (one per 72 px, up to six), always including
+// the last day.
+const box = useTemplateRef<HTMLElement>('box')
+const { width } = useElementSize(box)
 const xTicks = computed(() => {
     const n = props.days.length
     if (n === 0) return []
-    const step = Math.max(1, Math.ceil(n / 6))
+    const fit = width.value > 0 ? Math.max(2, Math.floor(width.value / 72)) : 6
+    const step = Math.max(1, Math.ceil(n / Math.min(6, fit)))
     const ticks: number[] = []
     for (let i = n - 1; i >= 0; i -= step) ticks.unshift(i)
     return ticks
@@ -49,7 +54,7 @@ const template = (d: SpaceDay, xv: number | Date) =>
 </script>
 
 <template>
-    <div class="h-40" role="img" :aria-label="ariaLabel">
+    <div ref="box" class="h-40" role="img" :aria-label="ariaLabel">
         <ChartContainer :config="config" :cursor="true">
             <VisXYContainer :data="days" :y-domain-min-constraint="[0, 0]">
                 <VisGroupedBar :x="x" :y="[y]" color="var(--color-packed)" :rounded-corners="2" :bar-min-height="0" />

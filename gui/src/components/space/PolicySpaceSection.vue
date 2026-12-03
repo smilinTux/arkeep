@@ -84,7 +84,7 @@ const averageAdded = computed(() => {
         </p>
 
         <template v-else-if="data">
-            <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+            <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <SpaceStat :label="t('space.sourceSize')" :value="latest ? formatBytes(latest.bytes) : EMPTY_VALUE">
                     <i18n-t v-if="latest" keypath="space.sourceSizeHint" scope="global">
                         <template #when><TimeAgo :value="latest.at" /></template>

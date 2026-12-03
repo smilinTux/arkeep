@@ -5,7 +5,8 @@
  * newest size. One series with a forecast, so the legend is two words under
  * the chart rather than a box.
  */
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
+import { useElementSize } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { VisArea, VisAxis, VisLine, VisXYContainer } from '@unovis/vue'
 import { ChartContainer, ChartCrosshair, ChartTooltip, ChartTooltipContent, componentToString, type ChartConfig } from '@/components/ui/chart'
@@ -35,12 +36,16 @@ const x = (d: GrowthPoint) => d.t
 const yStored = (d: GrowthPoint) => d.stored
 const yProjected = (d: GrowthPoint) => d.projected
 
+// Evenly spaced date labels, as many as fit (one per 80 px, up to five).
+const box = useTemplateRef<HTMLElement>('box')
+const { width } = useElementSize(box)
 const xTicks = computed(() => {
     const pts = points.value
     if (pts.length < 2) return pts.map(p => p.t)
     const first = pts[0]!.t
     const last = pts[pts.length - 1]!.t
-    return [0, 1, 2, 3, 4].map(i => first + ((last - first) * i) / 4)
+    const n = width.value > 0 ? Math.min(5, Math.max(2, Math.floor(width.value / 80))) : 5
+    return Array.from({ length: n }, (_, i) => first + ((last - first) * i) / (n - 1))
 })
 
 const ariaLabel = computed(() => {
@@ -70,7 +75,7 @@ const template = (d: GrowthPoint, xv: number | Date) => {
 
 <template>
     <div class="flex flex-col gap-2">
-        <div class="h-48" role="img" :aria-label="ariaLabel">
+        <div ref="box" class="h-48" role="img" :aria-label="ariaLabel">
             <ChartContainer :config="config" :cursor="true">
                 <!-- No container data: it would replace each mark's own data, and
                      the area would run on to the projection's end at zero. -->

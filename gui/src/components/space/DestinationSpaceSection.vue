@@ -75,7 +75,7 @@ const addedInWindow = computed(() => data.value?.added_by_day.reduce((s, d) => s
         </Alert>
 
         <template v-else-if="data">
-            <div class="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+            <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <SpaceStat :label="t('space.stored')" :value="data.stored_updated_at ? formatBytes(data.stored_bytes) : EMPTY_VALUE">
                     <i18n-t v-if="data.stored_updated_at" keypath="space.storedHint" scope="global">
                         <template #when><TimeAgo :value="data.stored_updated_at" /></template>
