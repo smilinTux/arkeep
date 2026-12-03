@@ -57,9 +57,10 @@ describe('Toaster', () => {
   it('closes a toast from its close button', async () => {
     const { wrapper } = await mountPage(Toaster, { attachTo: document.body })
     toast.success('Saved')
-    await settle()
-    await wrapper.get('[data-slot="toast-close"]').trigger('click')
-    await settle()
-    expect(useToast().toasts.value[0]?.open).toBe(false)
+    // waitFor, not one settle: under a loaded test run the toast can take
+    // more than one tick to open.
+    const close = await vi.waitFor(() => wrapper.get('[data-slot="toast-close"]'))
+    await close.trigger('click')
+    await vi.waitFor(() => expect(useToast().toasts.value[0]?.open).toBe(false))
   })
 })
