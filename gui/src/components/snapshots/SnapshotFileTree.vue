@@ -12,7 +12,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { TreeItem, TreeRoot } from 'reka-ui'
-import { ChevronRight, Download, File, Folder, FolderInput, FolderOpen, LoaderCircle } from '@lucide/vue'
+import { ChevronRight, Download, File, Folder, FolderInput, FolderOpen, History, LoaderCircle } from '@lucide/vue'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { baseName, isBelow, isPathSelected, nameMatches, sortEntries } from '@/lib/snapshotTree'
 import { cn } from '@/lib/utils'
@@ -33,6 +33,8 @@ const props = withDefaults(defineProps<{
   // openable shows an "open folder" button on folders, emitting open, so the
   // page can make that folder the top of the tree.
   openable?: boolean
+  // versioned shows a "versions" button on files, emitting versions.
+  versioned?: boolean
   // filter hides loaded entries whose name does not contain it (folders stay
   // when something inside them matches).
   filter?: string
@@ -40,12 +42,13 @@ const props = withDefaults(defineProps<{
   compact?: boolean
   // label names the tree for screen readers.
   label?: string
-}>(), { selectable: true, downloadable: false, openable: false, filter: '', compact: false, label: undefined })
+}>(), { selectable: true, downloadable: false, openable: false, versioned: false, filter: '', compact: false, label: undefined })
 
 const emit = defineEmits<{
   'update:modelValue': [value: string[]]
   download: [entry: SnapshotFileEntry]
   open: [entry: SnapshotFileEntry]
+  versions: [entry: SnapshotFileEntry]
 }>()
 
 const { t } = useI18n()
@@ -204,6 +207,10 @@ function getKey(entry: SnapshotFileEntry): string {
   return entry.path
 }
 
+// A row has at most two buttons: open or versions, and download.
+const actionCount = computed(() => (props.openable || props.versioned ? 1 : 0) + (props.downloadable ? 1 : 0))
+const actionWidth = computed(() => (actionCount.value === 2 ? 'w-15' : 'w-7'))
+
 const actionClass = 'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-visible:opacity-100 transition-opacity'
 </script>
 
@@ -215,7 +222,7 @@ const actionClass = 'inline-flex size-7 items-center justify-center rounded-md t
       <span class="min-w-0 flex-1" :class="selectable ? 'pl-12' : 'pl-6'">{{ t('fileTree.colName') }}</span>
       <span class="w-16 text-right sm:w-20">{{ t('fileTree.colSize') }}</span>
       <span v-if="!compact" class="hidden w-44 md:block">{{ t('fileTree.colModified') }}</span>
-      <span v-if="downloadable || openable" class="hidden sm:block" :class="openable && downloadable ? 'w-15' : 'w-7'" />
+      <span v-if="actionCount" class="hidden sm:block" :class="actionWidth" />
     </div>
 
     <p v-if="visible && rootItems.length === 0" class="px-3 py-8 text-center text-muted-foreground">
@@ -292,14 +299,19 @@ const actionClass = 'inline-flex size-7 items-center justify-center rounded-md t
 
         <!-- Hidden on phones: rows stay readable there, and the selection
              bar downloads what is selected. -->
-        <span v-if="downloadable || openable" class="hidden shrink-0 items-center justify-end gap-1 sm:flex"
-          :class="openable && downloadable ? 'w-15' : 'w-7'">
+        <span v-if="actionCount" class="hidden shrink-0 items-center justify-end gap-1 sm:flex"
+          :class="actionWidth">
           <!-- Pointer shortcuts: the selection bar offers the same actions
                from the keyboard, so these stay out of the tab order. -->
           <button v-if="openable && item.value.type === 'dir'" type="button" tabindex="-1" :class="actionClass"
             :aria-label="t('fileTree.openAria', { name: baseName(item.value.path) })" :title="t('fileTree.open')"
             @click.stop="emit('open', item.value)">
             <FolderInput class="size-4" aria-hidden="true" />
+          </button>
+          <button v-if="versioned && item.value.type === 'file'" type="button" tabindex="-1" :class="actionClass"
+            :aria-label="t('fileTree.versionsAria', { name: baseName(item.value.path) })" :title="t('fileTree.versions')"
+            @click.stop="emit('versions', item.value)">
+            <History class="size-4" aria-hidden="true" />
           </button>
           <button v-if="downloadable" type="button" tabindex="-1" :class="actionClass"
             :aria-label="item.value.type === 'dir' ? t('fileTree.downloadAsZipAria', { name: baseName(item.value.path) }) : t('fileTree.downloadAria', { name: baseName(item.value.path) })"

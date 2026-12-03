@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { mountPage } from '@/test/mount'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/services/api'
 import type { Agent, Snapshot, SnapshotFileEntry, User } from '@/types'
+import FileVersions from '@/components/snapshots/FileVersions.vue'
+import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotBrowsePage from './SnapshotBrowsePage.vue'
 
 vi.mock('@/services/api', () => ({
@@ -32,6 +35,7 @@ async function mountBrowse({ agent = { id: 'a1', name: 'nas-01', status: 'online
   vi.mocked(api).mockImplementation(async (url: string) => {
     if (url.startsWith('/api/v1/agents/')) return { data: agent }
     if (url.startsWith('/api/v1/agents?')) return { data: { items: online, total: online.length } }
+    if (url === '/api/v1/snapshots/s0') return { data: { ...snapshot, id: 's0', restic_snapshot_id: 'older0000' } }
     if (url.includes('/browse?')) {
       const path = new URLSearchParams(url.split('?')[1]).get('path') ?? ''
       return { data: { entries: listings[path] ?? [] } }
@@ -41,7 +45,7 @@ async function mountBrowse({ agent = { id: 'a1', name: 'nas-01', status: 'online
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().user = { id: 'u1', email: 'admin@example.com', display_name: 'Admin', role: 'admin' } as User
-  const { wrapper, router } = await mountPage(SnapshotBrowsePage, { pinia, stubs: { RestoreSheet: true, AsyncCombobox: true } })
+  const { wrapper, router } = await mountPage(SnapshotBrowsePage, { pinia, stubs: { RestoreSheet: true, FileVersions: true, AsyncCombobox: true } })
   return { wrapper, router }
 }
 
@@ -126,5 +130,30 @@ describe('SnapshotBrowsePage', () => {
     expect(bar.text()).toContain('3 items selected')
     expect(bar.text()).toContain('2 files, 4 KB')
     expect(bar.text()).toContain('1 folder')
+  })
+
+  it('shows the versions of a selected file and restores one from its snapshot', async () => {
+    const { wrapper } = await mountBrowse({
+      listings: { '/home/ana/photos': [entry('/home/ana/photos/2026', 'dir'), entry('/home/ana/photos/a.jpg')] },
+    })
+    const items = wrapper.findAll('[role="treeitem"]')
+    const bar = () => wrapper.find('[role="region"][aria-label="Selection"]')
+
+    await items[0]!.trigger('keydown', { key: ' ' })
+    expect(bar().find('button[aria-label="Versions"]').exists()).toBe(false)
+    await items[0]!.trigger('keydown', { key: ' ' })
+    await items[1]!.trigger('keydown', { key: ' ' })
+    await bar().find('button[aria-label="Versions"]').trigger('click')
+
+    const versions = wrapper.findComponent(FileVersions)
+    expect(versions.props()).toMatchObject({ open: true, path: '/home/ana/photos/a.jpg', agentId: 'a1' })
+
+    versions.vm.$emit('restore', 's0')
+    await flushPromises()
+    const restore = wrapper.findComponent(RestoreSheet)
+    expect(restore.props('open')).toBe(true)
+    expect(restore.props('presetPaths')).toEqual(['/home/ana/photos/a.jpg'])
+    expect((restore.props('snapshot') as Snapshot).id).toBe('s0')
+    expect(versions.props('open')).toBe(false)
   })
 })

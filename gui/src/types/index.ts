@@ -405,6 +405,28 @@ export interface SnapshotBrowseResponse {
   entries: SnapshotFileEntry[]
 }
 
+/** One snapshot of a file's history (GET /snapshots/{id}/versions). */
+export interface FileVersion {
+  snapshot_id: string
+  restic_snapshot_id: string
+  /** When the snapshot was taken. */
+  created_at: string
+  /** False when the snapshot does not hold the path. */
+  present: boolean
+  type?: 'file' | 'dir' | 'symlink' | string
+  size: number
+  /** The file's modification time in that snapshot. */
+  mtime?: string
+}
+
+export interface FileVersionsResponse {
+  path: string
+  /** Every snapshot searched, newest first. */
+  items: FileVersion[]
+  /** Snapshots in the series; more than items when only the newest were searched. */
+  total: number
+}
+
 // ─── Snapshot ─────────────────────────────────────────────────────────────────
 
 export interface Snapshot {

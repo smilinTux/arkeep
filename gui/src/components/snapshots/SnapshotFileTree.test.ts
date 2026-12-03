@@ -111,4 +111,12 @@ describe('SnapshotFileTree', () => {
     expect(wrapper.emitted('download')?.[0]?.[0]).toMatchObject({ path: '/p/file-2.bin' })
     expect(wrapper.find('button[aria-label="Open file-2.bin"]').exists()).toBe(false)
   })
+
+  it('offers the versions of a file, not of a folder', async () => {
+    const { wrapper } = await mountTree({ versioned: true })
+
+    await wrapper.find('button[aria-label="Versions of file-2.bin"]').trigger('click')
+    expect(wrapper.emitted('versions')?.[0]?.[0]).toMatchObject({ path: '/p/file-2.bin' })
+    expect(wrapper.find('button[aria-label="Versions of 2026"]').exists()).toBe(false)
+  })
 })

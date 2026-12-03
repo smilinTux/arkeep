@@ -16,6 +16,7 @@ import {
     ArrowLeft,
     ArrowUp,
     Download,
+    History,
     Info,
     RefreshCw,
     Search,
@@ -44,6 +45,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import FileVersions from '@/components/snapshots/FileVersions.vue'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotFileTree from '@/components/snapshots/SnapshotFileTree.vue'
 import { formatBytes } from '@/lib/format'
@@ -83,13 +85,42 @@ const selectedPaths = ref<string[]>([])
 // selected files from it.
 const known = new Map<string, SnapshotFileEntry>()
 
-const downloadError = ref<string | null>(null)
+const actionError = ref<string | null>(null)
 const restoreOpen = ref(false)
 // What the restore sheet restores: the selection, or the whole snapshot.
 const restorePaths = ref<string[]>([])
+// The snapshot the sheet restores from, when it is not this one: a version
+// of a file picked in its history.
+const restoreFrom = ref<Snapshot | null>(null)
 
 function openRestore(paths: string[]) {
+    restoreFrom.value = null
     restorePaths.value = [...paths]
+    restoreOpen.value = true
+}
+
+// The file whose versions are shown.
+const versionsOpen = ref(false)
+const versionsPath = ref('')
+
+function openVersions(entry: SnapshotFileEntry) {
+    versionsPath.value = entry.path
+    versionsOpen.value = true
+}
+
+// restoreVersion restores the file of the versions panel from snapshotId.
+async function restoreVersion(id: string) {
+    actionError.value = null
+    try {
+        restoreFrom.value = id === snapshot.value?.id
+            ? null
+            : (await api<ApiResponse<Snapshot>>(`/api/v1/snapshots/${id}`)).data
+    } catch (e: any) {
+        actionError.value = apiErrorMessage(e, t('snapshotBrowse.loadFailed'))
+        return
+    }
+    restorePaths.value = [versionsPath.value]
+    versionsOpen.value = false
     restoreOpen.value = true
 }
 
@@ -236,7 +267,7 @@ const singleSelected = computed(() =>
 // download asks for a single-use download URL and hands it to the browser,
 // which streams the file itself. A null entry downloads the whole snapshot.
 async function download(entry: SnapshotFileEntry | null) {
-    downloadError.value = null
+    actionError.value = null
     try {
         const res = await api<ApiResponse<{ url: string }>>(`/api/v1/snapshots/${snapshotId.value}/download`, {
             method: 'POST',
@@ -247,7 +278,7 @@ async function download(entry: SnapshotFileEntry | null) {
         a.download = ''
         a.click()
     } catch (e: any) {
-        downloadError.value = apiErrorMessage(e, t('snapshotBrowse.downloadFailed'))
+        actionError.value = apiErrorMessage(e, t('snapshotBrowse.downloadFailed'))
     }
 }
 
@@ -262,6 +293,7 @@ watch(() => route.params.id, (id, old) => {
     agentName.value = ''
     offlineAgentName.value = ''
     noAgentOnline.value = false
+    versionsOpen.value = false
     entries.value = []
     selectedPaths.value = []
     known.clear()
@@ -356,8 +388,8 @@ watch(() => route.params.id, (id, old) => {
                 </p>
             </div>
 
-            <Alert v-if="downloadError" variant="destructive">
-                <AlertDescription>{{ downloadError }}</AlertDescription>
+            <Alert v-if="actionError" variant="destructive">
+                <AlertDescription>{{ actionError }}</AlertDescription>
             </Alert>
 
             <!-- ── No agent can read the repository ────────────────────────── -->
@@ -449,12 +481,14 @@ watch(() => route.params.id, (id, old) => {
                     :load-children="loadChildren"
                     :selectable="authStore.isAdmin"
                     :downloadable="authStore.isAdmin"
+                    :versioned="authStore.isAdmin"
                     openable
                     :filter="filter"
                     :label="t('snapshotBrowse.treeLabel', { path: currentPath })"
                     class="max-h-[calc(100dvh-22rem)] min-h-48 overflow-y-auto"
                     @download="download"
                     @open="openFolder"
+                    @versions="openVersions"
                 />
 
                 <!-- Selection bar -->
@@ -475,6 +509,11 @@ watch(() => route.params.id, (id, old) => {
                             <X class="size-4" aria-hidden="true" />
                             <span class="hidden sm:inline">{{ t('snapshotBrowse.clearSelection') }}</span>
                         </Button>
+                        <Button v-if="singleSelected?.type === 'file'" variant="outline" size="sm"
+                            :aria-label="t('fileTree.versions')" @click="openVersions(singleSelected)">
+                            <History class="size-4" aria-hidden="true" />
+                            <span class="hidden sm:inline">{{ t('fileTree.versions') }}</span>
+                        </Button>
                         <Button v-if="singleSelected" variant="outline" size="sm"
                             :aria-label="singleSelected.type === 'dir' ? t('fileTree.downloadAsZip') : t('fileTree.download')"
                             @click="download(singleSelected)">
@@ -490,10 +529,20 @@ watch(() => route.params.id, (id, old) => {
             </section>
         </template>
 
+        <FileVersions
+            v-if="authStore.isAdmin"
+            :open="versionsOpen"
+            :snapshot="snapshot"
+            :path="versionsPath"
+            :agent-id="agentId"
+            @update:open="versionsOpen = $event"
+            @restore="restoreVersion"
+        />
+
         <RestoreSheet
             v-if="authStore.isAdmin"
             :open="restoreOpen"
-            :snapshot="snapshot"
+            :snapshot="restoreFrom ?? snapshot"
             :preset-paths="restorePaths"
             :preset-agent="agentId ? { id: agentId, name: agentName } : null"
             @update:open="restoreOpen = $event"
