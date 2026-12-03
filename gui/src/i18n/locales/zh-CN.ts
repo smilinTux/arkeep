@@ -846,6 +846,12 @@ const zhCN: MessageSchema = {
     syncFailed: '同步快照失败',
     resetFailed: '重置仓库失败',
     deleteFailed: '删除目标存储失败',
+    externalRemovalBadge: '在 Arkeep 之外被删除',
+    externalRemovalTitle: '快照在 Arkeep 之外被删除',
+    externalRemovalBody:
+      '{at}，此仓库中的快照消失了，或仓库大小骤降，但没有任何 Arkeep 保留清理或修复可以解释。在你确认之前，此目标存储的保留清理将被暂停。请先检查谁可以写入该存储：通知和审计日志中列出了相关快照。',
+    acknowledge: '确认',
+    acknowledgeFailed: '确认告警失败',
   },
   policySheet: {
     editTitle: '编辑策略',
@@ -1062,6 +1068,9 @@ const zhCN: MessageSchema = {
       '此处的快照只能新增，不能删除或清理（例如 object-lock / WORM 存储）。无法运行保留清理 — 如有需要请在 Arkeep 之外配置删除。完整性检查仍会运行：它们只读取仓库。',
     appendOnlyWarning:
       '仅追加目标存储已停用保留规则。`forget --prune` 在拒绝删除的存储上永远不会成功，因此不显示计划控制项。',
+    externalPruneExpected: '在 Arkeep 之外清理',
+    externalPruneExpectedHelp:
+      '如果有其他程序有意从此仓库中删除快照（例如仅追加 rest-server 的所有者），请开启此项。否则，没有经过 Arkeep 保留清理而消失的快照，或仓库大小骤降，都会通知管理员，并在确认之前暂停保留清理。',
     needsReviewWarning:
       '在本次更新前，此目标存储被多个保留配置不同的策略共享 — 因此保留规则被停用。请在下方明确配置以解决此问题。',
     enableRetention: '启用保留规则',

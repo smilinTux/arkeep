@@ -310,6 +310,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RequireRole("admin")).Post("/destinations/{id}/reset-repository", destinationHandler.ResetRepository)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/retention-scope/preview", destinationHandler.PreviewRetentionScope)
 			r.With(RequireRole("admin")).Put("/destinations/{id}/retention-scope", destinationHandler.SetRetentionScope)
+			r.With(RequireRole("admin")).Post("/destinations/{id}/external-removal/acknowledge", destinationHandler.AcknowledgeExternalRemoval)
 			// Maintenance mode and repairs (ADR 0026): no job can claim a
 			// destination in maintenance, and a repair runs one restic repair
 			// command on its maintenance agent.

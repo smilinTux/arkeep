@@ -223,13 +223,16 @@ var eventTypes = []string{"job_success", "job_failure", "agent_offline", "agent_
 
 // priorityEvent returns the event whose priority an event of eventType is sent
 // with. A provider has a priority for each of eventTypes only: a staleness
-// breach is as urgent as a failed job, and its end as a successful one.
+// breach, and snapshots or data removed outside Arkeep, are as urgent as a
+// failed job, and the end of a breach as a successful one.
 func priorityEvent(eventType string) string {
 	switch eventType {
 	case EventPolicyStale, EventDestinationMaintenanceStale:
 		return "job_failure"
 	case EventPolicyStaleResolved, EventDestinationMaintenanceStaleResolved:
 		return "job_success"
+	case EventSnapshotsVanished, EventRepositoryShrunk:
+		return "job_failure"
 	}
 	return eventType
 }

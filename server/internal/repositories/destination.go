@@ -108,11 +108,17 @@ func (r *gormDestinationRepository) MarkRepoInitialized(ctx context.Context, id 
 	return nil
 }
 
-// ResetRepoInitialized clears repo_initialized_at. Returns ErrNotFound if the
+// ResetRepoInitialized clears repo_initialized_at, along with the size of the
+// old repository and the time of its last snapshot listing: the next
+// repository at this location starts from nothing, so neither its smaller
+// size nor the records of the old snapshots it does not hold are reported as
+// removed outside Arkeep (see internal/vanished). Returns ErrNotFound if the
 // destination does not exist.
 func (r *gormDestinationRepository) ResetRepoInitialized(ctx context.Context, id uuid.UUID) error {
 	result := r.db.WithContext(ctx).Exec(
-		`UPDATE destinations SET repo_initialized_at = NULL WHERE id = ? AND deleted_at IS NULL`, id,
+		`UPDATE destinations SET repo_initialized_at = NULL, snapshots_listed_at = NULL,
+		 repo_size_bytes = 0, repo_size_updated_at = NULL
+		 WHERE id = ? AND deleted_at IS NULL`, id,
 	)
 	if result.Error != nil {
 		return fmt.Errorf("destinations: reset repo initialized: %w", result.Error)

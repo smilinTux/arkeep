@@ -1005,7 +1005,8 @@ var retentionScopeColumns = []string{"retention_scope", "retention_group_by", "r
 // full list whatever version it stepped down to.
 var (
 	destinationColumnsAfter48 = slices.Concat([]string{"maintenance_credentials"}, retentionScopeColumns,
-		staleAlertDestinationColumns, retentionOptionsColumns, []string{"check_rolling_parts", "check_rolling_next"})
+		staleAlertDestinationColumns, retentionOptionsColumns, []string{"check_rolling_parts", "check_rolling_next"},
+		[]string{"snapshots_listed_at", "external_removal_at", "external_prune_expected"})
 	policyColumnsAfter48 = []string{"exclude_caches", "exclude_if_present", "one_file_system",
 		"stale_after_hours", "limit_upload_kib", "limit_download_kib"}
 	agentColumnsAfter48 = []string{"repository_retention_available", "retention_options_available"}

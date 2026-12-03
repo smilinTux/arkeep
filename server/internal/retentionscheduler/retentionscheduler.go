@@ -311,6 +311,12 @@ func (s *RetentionScheduler) TriggerNow(ctx context.Context, destinationID uuid.
 	return s.runJob(ctx, dest)
 }
 
+// ErrHeld is returned for a destination whose retention is held: snapshots
+// vanished from its repository, or it shrank, outside Arkeep (see
+// internal/vanished), and no admin has acknowledged it yet. Forgetting more
+// snapshots by the usual rules right then could make those deletions worse.
+var ErrHeld = errors.New("retention is held until an admin acknowledges the alert about snapshots removed outside Arkeep")
+
 // runJob resolves the destination's live policies into restic tags, checks
 // the retention agent is connected, then creates the Job/JobDestination
 // records and starts the sweep — or queues it when the destination is busy
@@ -321,6 +327,9 @@ func (s *RetentionScheduler) TriggerNow(ctx context.Context, destinationID uuid.
 func (s *RetentionScheduler) runJob(ctx context.Context, dest *db.Destination) (*db.Job, error) {
 	if dest.AppendOnly {
 		return nil, fmt.Errorf("destination %s is append-only: retention cannot run", dest.ID)
+	}
+	if dest.ExternalRemovalAt != nil {
+		return nil, fmt.Errorf("destination %s: %w", dest.ID, ErrHeld)
 	}
 	if dest.RetentionAgentID == nil {
 		return nil, fmt.Errorf("destination %s has no retention agent assigned", dest.ID)
@@ -422,6 +431,9 @@ func (s *RetentionScheduler) StartQueued(ctx context.Context, job *db.Job, admit
 	}
 	if dest.AppendOnly || dest.RetentionAgentID == nil || *dest.RetentionAgentID != job.AgentID {
 		return s.failQueued(ctx, job.ID, "the destination's retention settings changed while this sweep was waiting")
+	}
+	if dest.ExternalRemovalAt != nil {
+		return s.failQueued(ctx, job.ID, ErrHeld.Error())
 	}
 
 	policies, err := s.dests.ListPoliciesByDestination(ctx, dest.ID)

@@ -37,6 +37,7 @@ func TestRouter_UserRoleIsReadOnly(t *testing.T) {
 		{http.MethodPost, "/api/v1/destinations/" + id + "/reset-repository"},
 		{http.MethodPost, "/api/v1/destinations/" + id + "/retention-scope/preview"},
 		{http.MethodPut, "/api/v1/destinations/" + id + "/retention-scope"},
+		{http.MethodPost, "/api/v1/destinations/" + id + "/external-removal/acknowledge"},
 		{http.MethodPut, "/api/v1/destinations/" + id + "/maintenance"},
 		{http.MethodPost, "/api/v1/destinations/" + id + "/repair"},
 		{http.MethodPost, "/api/v1/policies"},

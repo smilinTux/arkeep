@@ -277,6 +277,13 @@ export interface Destination {
   maintenance: DestinationMaintenance | null
   // repair_available: the maintenance agent reported that it can run repairs.
   repair_available: boolean
+  // external_removal_at: when snapshots vanished from the repository, or it
+  // shrank, without Arkeep removing anything; '' when there is no such alert
+  // or an admin acknowledged it. Retention sweeps are held meanwhile.
+  external_removal_at: string
+  // external_prune_expected: the repository is pruned outside Arkeep on
+  // purpose, so removals there raise no alert.
+  external_prune_expected: boolean
 }
 
 export type RetentionScope = 'policies' | 'repository'

@@ -42,6 +42,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/staleness"
 	"github.com/arkeep-io/arkeep/server/internal/telemetry"
+	"github.com/arkeep-io/arkeep/server/internal/vanished"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 )
 
@@ -493,7 +494,16 @@ func run(ctx context.Context, cfg *config) error {
 	// arkeep show up (issue #288). Runs on demand from the API, and
 	// periodically once an administrator sets an interval (Settings →
 	// Snapshot Sync).
-	snapshotSyncSvc := snapshotsync.NewService(destinationRepo, snapshotRepo, settingsRepo, agentMgr, logger)
+	//
+	// The snapshot sync and the gRPC server, the two places that evict
+	// snapshot records and record repository sizes, write through the
+	// vanished watcher: it alerts the admins (and holds retention) when
+	// snapshots disappear from a repository, or it shrinks sharply, without
+	// an Arkeep retention sweep or repair to explain it.
+	vanishedWatcher := vanished.NewWatcher(destinationRepo, jobRepo, auditRepo, notifService, logger)
+	watchedSnapshotRepo := vanishedWatcher.Snapshots(snapshotRepo)
+	watchedDestinationRepo := vanishedWatcher.Destinations(destinationRepo)
+	snapshotSyncSvc := snapshotsync.NewService(watchedDestinationRepo, watchedSnapshotRepo, settingsRepo, agentMgr, logger)
 	background.Go(func() { snapshotSyncSvc.Start(ctx) })
 
 	// --- Agent watchdog ---
@@ -529,9 +539,9 @@ func run(ctx context.Context, cfg *config) error {
 		agentMgr,
 		agentRepo,
 		jobRepo,
-		snapshotRepo,
+		watchedSnapshotRepo,
 		policyRepo,
-		destinationRepo,
+		watchedDestinationRepo,
 		wsHub,
 		logger,
 	)

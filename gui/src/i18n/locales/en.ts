@@ -869,6 +869,12 @@ const en = {
     syncFailed: 'Failed to sync snapshots',
     resetFailed: 'Failed to reset the repository',
     deleteFailed: 'Failed to delete destination',
+    externalRemovalBadge: 'Removed outside Arkeep',
+    externalRemovalTitle: 'Snapshots removed outside Arkeep',
+    externalRemovalBody:
+      'On {at}, snapshots disappeared from this repository, or its size dropped sharply, without an Arkeep retention sweep or repair to explain it. Retention on this destination is held until you acknowledge this. Check who can write to the storage first: the notification and the audit log list the snapshots.',
+    acknowledge: 'Acknowledge',
+    acknowledgeFailed: 'Failed to acknowledge the alert',
   },
   policySheet: {
     editTitle: 'Edit Policy',
@@ -1092,6 +1098,9 @@ const en = {
       'Snapshots here can only be added, never deleted or pruned (e.g. object-lock / WORM storage). Retention cannot run — configure deletion outside Arkeep if needed. Integrity checks still run: they only read the repository.',
     appendOnlyWarning:
       'Retention is disabled for append-only destinations. `forget --prune` can never succeed against storage that rejects deletes, so no scheduling controls are shown.',
+    externalPruneExpected: 'Pruned outside Arkeep',
+    externalPruneExpectedHelp:
+      'Turn on if something else removes snapshots from this repository on purpose, such as the owner of an append-only rest-server. Otherwise snapshots that disappear without an Arkeep retention sweep, or a sharp drop of the repository size, alert the admins and hold retention until acknowledged.',
     needsReviewWarning:
       'This destination was shared by multiple policies with different retention settings before this update — retention was left disabled. Configure it explicitly below to resolve this.',
     enableRetention: 'Enable retention',

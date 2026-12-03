@@ -21,7 +21,7 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -36,6 +36,7 @@ import {
     AlertTriangle,
     RefreshCcw,
     ShieldCheck,
+    ShieldAlert,
     DatabaseBackup,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
@@ -97,6 +98,7 @@ const syncLoading = ref(false)
 const syncMessage = ref<string | null>(null)
 const resetRepoDialogOpen = ref(false)
 const resetRepoLoading = ref(false)
+const acknowledgeLoading = ref(false)
 
 // ---------------------------------------------------------------------------
 // Data fetching
@@ -233,6 +235,22 @@ async function confirmResetRepository() {
     }
 }
 
+// acknowledgeExternalRemoval clears the alert on snapshots removed outside
+// Arkeep, which releases the retention sweeps held meanwhile.
+async function acknowledgeExternalRemoval() {
+    acknowledgeLoading.value = true
+    error.value = null
+    try {
+        const res = await api<ApiResponse<Destination>>(
+            `/api/v1/destinations/${destinationId}/external-removal/acknowledge`, { method: 'POST' })
+        destination.value = res.data
+    } catch (e: any) {
+        error.value = apiErrorMessage(e, t('destinationDetail.acknowledgeFailed'))
+    } finally {
+        acknowledgeLoading.value = false
+    }
+}
+
 async function confirmDelete() {
     deleteLoading.value = true
     try {
@@ -323,6 +341,9 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                             <Badge v-if="destination.retention_needs_review" variant="destructive">
                                 {{ t('destinations.retentionNeedsReview') }}
                             </Badge>
+                            <Badge v-if="destination.external_removal_at" variant="destructive">
+                                {{ t('destinationDetail.externalRemovalBadge') }}
+                            </Badge>
                         </div>
                         <p class="mt-0.5 text-sm text-muted-foreground">
                             <i18n-t keypath="destinationDetail.type" scope="global">
@@ -392,6 +413,21 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
         </Alert>
         <Alert v-if="syncMessage" class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
             <AlertDescription>{{ syncMessage }}</AlertDescription>
+        </Alert>
+
+        <!-- Snapshots removed outside Arkeep: retention is held until acknowledged. -->
+        <Alert v-if="destination?.external_removal_at" variant="destructive" data-testid="external-removal-alert">
+            <ShieldAlert class="h-4 w-4" />
+            <AlertTitle>{{ t('destinationDetail.externalRemovalTitle') }}</AlertTitle>
+            <AlertDescription class="flex flex-col gap-3">
+                <p>{{ t('destinationDetail.externalRemovalBody', { at: formatDate(destination.external_removal_at) }) }}</p>
+                <Button v-if="authStore.isAdmin" variant="outline" size="sm" class="self-start"
+                    data-testid="acknowledge-external-removal" :disabled="acknowledgeLoading"
+                    @click="acknowledgeExternalRemoval">
+                    <Loader2 v-if="acknowledgeLoading" class="w-4 h-4 mr-1.5 animate-spin" />
+                    {{ t('destinationDetail.acknowledge') }}
+                </Button>
+            </AlertDescription>
         </Alert>
 
         <!-- ── Info cards ──────────────────────────────────────────────────── -->
