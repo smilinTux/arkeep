@@ -26,6 +26,7 @@ import {
 } from '@lucide/vue'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import PageTabsList from '@/components/shared/PageTabsList.vue'
+import { EMPTY_VALUE } from '@/lib/format'
 import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
 import PolicySpaceSection from '@/components/space/PolicySpaceSection.vue'
 import ScopedSnapshotList from '@/components/snapshots/ScopedSnapshotList.vue'
@@ -239,7 +240,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             </template>
             <template v-if="policy" #description>
                 <i18n-t keypath="policyDetail.agent" scope="global">
-                    <template #name><span class="font-medium text-foreground">{{ policy.agent_name || '—' }}</span></template>
+                    <template #name><span class="font-medium text-foreground">{{ policy.agent_name || EMPTY_VALUE }}</span></template>
                 </i18n-t>
             </template>
             <template v-if="!loading && policy" #extra>

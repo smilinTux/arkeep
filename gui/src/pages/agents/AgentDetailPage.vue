@@ -326,7 +326,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                 <StatusBadge v-bind="agentBadge(mergedAgent.status)" />
             </template>
             <template v-if="mergedAgent" #description>
-                <span class="font-mono">{{ mergedAgent.hostname || '—' }}</span>
+                <span class="font-mono">{{ mergedAgent.hostname || EMPTY_VALUE }}</span>
             </template>
             <template v-if="!loading && mergedAgent" #extra>
                 <RefreshButton live :loading="loading" :refresh="refreshAll" />
@@ -412,7 +412,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                             <span v-if="latestMetrics" class="font-mono font-medium text-foreground">
                                 {{ latestMetrics.cpu }}%
                             </span>
-                            <span v-else>—</span>
+                            <span v-else>{{ EMPTY_VALUE }}</span>
                         </div>
                         <div class="flex items-center gap-1.5">
                             <MemoryStick class="w-3.5 h-3.5" :style="{ color: 'var(--chart-3)' }" />
@@ -420,7 +420,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                             <span v-if="latestMetrics" class="font-mono font-medium text-foreground">
                                 {{ latestMetrics.mem }}%
                             </span>
-                            <span v-else>—</span>
+                            <span v-else>{{ EMPTY_VALUE }}</span>
                         </div>
                         <div class="flex items-center gap-1.5">
                             <HardDrive class="w-3.5 h-3.5" :style="{ color: 'var(--chart-4)' }" />
@@ -428,7 +428,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                             <span v-if="latestMetrics" class="font-mono font-medium text-foreground">
                                 {{ latestMetrics.disk }}%
                             </span>
-                            <span v-else>—</span>
+                            <span v-else>{{ EMPTY_VALUE }}</span>
                         </div>
                     </div>
                 </template>

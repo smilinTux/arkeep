@@ -413,7 +413,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                             {{ destination.locks.length === 1 ? t('destinationDetail.thisJob') : t('destinationDetail.jobNumber', { n: i + 1 }) }}
                         </RouterLink>
                     </template>
-                    — {{ lockExplanation(destination.locks) }}
+                    ({{ lockExplanation(destination.locks) }})
                 </span>
             </template>
             <template v-if="!loading && destination" #extra>

@@ -130,7 +130,7 @@ type Config struct {
 	// job metrics are recorded.
 	Metrics *metrics.Metrics
 	// Progress records the last progress of each running job from its log
-	// stream, for the job lists. Optional — if nil, lists show none.
+	// stream, for the job lists. Optional: if nil, lists show none.
 	Progress *jobprogress.Tracker
 }
 

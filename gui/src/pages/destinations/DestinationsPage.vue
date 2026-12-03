@@ -278,7 +278,7 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
           <Badge v-if="dest.has_repo_password" variant="outline" class="text-xs font-normal">
             {{ t('destinations.existingRepo') }}
           </Badge>
-          <!-- Retention badges (issue #130) — priority: needs review
+          <!-- Retention badges (issue #130), by priority: needs review
                > append-only > no retention configured. -->
           <StatusBadge v-if="dest.retention_needs_review" status="warning" class="font-normal"
             :label="t('destinations.retentionNeedsReview')" />

@@ -1717,7 +1717,7 @@ const en = {
     endpoint: 'Endpoint',
     endpointPlaceholder: 's3.amazonaws.com or s3.us-west-002.backblazeb2.com',
     endpointHelp:
-      'Required — the S3-compatible endpoint for this provider (AWS, Backblaze B2, MinIO, etc.). Leaving this blank does not mean "use AWS".',
+      'Required: the S3-compatible endpoint for this provider (AWS, Backblaze B2, MinIO, etc.). Leaving this blank does not mean "use AWS".',
     region: 'Region',
     prefix: 'Prefix',
     credentials: 'Credentials',
@@ -1803,7 +1803,7 @@ const en = {
     rclonePathPlaceholder: 'bucket/backups',
     appendOnly: 'Append-only destination',
     appendOnlyHelp:
-      'Snapshots here can only be added, never deleted or pruned (e.g. object-lock / WORM storage). Retention cannot run — configure deletion outside Arkeep if needed. Integrity checks still run: they only read the repository.',
+      'Snapshots here can only be added, never deleted or pruned (e.g. object-lock / WORM storage). Retention cannot run, so configure deletion outside Arkeep if needed. Integrity checks still run: they only read the repository.',
     appendOnlyWarning:
       'Retention is disabled for append-only destinations. `forget --prune` can never succeed against storage that rejects deletes, so no scheduling controls are shown.',
     externalPruneExpected: 'Pruned outside Arkeep',
