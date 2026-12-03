@@ -259,8 +259,15 @@ func (s *RetentionScheduler) TriggerNow(ctx context.Context, destinationID uuid.
 		zap.String("destination_id", destinationID.String()),
 		zap.String("destination_name", dest.Name),
 	)
+	if !dest.RetentionEnabled {
+		return nil, fmt.Errorf("destination %s: %w", dest.ID, ErrNotEnabled)
+	}
 	return s.runJob(ctx, dest)
 }
+
+// ErrNotEnabled is returned by TriggerNow for a destination without
+// retention: there are no keep rules to sweep by.
+var ErrNotEnabled = errors.New("retention is not enabled on this destination")
 
 // ErrHeld is returned for a destination whose retention is held: snapshots
 // vanished from its repository, or it shrank, outside Arkeep (see
