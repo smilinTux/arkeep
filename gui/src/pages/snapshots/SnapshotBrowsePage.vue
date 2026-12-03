@@ -522,7 +522,8 @@ watch(() => route.params.id, (id, old) => {
                         </Button>
                         <Button size="sm" @click="openRestore(selectedPaths)">
                             <ArchiveRestore class="size-4" aria-hidden="true" />
-                            {{ t('snapshotBrowse.restoreSelected') }}
+                            <span class="sm:hidden">{{ t('snapshotBrowse.restoreShort') }}</span>
+                            <span class="hidden sm:inline">{{ t('snapshotBrowse.restoreSelected') }}</span>
                         </Button>
                     </div>
                 </div>

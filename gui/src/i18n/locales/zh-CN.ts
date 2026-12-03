@@ -1135,6 +1135,7 @@ const zhCN: MessageSchema = {
     destinationDeleted: '目标存储已删除',
     downloadAllZip: '下载全部（ZIP）',
     restoreSelected: '恢复所选',
+    restoreShort: '恢复',
     destDeletedTitle: '此快照的目标存储已被删除',
     destDeletedBody:
       'Arkeep 已清除 {name} 保存的凭据，因此无法再浏览或下载此快照中的文件。备份数据仍在存储上：重新输入目标存储的凭据即可恢复整个快照。',

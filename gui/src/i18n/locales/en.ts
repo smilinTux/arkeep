@@ -1171,6 +1171,7 @@ const en = {
     destinationDeleted: 'Destination deleted',
     downloadAllZip: 'Download all (ZIP)',
     restoreSelected: 'Restore selected',
+    restoreShort: 'Restore',
     destDeletedTitle: 'The destination of this snapshot was deleted',
     destDeletedBody:
       "Arkeep erased the stored credentials of {name}, so it can no longer browse or download files from this snapshot. The backup data is still on the storage: you can restore the whole snapshot by entering the destination's credentials again.",
