@@ -803,6 +803,8 @@ const en = {
     roleMaintenance: "Maintenance credentials",
     testedFrom: "Tested from {agent}, {when}",
     stale: "The destination changed since",
+    credentialsRole: "Credentials to test",
+    noMaintenanceCredentials: "This destination has no separate maintenance credentials: retention, checks and repairs use the backup credentials, so testing those covers every job.",
     checks: {
       reachable: "Reachable",
       list: "List",

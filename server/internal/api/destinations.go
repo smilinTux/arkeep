@@ -304,7 +304,7 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		LastCheckStatus:      d.LastCheckStatus,
 		PolicyCount:          policyCount,
 		Locks:                make([]destinationLockResponse, 0, len(locks)),
-		ProbeResults:         decodeProbeResults(d.ProbeResults),
+		ProbeResults:         decodeProbeResults(d),
 	}
 	resp.HasMaintenanceCredentials = destutil.HasMaintenanceCredentials(d)
 	if d.LastCheckAt != nil {

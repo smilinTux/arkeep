@@ -62,12 +62,13 @@ export function probeWarnings(result: ProbeResult, destination: Pick<Destination
   return out
 }
 
-// isStale reports that the destination was edited after the probe ran, so
-// the probe may describe credentials or a location that are gone.
-export function isStale(record: DestinationProbeRecord, destination: Pick<Destination, 'updated_at'>): boolean {
-  const probed = Date.parse(record.probed_at)
-  const updated = Date.parse(destination.updated_at)
-  return !Number.isNaN(probed) && !Number.isNaN(updated) && updated > probed
+// isStale reports that what the probe tested changed since it ran: the
+// destination's type, its config or the credentials of the probed role. The
+// server decides (other writes to the destination, such as a rename or the
+// other role's probe, do not count), so a record without the flag, such as
+// the one a probe just returned, is current.
+export function isStale(record: Pick<DestinationProbeRecord, 'stale'>): boolean {
+  return record.stale === true
 }
 
 // The roles in the order they are shown.
