@@ -571,6 +571,11 @@ describe('DestinationSheet', () => {
 
       const summary = wrapper.find('[data-testid="form-error-summary"]')
       expect(summary.findAll('button').map((b) => b.text())).toEqual(['General', 'Connection', 'Agent'])
+      // Each message is listed too, so an error on a hidden field still shows.
+      const messages = summary.findAll('[data-testid="form-error-messages"] li').map((li) => li.text())
+      expect(messages.length).toBeGreaterThanOrEqual(3)
+      expect(messages.some((m) => m.startsWith('General: '))).toBe(true)
+      expect(messages.some((m) => m.startsWith('Agent: '))).toBe(true)
     })
 
     it('shows the maintenance agent only while retention or checks are on', async () => {

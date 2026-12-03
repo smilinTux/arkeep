@@ -14,7 +14,7 @@ import FormErrorSummary from '@/components/forms/FormErrorSummary.vue'
 import FormSection from '@/components/forms/FormSection.vue'
 import FormSectionNav from '@/components/forms/FormSectionNav.vue'
 import { useFormSections } from '@/composables/useFormSections'
-import { fieldRoot, invalidSections, type FormSectionLink } from '@/lib/formSections'
+import { fieldRoot, invalidSections, sectionMessages, type FormSectionLink } from '@/lib/formSections'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -968,12 +968,20 @@ function isInvalid(section: PolicySection): boolean {
   return invalid.value.includes(section)
 }
 
+// The error messages per section, listed by the error summary.
+const messages = computed(() => submitCount.value === 0
+  ? new Map<string, string[]>()
+  : sectionMessages(errors.value as Record<string, string | undefined>, sectionOf))
+
 const sectionLinks = computed<FormSectionLink[]>(() => sectionOrder.value.map((s) => ({
   id: sectionId(s),
   label: t(SECTION_LABEL[s]),
   invalid: isInvalid(s),
+  messages: messages.value.get(s),
 })))
 const invalidLinks = computed(() => sectionLinks.value.filter((l) => l.invalid))
+// Messages of fields outside any section, so that their errors are not silent.
+const otherMessages = computed(() => messages.value.get('') ?? [])
 
 const formBody = ref<HTMLElement | null>(null)
 const { active, onScroll, jumpTo } = useFormSections(formBody)
@@ -1154,7 +1162,7 @@ function onOpenChange(value: boolean) {
                 </Alert>
               </Transition>
 
-            <FormErrorSummary :sections="invalidLinks" @select="(id) => jumpTo(id, { focus: true })" />
+            <FormErrorSummary :sections="invalidLinks" :other="otherMessages" @select="(id) => jumpTo(id, { focus: true })" />
 
             <!-- 1. Basics -->
             <FormSection :id="sectionId('basics')" :title="t('policyForm.basics')" :description="t('policyForm.basicsHelp')"
