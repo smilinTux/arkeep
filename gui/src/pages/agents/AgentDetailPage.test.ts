@@ -92,6 +92,17 @@ describe('AgentDetailPage', () => {
     expect(indicator.attributes('aria-label')).toBe('Embedded restic 0.19.1, rclone 1.76.0')
   })
 
+  it('lets a long version wrap inside its card', async () => {
+    const wrapper = await mountWith({ ...agent, version: '0.13.2+build.0123456789abcdef' })
+    const card = wrapper.get('[data-testid="agent-version"]')
+    expect(card.text()).toContain('0.13.2+build.0123456789abcdef')
+    // A grid item is as wide as its content unless it may shrink, and the
+    // version is one word: without these it overflows a phone wide card.
+    expect(card.classes()).toContain('min-w-0')
+    expect(card.get('dd').classes()).toEqual(expect.arrayContaining(['min-w-0', 'flex-wrap']))
+    expect(card.get('dd span').classes()).toContain('break-all')
+  })
+
   it('shows no indicator for an agent that does not report them', async () => {
     const wrapper = await mountWith({ ...agent, restic_version: '', rclone_version: '' })
     expect(wrapper.text()).toContain('0.13.0')

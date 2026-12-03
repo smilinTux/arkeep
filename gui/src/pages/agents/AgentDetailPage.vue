@@ -376,10 +376,11 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                                 {{ [mergedAgent.os, mergedAgent.arch].filter(Boolean).join(' / ') || EMPTY_VALUE }}
                             </dd>
                         </div>
-                        <div class="rounded-lg bg-muted/50 p-4">
+                        <div class="min-w-0 rounded-lg bg-muted/50 p-4" data-testid="agent-version">
                             <dt class="text-xs text-muted-foreground">{{ t('agentDetail.version') }}</dt>
-                            <dd class="mt-1 flex items-center gap-1.5">
-                                <span class="font-mono text-base font-semibold">{{ mergedAgent.version || EMPTY_VALUE }}</span>
+                            <!-- A long version (with build metadata) wraps inside the card on a phone. -->
+                            <dd class="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+                                <span class="min-w-0 break-all font-mono text-base font-semibold">{{ mergedAgent.version || EMPTY_VALUE }}</span>
                                 <AgentToolsIndicator :restic-version="mergedAgent.restic_version"
                                     :rclone-version="mergedAgent.rclone_version" />
                             </dd>
