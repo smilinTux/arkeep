@@ -133,11 +133,18 @@ describe('RestoreSheet', () => {
   })
 
   it('offers the other snapshots of the policy', async () => {
-    answer({ siblings: [{ ...snapshot, id: 's0', restic_snapshot_id: '99999999aa', created_at: '2026-12-02T02:40:00Z' }, snapshot] })
+    answer({
+      siblings: [
+        { ...snapshot, id: 's0', restic_snapshot_id: '99999999aa', created_at: '2026-12-02T02:40:00Z' },
+        { ...snapshot, id: 'other-dest', destination_id: 'd2', restic_snapshot_id: '77777777aa' },
+        snapshot,
+      ],
+    })
     const { wrapper } = await openSheet()
 
     expect(vi.mocked(api).mock.calls.map(([u]) => u)).toContain('/api/v1/snapshots?policy_id=p1&destination_id=d1&limit=100')
     expect(wrapper.find('#restore-snapshot').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('77777777')
   })
 
   it('needs a selection when restoring selected files', async () => {

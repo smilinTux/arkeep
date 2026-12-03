@@ -495,7 +495,9 @@ async function loadSiblings(s: Snapshot) {
     try {
         const params = new URLSearchParams({ policy_id: s.policy_id, destination_id: s.destination_id, limit: '100' })
         const res = await api<ApiResponse<{ items: Snapshot[] }>>(`/api/v1/snapshots?${params}`)
-        const items = res.data?.items ?? []
+        // The list filters by policy only: a policy can back up to several
+        // destinations.
+        const items = (res.data?.items ?? []).filter((i) => i.destination_id === s.destination_id)
         siblings.value = items.some((i) => i.id === s.id) ? items : [s, ...items]
     } catch {
         // The picker falls back to this one snapshot.
