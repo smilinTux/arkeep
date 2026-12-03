@@ -49,6 +49,9 @@ const props = defineProps<{
     // cloneFrom pre-fills the form from an existing destination but submits as
     // a create (POST). Credentials are never copied.
     cloneFrom?: Destination | null
+    // defaults pre-fills a new local destination (the getting-started
+    // checklist): its name, path and the agent that runs its checks.
+    defaults?: { name?: string; local_path?: string; agent?: { id: string; name: string } | null } | null
 }>()
 
 const emit = defineEmits<{
@@ -415,6 +418,15 @@ const needsMaintenanceAgent = computed(() => (retentionEnabled.value && !appendO
 // Reset / populate
 // ---------------------------------------------------------------------------
 
+// applyDefaults applies the defaults prop to the values of a new destination.
+function applyDefaults(values: FormValues): FormValues {
+    const d = props.defaults
+    if (d?.name) values.name = d.name
+    if (d?.local_path) values.local_path = d.local_path
+    if (d?.agent) values.retention_agent_id = d.agent.id
+    return values
+}
+
 function resetFields(values: FormValues = defaultValues()) {
     resetForm({ values })
     submitError.value = null
@@ -491,7 +503,7 @@ watch(
     (open) => {
         if (!open) return
         const source = props.destination ?? props.cloneFrom ?? null
-        resetFields(source ? valuesFromDestination(source, !props.destination) : defaultValues())
+        resetFields(source ? valuesFromDestination(source, !props.destination) : applyDefaults(defaultValues()))
         // Cloning starts a fresh destination — any "needs review" flag belongs
         // to the original row, not the copy.
         retentionNeedsReview.value = !!props.destination?.retention_needs_review
@@ -1102,7 +1114,7 @@ function onOpenChange(value: boolean) {
                         <AsyncCombobox
                             endpoint="/api/v1/agents"
                             :model-value="retentionAgentId"
-                            :initial-label="props.destination?.retention_agent_name"
+                            :initial-label="props.destination?.retention_agent_name ?? props.defaults?.agent?.name"
                             :placeholder="t('destinationSheet.selectAgent')"
                             :class="retentionAgentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
                             @update:model-value="retentionAgentId = $event"

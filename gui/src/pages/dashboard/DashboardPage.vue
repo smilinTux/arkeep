@@ -33,6 +33,7 @@ import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import { formatBytes, formatElapsed, formatShortDate } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import OnboardingChecklist from '@/components/onboarding/OnboardingChecklist.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -226,6 +227,9 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                 <RouterLink to="/destinations" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewDestinations') }}</RouterLink>
             </AlertDescription>
         </Alert>
+
+        <!-- Getting started, for admins, until the first restore is tested -->
+        <OnboardingChecklist />
 
         <!-- ── Stat cards ──────────────────────────────────────────────────────── -->
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

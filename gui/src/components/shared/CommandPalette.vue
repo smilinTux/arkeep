@@ -25,6 +25,7 @@ import {
     Moon,
     Play,
     Plus,
+    Rocket,
     ScrollText,
     Server,
     Settings,
@@ -50,6 +51,7 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { useCommandPalette, readRecent, rememberRecent, type RecentEntry, type RecentKind } from '@/composables/useCommandPalette'
 import { useTheme } from '@/composables/useTheme'
 import { rankGroups } from '@/lib/commandSearch'
+import { useOnboardingDismissal } from '@/lib/onboarding'
 import { keyLabel, shortcutForPath } from '@/lib/shortcuts'
 import { agentStatus, checkStatus, jobStatus, type Status } from '@/lib/status'
 import { jobTypeLabel, statusLabel } from '@/lib/jobUtils'
@@ -296,6 +298,8 @@ const objectActionItems = computed<PaletteItem[]>(() => {
     return [...runs, ...checks]
 })
 
+const onboarding = useOnboardingDismissal()
+
 const generalActionItems = computed<PaletteItem[]>(() => {
     const items: PaletteItem[] = []
     if (auth.isAdmin) {
@@ -303,6 +307,17 @@ const generalActionItems = computed<PaletteItem[]>(() => {
             { id: 'action:new-policy', kind: 'action', label: t('commandPalette.newPolicy'), icon: Plus, keywords: [t('nav.policies')], run: () => openSheet('policy') },
             { id: 'action:new-destination', kind: 'action', label: t('commandPalette.newDestination'), icon: Plus, keywords: [t('nav.destinations')], run: () => openSheet('destination') },
         )
+        // The dashboard's getting-started checklist, once hidden.
+        if (onboarding.dismissed.value) {
+            items.push({
+                id: 'action:onboarding',
+                kind: 'action',
+                label: t('commandPalette.showOnboarding'),
+                keywords: [t('onboarding.title'), 'onboarding', 'setup'],
+                icon: Rocket,
+                run: () => { onboarding.show(); close(); router.push('/') },
+            })
+        }
     }
     items.push({
         id: 'action:theme',

@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mountPage } from '@/test/mount'
 import { useAuthStore } from '@/stores/auth'
 import { useCommandPalette } from '@/composables/useCommandPalette'
+import { useOnboardingDismissal } from '@/lib/onboarding'
 import { api } from '@/services/api'
 import type { User } from '@/types'
 import CommandPalette from './CommandPalette.vue'
@@ -122,6 +123,24 @@ describe('CommandPalette', () => {
     await type(wrapper, 'users')
     expect(wrapper.find('[data-testid="palette-item-page:/users"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('New policy')
+  })
+
+  it('shows the getting-started checklist again once it was hidden', async () => {
+    const onboarding = useOnboardingDismissal()
+    onboarding.show()
+    let { wrapper } = await open()
+    await type(wrapper, 'getting started')
+    expect(wrapper.find('[data-testid="palette-item-action:onboarding"]').exists()).toBe(false)
+    wrapper.unmount()
+
+    onboarding.dismiss()
+    const mounted = await open()
+    wrapper = mounted.wrapper
+    await type(wrapper, 'getting started')
+    await wrapper.find('[data-testid="palette-item-action:onboarding"]').trigger('click')
+    await flushPromises()
+    expect(onboarding.dismissed.value).toBe(false)
+    expect(mounted.router.push).toHaveBeenCalledWith('/')
   })
 
   it('says so when nothing matches', async () => {
