@@ -5,6 +5,8 @@ import {
     currentDestinationId,
     progressFromEvent,
     secondsLeft,
+    backupStage,
+    runningPercent,
     splitPath,
     wholePercent,
 } from './jobProgress'
@@ -44,6 +46,29 @@ describe('averageRate and secondsLeft', () => {
         expect(secondsLeft({ bytes_done: 600, total_bytes: 1_000 }, 100)).toBe(4)
         expect(secondsLeft({ bytes_done: 600, total_bytes: 1_000 }, null)).toBeNull()
         expect(secondsLeft({ bytes_done: 1_000, total_bytes: 1_000 }, 100)).toBeNull()
+    })
+
+    it('gives no time left once everything is read, even with an estimate from restic', () => {
+        expect(secondsLeft({ percent_done: 1, seconds_remaining: 3, bytes_done: 64, total_bytes: 64 }, 100)).toBeNull()
+    })
+})
+
+describe('backupStage and runningPercent', () => {
+    const p = (percent_done: number, bytes_done: number, total_bytes: number, total_files = 10) =>
+        ({ percent_done, bytes_done, total_bytes, total_files })
+
+    it('counts, then reads, then finishes', () => {
+        expect(backupStage(p(0, 0, 0, 0))).toBe('counting')
+        expect(backupStage(p(0.4, 40, 100))).toBe('reading')
+        expect(backupStage(p(1, 100, 100))).toBe('finishing')
+        // restic may round percent_done below 1 with every byte read.
+        expect(backupStage(p(0.9999, 100, 100))).toBe('finishing')
+    })
+
+    it('never shows 100% while the job runs, and no share at all once everything is read', () => {
+        expect(runningPercent(p(0.5, 50, 100))).toBe(50)
+        expect(runningPercent(p(0.997, 997, 1_000))).toBe(99)
+        expect(runningPercent(p(1, 64, 64))).toBeNull()
     })
 })
 
