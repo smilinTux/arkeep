@@ -55,6 +55,15 @@ func TestPayloadContract(t *testing.T) {
 				restoreOptions:   restoreOptions{Overwrite: "never"},
 			},
 		},
+		"query-file-versions.json": snapshotQueryPayload{
+			Op: "file_versions",
+			FileVersions: &fileVersionsPayload{
+				RepoPassword:      "repo-secret",
+				Destination:       contractDestination(),
+				ResticSnapshotIDs: []string{"abc123def456", "0123456789ab"},
+				Path:              "/data/docs/report.xlsx",
+			},
+		},
 		"browse.json": snapshotBrowsePayload{
 			snapshotRepoAccess: contractAccess(),
 			Path:               "/data",

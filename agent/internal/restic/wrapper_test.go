@@ -1740,3 +1740,28 @@ func TestCommandSource_DoesNotSeeSecrets(t *testing.T) {
 		t.Errorf("exit status = %v, want 3", err)
 	}
 }
+
+func TestBuildFindArgs(t *testing.T) {
+	got := buildFindArgs([]string{"aaa", "bbb"}, "/data/-x/a[1].txt", "linux")
+	want := []string{"find", "--json", "--no-lock", "--snapshot", "aaa", "--snapshot", "bbb", "--", `/data/-x/a\[1].txt`}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("buildFindArgs() = %q, want %q", got, want)
+	}
+}
+
+func TestParseFindVersions(t *testing.T) {
+	raw := []byte(`[{"matches":[{"path":"/d/a.txt","type":"file","size":13,"mtime":"2026-12-01T10:00:00Z"}],"hits":1,"snapshot":"aaaa1111ffff"},
+{"matches":[{"path":"/d/other","type":"file","size":1}],"hits":1,"snapshot":"bbbb2222ffff"},
+{"matches":[{"path":"/d/a.txt","type":"file","size":1}],"hits":1,"snapshot":"cccc3333ffff"}]`)
+	got, err := parseFindVersions(raw, []string{"aaaa1111", "bbbb2222"}, "/d/a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []FileVersion{{Snapshot: "aaaa1111", Type: "file", Size: 13, Mtime: "2026-12-01T10:00:00Z"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseFindVersions() = %+v, want %+v", got, want)
+	}
+	if _, err := parseFindVersions([]byte("oops"), nil, "/d"); err == nil {
+		t.Error("parseFindVersions(invalid) succeeded")
+	}
+}

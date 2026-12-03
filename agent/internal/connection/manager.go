@@ -834,6 +834,16 @@ type snapshotQueryPayload struct {
 	Op string `json:"op"`
 	// RestorePreview is a restore job payload, for op "restore_preview".
 	RestorePreview json.RawMessage `json:"restore_preview,omitempty"`
+	// FileVersions asks for one path in several snapshots, for op
+	// "file_versions".
+	FileVersions *fileVersionsQuery `json:"file_versions,omitempty"`
+}
+
+// fileVersionsQuery names a repository, snapshots in it and a path.
+type fileVersionsQuery struct {
+	snapshotAccess
+	ResticSnapshotIDs []string `json:"restic_snapshot_ids"`
+	Path              string   `json:"path"`
 }
 
 // restorePreviewSample caps the files a restore preview lists per action.
@@ -888,6 +898,19 @@ func (m *Manager) answerSnapshotQuery(ctx context.Context, payload []byte) ([]by
 			return nil, err
 		}
 		return json.Marshal(preview)
+	case "file_versions":
+		fv := q.FileVersions
+		if fv == nil || len(fv.ResticSnapshotIDs) == 0 || fv.Path == "" {
+			return nil, errors.New("file_versions needs snapshot IDs and a path")
+		}
+		if m.wrapper == nil {
+			return nil, errors.New("restic is unavailable on this agent")
+		}
+		versions, err := m.wrapper.FindVersions(ctx, m.resticDestination(fv.snapshotAccess), fv.ResticSnapshotIDs, fv.Path)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(versions)
 	default:
 		return nil, fmt.Errorf("this agent does not support the snapshot query %q: update the agent", q.Op)
 	}

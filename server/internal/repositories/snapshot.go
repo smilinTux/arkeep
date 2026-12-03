@@ -172,6 +172,31 @@ func (r *gormSnapshotRepository) ListByDestination(ctx context.Context, destinat
 	return rows, total, nil
 }
 
+// ListSeries returns the snapshots of the same series as s, newest first and
+// at most limit, with the number of snapshots in the series. A series is what
+// one source keeps on one destination over time: the snapshots s's policy took
+// on s's destination or, for an imported snapshot, the imported snapshots of
+// the same host on that destination. s itself is part of its series.
+func (r *gormSnapshotRepository) ListSeries(ctx context.Context, s *db.Snapshot, limit int) ([]db.Snapshot, int64, error) {
+	series := func() *gorm.DB {
+		q := r.db.WithContext(ctx).Model(&db.Snapshot{}).Where("destination_id = ?", s.DestinationID)
+		if s.PolicyID != nil {
+			return q.Where("policy_id = ?", *s.PolicyID)
+		}
+		return q.Where("policy_id IS NULL AND hostname = ?", s.Hostname)
+	}
+
+	var total int64
+	if err := series().Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("snapshots: series count: %w", err)
+	}
+	var rows []db.Snapshot
+	if err := series().Order("snapshot_at DESC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("snapshots: series: %w", err)
+	}
+	return rows, total, nil
+}
+
 // ExistsBySnapshotIDAndDestination returns true if a snapshot with the given
 // opaque snapshot ID already exists for the specified destination.
 // Used to avoid creating duplicate records during bulk import.

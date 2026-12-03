@@ -494,6 +494,9 @@ type SnapshotRepository interface {
 	List(ctx context.Context, opts ListOptions) ([]SnapshotWithNames, int64, error)
 	ListByPolicy(ctx context.Context, policyID uuid.UUID, opts ListOptions) ([]SnapshotWithNames, int64, error)
 	ListByDestination(ctx context.Context, destinationID uuid.UUID, opts ListOptions) ([]SnapshotWithNames, int64, error)
+	// ListSeries returns the snapshots of the same series as s, newest first
+	// and at most limit, with the size of the series. See the implementation.
+	ListSeries(ctx context.Context, s *db.Snapshot, limit int) ([]db.Snapshot, int64, error)
 }
 
 // -----------------------------------------------------------------------------

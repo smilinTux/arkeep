@@ -356,3 +356,51 @@ func TestExistsBySnapshotIDAndDestination(t *testing.T) {
 		t.Error("exists on the new provider's destination = true, want false: the same repository copied to another provider must still be importable")
 	}
 }
+
+// TestListSeries checks that a series is one policy on one destination, newest
+// first and capped, and that imported snapshots form a series per host.
+func TestListSeries(t *testing.T) {
+	f, dests := newSnapshotFixture(t, 2)
+	ctx := context.Background()
+	base := time.Date(2026, 11, 1, 2, 0, 0, 0, time.UTC)
+	for i, id := range []string{"s1", "s2", "s3", "s4"} {
+		f.createSnapshot(t, dests[0], id, base.Add(time.Duration(i)*24*time.Hour))
+	}
+	f.createSnapshot(t, dests[1], "other-dest", base)
+
+	imported := func(id, host string, at time.Time) *db.Snapshot {
+		s := &db.Snapshot{DestinationID: dests[0], IsImported: true, SnapshotID: id, Hostname: host, SnapshotAt: at, Tags: "[]", Sources: "[]"}
+		if err := f.repo.Create(ctx, s); err != nil {
+			t.Fatalf("Create imported %s: %v", id, err)
+		}
+		return s
+	}
+	imp := imported("i1", "nas", base)
+	imported("i2", "nas", base.Add(time.Hour))
+	imported("i3", "laptop", base)
+
+	ids := func(rows []db.Snapshot) []string {
+		out := make([]string, len(rows))
+		for i, r := range rows {
+			out[i] = r.SnapshotID
+		}
+		return out
+	}
+
+	anchor := &db.Snapshot{PolicyID: &f.policy.ID, DestinationID: dests[0]}
+	rows, total, err := f.repo.ListSeries(ctx, anchor, 3)
+	if err != nil {
+		t.Fatalf("ListSeries: %v", err)
+	}
+	if got := ids(rows); total != 4 || len(got) != 3 || got[0] != "s4" || got[2] != "s2" {
+		t.Errorf("policy series = %v (total %d), want [s4 s3 s2] of 4", got, total)
+	}
+
+	rows, total, err = f.repo.ListSeries(ctx, imp, 10)
+	if err != nil {
+		t.Fatalf("ListSeries imported: %v", err)
+	}
+	if got := ids(rows); total != 2 || len(got) != 2 || got[0] != "i2" || got[1] != "i1" {
+		t.Errorf("imported series = %v (total %d), want [i2 i1]", got, total)
+	}
+}

@@ -1,0 +1,19 @@
+{
+  "op": "file_versions",
+  "file_versions": {
+    "repo_password": "repo-secret",
+    "destination": {
+      "destination_id": "dest-1",
+      "type": "s3",
+      "repo_url": "s3:https://s3.example.com/bucket/repo",
+      "env": {
+        "AWS_ACCESS_KEY_ID": "key"
+      }
+    },
+    "restic_snapshot_ids": [
+      "abc123def456",
+      "0123456789ab"
+    ],
+    "path": "/data/docs/report.xlsx"
+  }
+}

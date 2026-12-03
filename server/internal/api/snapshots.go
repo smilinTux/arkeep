@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -208,6 +209,56 @@ type snapshotQueryPayload struct {
 	Op string `json:"op"`
 	// RestorePreview is the restore to preview, for op "restore_preview".
 	RestorePreview *restorePayload `json:"restore_preview,omitempty"`
+	// FileVersions asks for one path in several snapshots, for op
+	// "file_versions".
+	FileVersions *fileVersionsPayload `json:"file_versions,omitempty"`
+}
+
+// fileVersionsPayload asks the agent for path in each of the snapshots of
+// one repository (restic find).
+type fileVersionsPayload struct {
+	RepoPassword      string            `json:"repo_password"`
+	Destination       destinationFields `json:"destination"`
+	ResticSnapshotIDs []string          `json:"restic_snapshot_ids"`
+	Path              string            `json:"path"`
+}
+
+// fileVersionsAnswer is the agent's answer to a file_versions query: the
+// snapshots that hold the path, and the snapshot IDs the repository no
+// longer has (a record not yet evicted by snapshot sync).
+type fileVersionsAnswer struct {
+	Versions []struct {
+		Snapshot string `json:"snapshot"`
+		Type     string `json:"type"`
+		Size     int64  `json:"size"`
+		Mtime    string `json:"mtime"`
+	} `json:"versions"`
+	Missing []string `json:"missing"`
+}
+
+// fileVersionsLimit caps the snapshots a file_versions query searches, the
+// newest of the series.
+const fileVersionsLimit = 100
+
+// fileVersionResponse is one snapshot of a file's history. Present is false
+// when the snapshot does not hold the path; the other file fields are then
+// empty.
+type fileVersionResponse struct {
+	SnapshotID       string `json:"snapshot_id"`
+	ResticSnapshotID string `json:"restic_snapshot_id"`
+	CreatedAt        string `json:"created_at"`
+	Present          bool   `json:"present"`
+	Type             string `json:"type,omitempty"`
+	Size             int64  `json:"size"`
+	Mtime            string `json:"mtime,omitempty"`
+}
+
+// fileVersionsResponse is the history of one path: every snapshot searched,
+// newest first, and how many snapshots the series holds in all.
+type fileVersionsResponse struct {
+	Path  string                `json:"path"`
+	Items []fileVersionResponse `json:"items"`
+	Total int64                 `json:"total"`
 }
 
 // snapshotRepoAccess is the part of the browse and download payloads that
@@ -715,43 +766,131 @@ func (h *SnapshotHandler) PreviewRestore(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	payloadBytes, err := json.Marshal(snapshotQueryPayload{Op: "restore_preview", RestorePreview: &pr.payload})
+	result, ok := h.snapshotQuery(w, r, pr.agentID.String(), snapshotQueryPayload{Op: "restore_preview", RestorePreview: &pr.payload}, "restore preview")
+	if !ok {
+		return
+	}
+	Ok(w, json.RawMessage(result))
+}
+
+// FileVersions handles GET /api/v1/snapshots/{id}/versions?path=<path>[&agent_id=<id>].
+// It returns path in each snapshot of the snapshot's series (its policy on its
+// destination, see SnapshotRepository.ListSeries), newest first and at most
+// fileVersionsLimit: present with its type, size and modification time, or
+// absent. The agent answers with one restic find over all of them, which
+// reads only the folders along the path.
+func (h *SnapshotHandler) FileVersions(w http.ResponseWriter, r *http.Request) {
+	snapshotID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	path := r.URL.Query().Get("path")
+	if !strings.HasPrefix(path, "/") || path == "/" {
+		ErrBadRequest(w, "path must be the absolute path of a file or folder in the snapshot")
+		return
+	}
+
+	access, agentID, ok := h.openSnapshot(w, r, snapshotID, r.URL.Query().Get("agent_id"), "versions")
+	if !ok {
+		return
+	}
+	snapshot, err := h.repo.GetByID(r.Context(), snapshotID)
 	if err != nil {
-		h.logger.Error("failed to marshal restore preview payload", zap.Error(err))
+		h.logger.Error("failed to load snapshot", zap.String("action", "versions"), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	series, total, err := h.repo.ListSeries(r.Context(), snapshot, fileVersionsLimit)
+	if err != nil {
+		h.logger.Error("failed to list the snapshot series", zap.Error(err))
 		ErrInternal(w)
 		return
 	}
 
-	// A dry run reads the snapshot's whole tree, like a browse of a cold
-	// repository: extend the write deadline past the agent wait.
-	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute)); err != nil {
-		h.logger.Debug("restore preview: could not extend write deadline", zap.Error(err))
+	ids := make([]string, len(series))
+	for i, s := range series {
+		ids[i] = s.SnapshotID
+	}
+	result, ok := h.snapshotQuery(w, r, agentID, snapshotQueryPayload{Op: "file_versions", FileVersions: &fileVersionsPayload{
+		RepoPassword:      access.RepoPassword,
+		Destination:       access.Destination,
+		ResticSnapshotIDs: ids,
+		Path:              path,
+	}}, "file versions")
+	if !ok {
+		return
+	}
+	var answer fileVersionsAnswer
+	if err := json.Unmarshal(result, &answer); err != nil {
+		errJSON(w, http.StatusBadGateway, "the agent returned an invalid answer", "agent_error")
+		return
 	}
 
-	result, err := h.agentMgr.RequestSnapshotQuery(r.Context(), pr.agentID.String(), uuid.NewString(), payloadBytes)
+	found := make(map[string]int, len(answer.Versions))
+	for i, v := range answer.Versions {
+		found[v.Snapshot] = i
+	}
+	items := make([]fileVersionResponse, 0, len(series))
+	for _, s := range series {
+		if slices.Contains(answer.Missing, s.SnapshotID) {
+			total--
+			continue
+		}
+		item := fileVersionResponse{
+			SnapshotID:       s.ID.String(),
+			ResticSnapshotID: s.SnapshotID,
+			CreatedAt:        s.SnapshotAt.UTC().Format(time.RFC3339),
+		}
+		if i, ok := found[s.SnapshotID]; ok {
+			v := answer.Versions[i]
+			item.Present, item.Type, item.Size, item.Mtime = true, v.Type, v.Size, v.Mtime
+		}
+		items = append(items, item)
+	}
+	Ok(w, fileVersionsResponse{Path: path, Items: items, Total: total})
+}
+
+// snapshotQuery asks agentID the question in q (JOB_TYPE_SNAPSHOT_QUERY) and
+// returns its JSON answer. On failure it writes the error response, naming
+// the question as what, and reports ok=false.
+func (h *SnapshotHandler) snapshotQuery(w http.ResponseWriter, r *http.Request, agentID string, q snapshotQueryPayload, what string) ([]byte, bool) {
+	payloadBytes, err := json.Marshal(q)
+	if err != nil {
+		h.logger.Error("failed to marshal snapshot query", zap.String("op", q.Op), zap.Error(err))
+		ErrInternal(w)
+		return nil, false
+	}
+
+	// A query can read a large part of the repository, like a browse of a
+	// cold repository: extend the write deadline past the agent wait.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute)); err != nil {
+		h.logger.Debug("snapshot query: could not extend write deadline", zap.String("op", q.Op), zap.Error(err))
+	}
+
+	result, err := h.agentMgr.RequestSnapshotQuery(r.Context(), agentID, uuid.NewString(), payloadBytes)
 	if err != nil {
 		switch {
 		case errors.Is(err, agentmanager.ErrAgentNotConnected):
 			ErrServiceUnavailable(w, "agent is not connected")
 		case errors.Is(err, agentmanager.ErrSnapshotBrowseTimeout):
-			errJSON(w, http.StatusGatewayTimeout, "restore preview timed out", "gateway_timeout")
+			errJSON(w, http.StatusGatewayTimeout, what+" timed out", "gateway_timeout")
 		default:
-			h.logger.Error("restore preview failed", zap.Error(err))
+			h.logger.Error("snapshot query failed", zap.String("op", q.Op), zap.Error(err))
 			ErrInternal(w)
 		}
-		return
+		return nil, false
 	}
 	if result.Err != "" {
-		h.logger.Warn("agent reported error during restore preview", zap.String("error", result.Err))
+		h.logger.Warn("agent reported error during snapshot query", zap.String("op", q.Op), zap.String("error", result.Err))
 		errJSON(w, http.StatusBadGateway, result.Err, "agent_error")
-		return
+		return nil, false
 	}
 	if !json.Valid(result.Result) {
-		h.logger.Error("agent returned an invalid restore preview")
-		errJSON(w, http.StatusBadGateway, "the agent returned an invalid restore preview", "agent_error")
-		return
+		h.logger.Error("agent returned an invalid snapshot query answer", zap.String("op", q.Op))
+		errJSON(w, http.StatusBadGateway, "the agent returned an invalid "+what, "agent_error")
+		return nil, false
 	}
-	Ok(w, json.RawMessage(result.Result))
+	return result.Result, true
 }
 
 // Browse handles GET /api/v1/snapshots/{id}/browse[?path=<dir>][&agent_id=<id>].

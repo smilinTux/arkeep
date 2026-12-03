@@ -1191,6 +1191,98 @@ func buildDumpArgs(snapshotID, path string, archive bool) []string {
 	return append(args, "--", snapshotID, path)
 }
 
+// FileVersion is a path as one snapshot holds it.
+type FileVersion struct {
+	// Snapshot is the snapshot ID as the caller named it.
+	Snapshot string `json:"snapshot"`
+	Type     string `json:"type"`
+	Size     int64  `json:"size"`
+	Mtime    string `json:"mtime"`
+}
+
+// FileVersions is what FindVersions found: the snapshots that hold the path,
+// and the snapshot IDs the repository does not have.
+type FileVersions struct {
+	Versions []FileVersion `json:"versions"`
+	Missing  []string      `json:"missing"`
+}
+
+// noMatchingID matches restic's error for a snapshot ID the repository does
+// not have (restic 0.20.0: no matching ID found for prefix "deadbeef").
+var noMatchingID = regexp.MustCompile(`no matching ID found for prefix \\?"([0-9a-fA-F]+)\\?"`)
+
+// FindVersions looks for path in each snapshot of snapshotIDs with one restic
+// find, which reads only the folders along the path, not whole snapshots.
+// restic stops at the first snapshot ID it does not know (one forgotten
+// since the caller listed it): that ID goes to Missing and the find runs
+// again without it.
+func (w *Wrapper) FindVersions(ctx context.Context, dest Destination, snapshotIDs []string, path string) (FileVersions, error) {
+	out := FileVersions{Versions: []FileVersion{}, Missing: []string{}}
+	ids := slices.Clone(snapshotIDs)
+	for len(ids) > 0 {
+		raw, err := w.output(ctx, dest, buildFindArgs(ids, path, runtime.GOOS))
+		if err != nil {
+			m := noMatchingID.FindStringSubmatch(err.Error())
+			if m == nil || !slices.Contains(ids, m[1]) {
+				return FileVersions{}, err
+			}
+			out.Missing = append(out.Missing, m[1])
+			ids = slices.DeleteFunc(ids, func(id string) bool { return id == m[1] })
+			continue
+		}
+		versions, err := parseFindVersions(raw, ids, path)
+		if err != nil {
+			return FileVersions{}, err
+		}
+		out.Versions = versions
+		break
+	}
+	return out, nil
+}
+
+// buildFindArgs constructs the restic find arguments that look for one path
+// in the given snapshots. The path is escaped so restic matches it literally,
+// and it starts with "/", so it matches from the snapshot root only.
+func buildFindArgs(snapshotIDs []string, path, goos string) []string {
+	args := []string{"find", "--json", "--no-lock"}
+	for _, id := range snapshotIDs {
+		args = append(args, "--snapshot", id)
+	}
+	return append(args, "--", escapeGlob(path, goos))
+}
+
+// parseFindVersions reads restic find --json output: one object per snapshot
+// with hits, named by its full ID. Each is reported under the ID in ids it
+// starts with; a match for another path (none is expected) is ignored.
+func parseFindVersions(raw []byte, ids []string, path string) ([]FileVersion, error) {
+	var found []struct {
+		Snapshot string `json:"snapshot"`
+		Matches  []struct {
+			Path  string `json:"path"`
+			Type  string `json:"type"`
+			Size  int64  `json:"size"`
+			Mtime string `json:"mtime"`
+		} `json:"matches"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &found); err != nil {
+		return nil, fmt.Errorf("restic: cannot read find output: %w", err)
+	}
+	out := []FileVersion{}
+	for _, f := range found {
+		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(f.Snapshot, id) })
+		if i < 0 {
+			continue
+		}
+		for _, m := range f.Matches {
+			if m.Path == path {
+				out = append(out, FileVersion{Snapshot: ids[i], Type: m.Type, Size: m.Size, Mtime: m.Mtime})
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 // StatsResult holds the real on-disk footprint of a restic repository.
 type StatsResult struct {
 	// TotalSize is the deduplicated, compressed size of all data stored in the
