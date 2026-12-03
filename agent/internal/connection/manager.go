@@ -644,6 +644,14 @@ func (m *Manager) jobStreamLoop(ctx context.Context, client proto.AgentServiceCl
 			continue
 		}
 
+		// PROBE_DESTINATION is a synthetic request that tests what a
+		// destination's credentials can do and returns the result via
+		// ReportDestinationProbe, without creating a job.
+		if assignment.Type == proto.JobType_JOB_TYPE_PROBE_DESTINATION {
+			go m.handleDestinationProbeRequest(assignment.JobId, agentID, assignment.Payload)
+			continue
+		}
+
 		// CANCEL tells the executor to abort the running or queued job.
 		if assignment.Type == proto.JobType_JOB_TYPE_CANCEL {
 			m.exec.Cancel(assignment.JobId)
@@ -1013,6 +1021,68 @@ func (m *Manager) handleSnapshotImportRequest(correlationID, agentID string, pay
 
 	if _, err := client.ReportSnapshotImport(ctx, report); err != nil {
 		m.logger.Warn("handleSnapshotImportRequest: ReportSnapshotImport RPC failed",
+			zap.String("correlation_id", correlationID),
+			zap.Error(err),
+		)
+	}
+}
+
+// destinationProbePayload is the JSON body sent by the server inside a
+// JOB_TYPE_PROBE_DESTINATION JobAssignment: the destination as a job of the
+// probed credential role would get it. No repository password: the probe
+// never opens the repository.
+type destinationProbePayload struct {
+	Type    string            `json:"type"`
+	RepoURL string            `json:"repo_url"`
+	Env     map[string]string `json:"env"`
+}
+
+// handleDestinationProbeRequest probes the destination and reports the
+// result back to the server via ReportDestinationProbe. Runs in its own
+// goroutine so it does not block the job stream loop.
+func (m *Manager) handleDestinationProbeRequest(correlationID, agentID string, payload []byte) {
+	m.mu.RLock()
+	client := m.client
+	ctx := m.sessionCtx
+	m.mu.RUnlock()
+
+	if client == nil {
+		m.logger.Warn("handleDestinationProbeRequest: no active client, cannot respond",
+			zap.String("correlation_id", correlationID),
+		)
+		return
+	}
+
+	report := &proto.DestinationProbeReport{
+		AgentId:       agentID,
+		CorrelationId: correlationID,
+	}
+	var p destinationProbePayload
+	switch {
+	case m.wrapper == nil:
+		report.Error = "rclone is unavailable on this agent"
+	case json.Unmarshal(payload, &p) != nil:
+		report.Error = "failed to parse the probe payload"
+	default:
+		repoURL := p.RepoURL
+		if restic.DestinationType(p.Type) == restic.DestLocal {
+			repoURL = m.exec.TranslateLocalPath(repoURL)
+		}
+		result := m.wrapper.Probe(ctx, restic.Destination{
+			Type:    restic.DestinationType(p.Type),
+			RepoURL: repoURL,
+			Env:     p.Env,
+		})
+		raw, err := json.Marshal(result)
+		if err != nil {
+			report.Error = fmt.Sprintf("failed to encode the probe result: %v", err)
+		} else {
+			report.Result = raw
+		}
+	}
+
+	if _, err := client.ReportDestinationProbe(ctx, report); err != nil {
+		m.logger.Warn("handleDestinationProbeRequest: ReportDestinationProbe RPC failed",
 			zap.String("correlation_id", correlationID),
 			zap.Error(err),
 		)

@@ -30,6 +30,7 @@ const (
 	AgentService_ReportSnapshotImport_FullMethodName    = "/agent.AgentService/ReportSnapshotImport"
 	AgentService_UploadSnapshotDownload_FullMethodName  = "/agent.AgentService/UploadSnapshotDownload"
 	AgentService_ReportSnapshotReconcile_FullMethodName = "/agent.AgentService/ReportSnapshotReconcile"
+	AgentService_ReportDestinationProbe_FullMethodName  = "/agent.AgentService/ReportDestinationProbe"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -116,6 +117,11 @@ type AgentServiceClient interface {
 	// calls this RPC when the listing succeeded, so the server can never mistake
 	// "could not list" for "the repository is empty".
 	ReportSnapshotReconcile(ctx context.Context, in *SnapshotReconcileReport, opts ...grpc.CallOption) (*SnapshotReconcileResponse, error)
+	// ReportDestinationProbe is called by the agent in response to a
+	// JOB_TYPE_PROBE_DESTINATION assignment with what the destination's
+	// credentials could do. The server correlates the response to the waiting
+	// REST request via the correlation_id.
+	ReportDestinationProbe(ctx context.Context, in *DestinationProbeReport, opts ...grpc.CallOption) (*DestinationProbeResponse, error)
 }
 
 type agentServiceClient struct {
@@ -251,6 +257,16 @@ func (c *agentServiceClient) ReportSnapshotReconcile(ctx context.Context, in *Sn
 	return out, nil
 }
 
+func (c *agentServiceClient) ReportDestinationProbe(ctx context.Context, in *DestinationProbeReport, opts ...grpc.CallOption) (*DestinationProbeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DestinationProbeResponse)
+	err := c.cc.Invoke(ctx, AgentService_ReportDestinationProbe_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -335,6 +351,11 @@ type AgentServiceServer interface {
 	// calls this RPC when the listing succeeded, so the server can never mistake
 	// "could not list" for "the repository is empty".
 	ReportSnapshotReconcile(context.Context, *SnapshotReconcileReport) (*SnapshotReconcileResponse, error)
+	// ReportDestinationProbe is called by the agent in response to a
+	// JOB_TYPE_PROBE_DESTINATION assignment with what the destination's
+	// credentials could do. The server correlates the response to the waiting
+	// REST request via the correlation_id.
+	ReportDestinationProbe(context.Context, *DestinationProbeReport) (*DestinationProbeResponse, error)
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -377,6 +398,9 @@ func (UnimplementedAgentServiceServer) UploadSnapshotDownload(grpc.ClientStreami
 }
 func (UnimplementedAgentServiceServer) ReportSnapshotReconcile(context.Context, *SnapshotReconcileReport) (*SnapshotReconcileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportSnapshotReconcile not implemented")
+}
+func (UnimplementedAgentServiceServer) ReportDestinationProbe(context.Context, *DestinationProbeReport) (*DestinationProbeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportDestinationProbe not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -568,6 +592,24 @@ func _AgentService_ReportSnapshotReconcile_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_ReportDestinationProbe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DestinationProbeReport)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).ReportDestinationProbe(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_ReportDestinationProbe_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).ReportDestinationProbe(ctx, req.(*DestinationProbeReport))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -606,6 +648,10 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReportSnapshotReconcile",
 			Handler:    _AgentService_ReportSnapshotReconcile_Handler,
+		},
+		{
+			MethodName: "ReportDestinationProbe",
+			Handler:    _AgentService_ReportDestinationProbe_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

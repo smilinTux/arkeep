@@ -66,6 +66,13 @@ const (
 	// maintenance agent while the destination is in maintenance. An agent that
 	// does not know this type rejects it as unsupported.
 	JobType_JOB_TYPE_REPAIR JobType = 10
+	// JOB_TYPE_PROBE_DESTINATION is a synthetic, non-persisted job type used to
+	// test what a destination's credentials can do: reach it, list, read, write
+	// and delete a probe object under a reserved prefix, and report versioning
+	// and Object Lock where the backend shows them. The job_id carries a
+	// correlation_id; the agent responds via ReportDestinationProbe. An agent
+	// that does not know this type reports the job as failed.
+	JobType_JOB_TYPE_PROBE_DESTINATION JobType = 11
 )
 
 // Enum value maps for JobType.
@@ -82,6 +89,7 @@ var (
 		8:  "JOB_TYPE_CANCEL",
 		9:  "JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE",
 		10: "JOB_TYPE_REPAIR",
+		11: "JOB_TYPE_PROBE_DESTINATION",
 	}
 	JobType_value = map[string]int32{
 		"JOB_TYPE_UNSPECIFIED":            0,
@@ -95,6 +103,7 @@ var (
 		"JOB_TYPE_CANCEL":                 8,
 		"JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE": 9,
 		"JOB_TYPE_REPAIR":                 10,
+		"JOB_TYPE_PROBE_DESTINATION":      11,
 	}
 )
 
@@ -2247,6 +2256,128 @@ func (x *SnapshotReconcileResponse) GetDeleted() int64 {
 	return 0
 }
 
+// DestinationProbeReport is sent by the agent in response to a
+// JOB_TYPE_PROBE_DESTINATION assignment. The correlation_id echoes the job_id
+// so the server can match this response to the waiting REST request.
+type DestinationProbeReport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// agent_id identifies the reporting agent.
+	AgentId string `protobuf:"bytes,1,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	// correlation_id echoes the job_id from the JobAssignment.
+	CorrelationId string `protobuf:"bytes,2,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
+	// result is the JSON encoding of shared/probe.Result: new checks then need
+	// no change to this message.
+	Result []byte `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
+	// error is set when the probe could not run at all (bad payload, no rclone
+	// binary). Failed checks are reported inside result instead.
+	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DestinationProbeReport) Reset() {
+	*x = DestinationProbeReport{}
+	mi := &file_agent_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DestinationProbeReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DestinationProbeReport) ProtoMessage() {}
+
+func (x *DestinationProbeReport) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DestinationProbeReport.ProtoReflect.Descriptor instead.
+func (*DestinationProbeReport) Descriptor() ([]byte, []int) {
+	return file_agent_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *DestinationProbeReport) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
+	}
+	return ""
+}
+
+func (x *DestinationProbeReport) GetCorrelationId() string {
+	if x != nil {
+		return x.CorrelationId
+	}
+	return ""
+}
+
+func (x *DestinationProbeReport) GetResult() []byte {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *DestinationProbeReport) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// DestinationProbeResponse acknowledges receipt of the probe report.
+type DestinationProbeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DestinationProbeResponse) Reset() {
+	*x = DestinationProbeResponse{}
+	mi := &file_agent_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DestinationProbeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DestinationProbeResponse) ProtoMessage() {}
+
+func (x *DestinationProbeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DestinationProbeResponse.ProtoReflect.Descriptor instead.
+func (*DestinationProbeResponse) Descriptor() ([]byte, []int) {
+	return file_agent_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *DestinationProbeResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
 var File_agent_proto protoreflect.FileDescriptor
 
 const file_agent_proto_rawDesc = "" +
@@ -2391,7 +2522,14 @@ const file_agent_proto_rawDesc = "" +
 	"\tlisted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\blistedAt\x12&\n" +
 	"\x0frepo_size_bytes\x18\x06 \x01(\x03R\rrepoSizeBytes\"5\n" +
 	"\x19SnapshotReconcileResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\x03R\adeleted*\xa3\x02\n" +
+	"\adeleted\x18\x01 \x01(\x03R\adeleted\"\x88\x01\n" +
+	"\x16DestinationProbeReport\x12\x19\n" +
+	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12%\n" +
+	"\x0ecorrelation_id\x18\x02 \x01(\tR\rcorrelationId\x12\x16\n" +
+	"\x06result\x18\x03 \x01(\fR\x06result\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\"*\n" +
+	"\x18DestinationProbeResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok*\xc3\x02\n" +
 	"\aJobType\x12\x18\n" +
 	"\x14JOB_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fJOB_TYPE_BACKUP\x10\x01\x12\x13\n" +
@@ -2404,7 +2542,8 @@ const file_agent_proto_rawDesc = "" +
 	"\x0fJOB_TYPE_CANCEL\x10\b\x12#\n" +
 	"\x1fJOB_TYPE_DOWNLOAD_SNAPSHOT_FILE\x10\t\x12\x13\n" +
 	"\x0fJOB_TYPE_REPAIR\x10\n" +
-	"*\x8a\x01\n" +
+	"\x12\x1e\n" +
+	"\x1aJOB_TYPE_PROBE_DESTINATION\x10\v*\x8a\x01\n" +
 	"\tJobStatus\x12\x1a\n" +
 	"\x16JOB_STATUS_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12JOB_STATUS_RUNNING\x10\x01\x12\x18\n" +
@@ -2416,7 +2555,7 @@ const file_agent_proto_rawDesc = "" +
 	"\x0fLOG_LEVEL_DEBUG\x10\x01\x12\x12\n" +
 	"\x0eLOG_LEVEL_INFO\x10\x02\x12\x12\n" +
 	"\x0eLOG_LEVEL_WARN\x10\x03\x12\x13\n" +
-	"\x0fLOG_LEVEL_ERROR\x10\x042\xcb\x06\n" +
+	"\x0fLOG_LEVEL_ERROR\x10\x042\xa5\a\n" +
 	"\fAgentService\x12;\n" +
 	"\bRegister\x12\x16.agent.RegisterRequest\x1a\x17.agent.RegisterResponse\x12>\n" +
 	"\tHeartbeat\x12\x17.agent.HeartbeatRequest\x1a\x18.agent.HeartbeatResponse\x12>\n" +
@@ -2430,7 +2569,8 @@ const file_agent_proto_rawDesc = "" +
 	"\x14ReportSnapshotBrowse\x12\x1b.agent.SnapshotBrowseReport\x1a\x1d.agent.SnapshotBrowseResponse\x12R\n" +
 	"\x14ReportSnapshotImport\x12\x1b.agent.SnapshotImportReport\x1a\x1d.agent.SnapshotImportResponse\x12T\n" +
 	"\x16UploadSnapshotDownload\x12\x1c.agent.SnapshotDownloadChunk\x1a\x1a.agent.SnapshotDownloadAck(\x01\x12[\n" +
-	"\x17ReportSnapshotReconcile\x12\x1e.agent.SnapshotReconcileReport\x1a .agent.SnapshotReconcileResponseB*Z(github.com/arkeep-io/arkeep/shared/protob\x06proto3"
+	"\x17ReportSnapshotReconcile\x12\x1e.agent.SnapshotReconcileReport\x1a .agent.SnapshotReconcileResponse\x12X\n" +
+	"\x16ReportDestinationProbe\x12\x1d.agent.DestinationProbeReport\x1a\x1f.agent.DestinationProbeResponseB*Z(github.com/arkeep-io/arkeep/shared/protob\x06proto3"
 
 var (
 	file_agent_proto_rawDescOnce sync.Once
@@ -2445,7 +2585,7 @@ func file_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_agent_proto_goTypes = []any{
 	(JobType)(0),                      // 0: agent.JobType
 	(JobStatus)(0),                    // 1: agent.JobStatus
@@ -2478,25 +2618,27 @@ var file_agent_proto_goTypes = []any{
 	(*SnapshotImportResponse)(nil),    // 28: agent.SnapshotImportResponse
 	(*SnapshotReconcileReport)(nil),   // 29: agent.SnapshotReconcileReport
 	(*SnapshotReconcileResponse)(nil), // 30: agent.SnapshotReconcileResponse
-	(*timestamppb.Timestamp)(nil),     // 31: google.protobuf.Timestamp
+	(*DestinationProbeReport)(nil),    // 31: agent.DestinationProbeReport
+	(*DestinationProbeResponse)(nil),  // 32: agent.DestinationProbeResponse
+	(*timestamppb.Timestamp)(nil),     // 33: google.protobuf.Timestamp
 }
 var file_agent_proto_depIdxs = []int32{
 	4,  // 0: agent.RegisterRequest.capabilities:type_name -> agent.AgentCapabilities
 	7,  // 1: agent.HeartbeatRequest.metrics:type_name -> agent.SystemMetrics
 	0,  // 2: agent.JobAssignment.type:type_name -> agent.JobType
 	1,  // 3: agent.JobStatusReport.status:type_name -> agent.JobStatus
-	31, // 4: agent.JobStatusReport.timestamp:type_name -> google.protobuf.Timestamp
-	31, // 5: agent.DestinationStatusReport.started_at:type_name -> google.protobuf.Timestamp
+	33, // 4: agent.JobStatusReport.timestamp:type_name -> google.protobuf.Timestamp
+	33, // 5: agent.DestinationStatusReport.started_at:type_name -> google.protobuf.Timestamp
 	14, // 6: agent.DestinationStatusReport.summary:type_name -> agent.SnapshotSummary
-	31, // 7: agent.SnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
-	31, // 8: agent.SnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
+	33, // 7: agent.SnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
+	33, // 8: agent.SnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
 	2,  // 9: agent.LogEntry.level:type_name -> agent.LogLevel
-	31, // 10: agent.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
+	33, // 10: agent.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
 	18, // 11: agent.VolumeListReport.volumes:type_name -> agent.VolumeInfo
 	21, // 12: agent.SnapshotBrowseReport.entries:type_name -> agent.SnapshotFileEntry
 	14, // 13: agent.ImportedSnapshotInfo.summary:type_name -> agent.SnapshotSummary
 	26, // 14: agent.SnapshotImportReport.snapshots:type_name -> agent.ImportedSnapshotInfo
-	31, // 15: agent.SnapshotReconcileReport.listed_at:type_name -> google.protobuf.Timestamp
+	33, // 15: agent.SnapshotReconcileReport.listed_at:type_name -> google.protobuf.Timestamp
 	3,  // 16: agent.AgentService.Register:input_type -> agent.RegisterRequest
 	6,  // 17: agent.AgentService.Heartbeat:input_type -> agent.HeartbeatRequest
 	9,  // 18: agent.AgentService.StreamJobs:input_type -> agent.StreamJobsRequest
@@ -2508,19 +2650,21 @@ var file_agent_proto_depIdxs = []int32{
 	27, // 24: agent.AgentService.ReportSnapshotImport:input_type -> agent.SnapshotImportReport
 	24, // 25: agent.AgentService.UploadSnapshotDownload:input_type -> agent.SnapshotDownloadChunk
 	29, // 26: agent.AgentService.ReportSnapshotReconcile:input_type -> agent.SnapshotReconcileReport
-	5,  // 27: agent.AgentService.Register:output_type -> agent.RegisterResponse
-	8,  // 28: agent.AgentService.Heartbeat:output_type -> agent.HeartbeatResponse
-	10, // 29: agent.AgentService.StreamJobs:output_type -> agent.JobAssignment
-	12, // 30: agent.AgentService.ReportJobStatus:output_type -> agent.JobStatusResponse
-	15, // 31: agent.AgentService.ReportDestinationStatus:output_type -> agent.DestinationStatusResponse
-	17, // 32: agent.AgentService.StreamLogs:output_type -> agent.LogStreamResponse
-	20, // 33: agent.AgentService.ReportVolumeList:output_type -> agent.VolumeListResponse
-	23, // 34: agent.AgentService.ReportSnapshotBrowse:output_type -> agent.SnapshotBrowseResponse
-	28, // 35: agent.AgentService.ReportSnapshotImport:output_type -> agent.SnapshotImportResponse
-	25, // 36: agent.AgentService.UploadSnapshotDownload:output_type -> agent.SnapshotDownloadAck
-	30, // 37: agent.AgentService.ReportSnapshotReconcile:output_type -> agent.SnapshotReconcileResponse
-	27, // [27:38] is the sub-list for method output_type
-	16, // [16:27] is the sub-list for method input_type
+	31, // 27: agent.AgentService.ReportDestinationProbe:input_type -> agent.DestinationProbeReport
+	5,  // 28: agent.AgentService.Register:output_type -> agent.RegisterResponse
+	8,  // 29: agent.AgentService.Heartbeat:output_type -> agent.HeartbeatResponse
+	10, // 30: agent.AgentService.StreamJobs:output_type -> agent.JobAssignment
+	12, // 31: agent.AgentService.ReportJobStatus:output_type -> agent.JobStatusResponse
+	15, // 32: agent.AgentService.ReportDestinationStatus:output_type -> agent.DestinationStatusResponse
+	17, // 33: agent.AgentService.StreamLogs:output_type -> agent.LogStreamResponse
+	20, // 34: agent.AgentService.ReportVolumeList:output_type -> agent.VolumeListResponse
+	23, // 35: agent.AgentService.ReportSnapshotBrowse:output_type -> agent.SnapshotBrowseResponse
+	28, // 36: agent.AgentService.ReportSnapshotImport:output_type -> agent.SnapshotImportResponse
+	25, // 37: agent.AgentService.UploadSnapshotDownload:output_type -> agent.SnapshotDownloadAck
+	30, // 38: agent.AgentService.ReportSnapshotReconcile:output_type -> agent.SnapshotReconcileResponse
+	32, // 39: agent.AgentService.ReportDestinationProbe:output_type -> agent.DestinationProbeResponse
+	28, // [28:40] is the sub-list for method output_type
+	16, // [16:28] is the sub-list for method input_type
 	16, // [16:16] is the sub-list for extension type_name
 	16, // [16:16] is the sub-list for extension extendee
 	0,  // [0:16] is the sub-list for field type_name
@@ -2537,7 +2681,7 @@ func file_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_proto_rawDesc), len(file_agent_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   28,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

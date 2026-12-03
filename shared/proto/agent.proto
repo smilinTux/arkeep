@@ -98,6 +98,12 @@ service AgentService {
   // calls this RPC when the listing succeeded, so the server can never mistake
   // "could not list" for "the repository is empty".
   rpc ReportSnapshotReconcile(SnapshotReconcileReport) returns (SnapshotReconcileResponse);
+
+  // ReportDestinationProbe is called by the agent in response to a
+  // JOB_TYPE_PROBE_DESTINATION assignment with what the destination's
+  // credentials could do. The server correlates the response to the waiting
+  // REST request via the correlation_id.
+  rpc ReportDestinationProbe(DestinationProbeReport) returns (DestinationProbeResponse);
 }
 
 // ─── Register ────────────────────────────────────────────────────────────────
@@ -256,6 +262,13 @@ enum JobType {
   // maintenance agent while the destination is in maintenance. An agent that
   // does not know this type rejects it as unsupported.
   JOB_TYPE_REPAIR = 10;
+  // JOB_TYPE_PROBE_DESTINATION is a synthetic, non-persisted job type used to
+  // test what a destination's credentials can do: reach it, list, read, write
+  // and delete a probe object under a reserved prefix, and report versioning
+  // and Object Lock where the backend shows them. The job_id carries a
+  // correlation_id; the agent responds via ReportDestinationProbe. An agent
+  // that does not know this type reports the job as failed.
+  JOB_TYPE_PROBE_DESTINATION = 11;
 }
 
 // ─── ReportJobStatus ─────────────────────────────────────────────────────────
@@ -590,4 +603,27 @@ message SnapshotReconcileReport {
 // the agent can surface the cleanup in the job log the user reads in the GUI.
 message SnapshotReconcileResponse {
   int64 deleted = 1;
+}
+
+// ─── ReportDestinationProbe ──────────────────────────────────────────────────
+
+// DestinationProbeReport is sent by the agent in response to a
+// JOB_TYPE_PROBE_DESTINATION assignment. The correlation_id echoes the job_id
+// so the server can match this response to the waiting REST request.
+message DestinationProbeReport {
+  // agent_id identifies the reporting agent.
+  string agent_id       = 1;
+  // correlation_id echoes the job_id from the JobAssignment.
+  string correlation_id = 2;
+  // result is the JSON encoding of shared/probe.Result: new checks then need
+  // no change to this message.
+  bytes result          = 3;
+  // error is set when the probe could not run at all (bad payload, no rclone
+  // binary). Failed checks are reported inside result instead.
+  string error          = 4;
+}
+
+// DestinationProbeResponse acknowledges receipt of the probe report.
+message DestinationProbeResponse {
+  bool ok = 1;
 }
