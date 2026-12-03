@@ -1353,6 +1353,7 @@ const en = {
     growthTitle: 'Repository size',
     growingPerDay: 'Growing {size} per day',
     shrinkingPerDay: 'Shrinking {size} per day',
+    oneSample: 'Measured once so far, at {size}. The chart fills in as backups run.',
     noHistory: 'No size measured yet.',
     projection: 'Projected size',
     inDays: 'In {n} days',

@@ -129,6 +129,12 @@ describe('DestinationSpaceSection', () => {
         expect(wrapper.text()).toContain('Could not load the storage figures.')
     })
 
+    it('says so instead of drawing a chart from one measurement', async () => {
+        api.mockResolvedValue(space({ size_history: [{ at: '2026-12-03T02:00:00Z', size_bytes: 4 * GB }], growth: null }))
+        const { wrapper } = await mountSection()
+        expect(wrapper.find('[data-testid="space-one-sample"]').text()).toBe('Measured once so far, at 4 GB. The chart fills in as backups run.')
+    })
+
     it('shows an unmeasured repository without numbers', async () => {
         api.mockResolvedValue(space({ stored_bytes: 0, stored_updated_at: '', dedup_ratio: 0, size_history: [], growth: null }))
         const { wrapper } = await mountSection()

@@ -1313,6 +1313,7 @@ const zhCN: MessageSchema = {
     growthTitle: '仓库大小',
     growingPerDay: '每天增长 {size}',
     shrinkingPerDay: '每天减少 {size}',
+    oneSample: '目前只测量了一次，大小为 {size}。图表会随着备份逐步填充。',
     noHistory: '尚未测量大小。',
     projection: '预计大小',
     inDays: '{n} 天后',

@@ -108,9 +108,13 @@ const addedInWindow = computed(() => data.value?.added_by_day.reduce((s, d) => s
                             </span>
                         </p>
                     </div>
-                    <SpaceGrowthChart v-if="data.size_history.length || data.stored_bytes" :history="data.size_history"
+                    <SpaceGrowthChart v-if="data.size_history.length > 1 || (data.growth && data.stored_bytes)" :history="data.size_history"
                         :current="data.stored_bytes" :growth="data.growth" :horizon-days="30" />
-                    <p v-else class="py-8 text-center text-sm text-muted-foreground">{{ t('space.noHistory') }}</p>
+                    <p v-else-if="data.stored_updated_at" class="rounded-md bg-muted/50 px-4 py-8 text-center text-sm text-muted-foreground"
+                        data-testid="space-one-sample">
+                        {{ t('space.oneSample', { size: formatBytes(data.stored_bytes) }) }}
+                    </p>
+                    <p v-else class="rounded-md bg-muted/50 px-4 py-8 text-center text-sm text-muted-foreground">{{ t('space.noHistory') }}</p>
                 </div>
                 <div class="flex flex-col gap-3 lg:col-span-2">
                     <h3 class="text-sm font-medium">{{ t('space.projection') }}</h3>
