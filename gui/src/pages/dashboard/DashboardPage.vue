@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
-import { VisXYContainer, VisGroupedBar, VisAxis, VisArea } from '@unovis/vue'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
     Table,
@@ -21,33 +20,15 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job } from '@/types'
-import {
-    ChartContainer,
-    ChartCrosshair,
-    ChartTooltip,
-    ChartTooltipContent,
-    componentToString,
-    type ChartConfig,
-} from '@/components/ui/chart'
 import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
-import { formatBytes, formatElapsed, formatShortDate } from '@/lib/format'
+import { formatBytes, formatElapsed } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import ActivityCharts from '@/components/dashboard/ActivityCharts.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
 // ---------------------------------------------------------------------------
-
-interface DayJobActivity {
-    date: string        // "YYYY-MM-DD"
-    succeeded: number
-    failed: number
-}
-
-interface DaySizeActivity {
-    date: string        // "YYYY-MM-DD"
-    size_bytes: number
-}
 
 interface DashboardData {
     agents_total: number
@@ -63,8 +44,8 @@ interface DashboardData {
     // many of them failed their most recent check.
     checks_enabled: number
     checks_failed: number
-    job_activity: DayJobActivity[]   // 7 entries, index 0 = oldest
-    size_activity: DaySizeActivity[] // 7 entries, index 0 = oldest
+    // job_activity and size_activity (7 days) are not read here: the charts
+    // fetch their own range (components/dashboard/ActivityCharts.vue).
 }
 
 // ---------------------------------------------------------------------------
@@ -77,81 +58,7 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
-
-// ---------------------------------------------------------------------------
-// Chart configuration — colours come from the design-system CSS variables.
-// ---------------------------------------------------------------------------
-
-// Labels are getters so the legend and tooltips follow a language change.
-const jobsChartConfig = {
-    succeeded: { get label() { return t('dashboard.chartSucceeded') }, color: 'var(--chart-2)' },
-    failed: { get label() { return t('dashboard.chartFailed') }, color: 'var(--chart-5)' },
-} satisfies ChartConfig
-
-const sizeChartConfig = {
-    size: { get label() { return t('dashboard.chartBackedUp') }, color: 'var(--chart-1)' }, // brand primary; unit shown in the card title
-} satisfies ChartConfig
-
-// ---------------------------------------------------------------------------
-// Chart helpers
-// ---------------------------------------------------------------------------
-
-
-const jobsData = computed(() =>
-    data.value?.job_activity.map(d => ({
-        date: formatShortDate(d.date),
-        succeeded: d.succeeded,
-        failed: d.failed,
-    })) ?? []
-)
-
-// Pick a single unit for the whole size chart based on the largest day, so small
-// backups (e.g. a few MB) are still visible instead of rounding to 0.00 GB.
-const sizeUnit = computed(() => {
-    const max = Math.max(0, ...(data.value?.size_activity.map(d => d.size_bytes) ?? [0]))
-    const k = 1024
-    const units = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = max > 0 ? Math.min(units.length - 1, Math.floor(Math.log(max) / Math.log(k))) : 0
-    return { divisor: Math.pow(k, i), label: units[i] }
-})
-
-const sizeData = computed(() =>
-    data.value?.size_activity.map(d => ({
-        date: formatShortDate(d.date),
-        size: parseFloat((d.size_bytes / sizeUnit.value.divisor).toFixed(2)),
-    })) ?? []
-)
-
-// Accessible aria-labels summarising each chart for screen readers.
-const jobsChartAriaLabel = computed(() => {
-    if (!data.value) return t('dashboard.jobsChartLoading')
-    const total = data.value.job_activity.reduce((s, d) => s + d.succeeded + d.failed, 0)
-    const failed = data.value.job_activity.reduce((s, d) => s + d.failed, 0)
-    return t('dashboard.jobsChartSummary', { total, failed })
-})
-
-const sizeChartAriaLabel = computed(() => {
-    if (!data.value) return t('dashboard.sizeChartLoading')
-    const totalBytes = data.value.size_activity.reduce((s, d) => s + d.size_bytes, 0)
-    return t('dashboard.sizeChartSummary', { size: formatBytes(totalBytes) })
-})
-
-// componentToString must be called during setup (it calls useId internally).
-const jobsTooltip = componentToString(jobsChartConfig, ChartTooltipContent, {
-    config: jobsChartConfig,
-    labelFormatter: (x: number | Date) => jobsData.value[x as number]?.date ?? '',
-})
-
-const sizeTooltip = componentToString(sizeChartConfig, ChartTooltipContent, {
-    config: sizeChartConfig,
-    labelFormatter: (x: number | Date) => sizeData.value[x as number]?.date ?? '',
-})
-
-// ---------------------------------------------------------------------------
-// Table helpers — imported from @/lib/jobUtils
-// ---------------------------------------------------------------------------
-
-
+const activityCharts = useTemplateRef<InstanceType<typeof ActivityCharts>>('activityCharts')
 
 // ---------------------------------------------------------------------------
 // Data fetching — dashboard aggregates + last 5 jobs in parallel
@@ -163,6 +70,8 @@ const beginRequest = requestOrder()
 
 async function fetchAll({ quiet = false }: FetchOptions = {}) {
     const request = beginRequest()
+    // The activity charts load their own range alongside.
+    void activityCharts.value?.refresh({ quiet })
     if (!quiet) {
         loading.value = true
         error.value = null
@@ -319,61 +228,8 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
 
         </div>
 
-        <!-- ── Charts ─────────────────────────────────────────────────────────── -->
-        <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-
-            <!-- Jobs activity -->
-            <Card>
-                <CardHeader>
-                    <CardTitle class="text-sm font-medium">{{ t('dashboard.jobsLast7Days') }}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <Skeleton v-if="loading" class="h-44 w-full" />
-                    <div v-else class="h-44" role="img" :aria-label="jobsChartAriaLabel">
-                        <ChartContainer :config="jobsChartConfig" :cursor="true">
-                            <VisXYContainer :data="jobsData">
-                                <VisGroupedBar :x="(_d: any, i: number) => i"
-                                    :y="[(d: any) => d.succeeded, (d: any) => d.failed]"
-                                    :color="(_d: any, i: number) => i === 0 ? 'var(--color-succeeded)' : 'var(--color-failed)'"
-                                    :rounded-corners="4" :barMinHeight="0" />
-                                <VisAxis type="x"
-                                    :tick-values="jobsData.map((_: any, i: number) => i)"
-                                    :tick-format="(v: number) => jobsData[Math.round(v)]?.date ?? ''" />
-                                <VisAxis type="y" />
-                                <ChartTooltip />
-                                <ChartCrosshair :template="jobsTooltip"
-                                    :color="(_d: any, i: number) => i === 0 ? 'var(--color-succeeded)' : 'var(--color-failed)'" />
-                            </VisXYContainer>
-                        </ChartContainer>
-                    </div>
-                </CardContent>
-            </Card>
-
-            <!-- Size backed up -->
-            <Card>
-                <CardHeader>
-                    <CardTitle class="text-sm font-medium">{{ t('dashboard.sizeLast7Days', { unit: sizeUnit.label }) }}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <Skeleton v-if="loading" class="h-44 w-full" />
-                    <div v-else class="h-44" role="img" :aria-label="sizeChartAriaLabel">
-                        <ChartContainer :config="sizeChartConfig" :cursor="true">
-                            <VisXYContainer :data="sizeData">
-                                <VisArea :x="(_d: any, i: number) => i" :y="(d: any) => d.size"
-                                    color="var(--color-size)" :opacity="0.3" :line="true" />
-                                <VisAxis type="x"
-                                    :tick-values="sizeData.map((_: any, i: number) => i)"
-                                    :tick-format="(v: number) => sizeData[Math.round(v)]?.date ?? ''" />
-                                <VisAxis type="y" />
-                                <ChartTooltip />
-                                <ChartCrosshair :template="sizeTooltip" color="var(--color-primary)" />
-                            </VisXYContainer>
-                        </ChartContainer>
-                    </div>
-                </CardContent>
-            </Card>
-
-        </div>
+        <!-- ── Activity charts ─────────────────────────────────────────────────── -->
+        <ActivityCharts ref="activityCharts" />
 
         <!-- ── Recent jobs ────────────────────────────────────────────────────── -->
         <Card>

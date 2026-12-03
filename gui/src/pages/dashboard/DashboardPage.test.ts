@@ -16,7 +16,10 @@ vi.mock('@/services/api', () => ({
 // components are all named "index"): the module is replaced.
 vi.mock('@unovis/vue', () => {
   const chart = { render: () => null }
-  return { VisXYContainer: chart, VisArea: chart, VisAxis: chart, VisGroupedBar: chart }
+  return {
+    VisXYContainer: chart, VisAxis: chart, VisStackedBar: chart, VisLine: chart,
+    VisScatter: chart, VisPlotline: chart, VisCrosshair: chart, VisTooltip: chart,
+  }
 })
 // The live refresh is captured: tests run it by hand, as a change event would.
 vi.mock('@/composables/useLiveRefresh', () => ({
@@ -26,6 +29,7 @@ vi.mock('@/composables/useLiveRefresh', () => ({
 }))
 
 const days = Array.from({ length: 7 }, (_, i) => ({ date: `2026-01-0${i + 1}`, succeeded: 0, failed: 0, size_bytes: 0 }))
+const activity = { data: { days: 14, job_activity: [...days, ...days], size_activity: [...days, ...days] } }
 const dashboard = {
   data: {
     agents_total: 1, agents_online: 1, policies_total: 1, policies_active: 1,
@@ -44,16 +48,24 @@ function recentJobs(name: string) {
   }
 }
 
-// answer makes the API answer the dashboard at once and the recent jobs with
-// jobs, a value or a promise.
+// answer makes the API answer the next dashboard refresh: the activity
+// charts and the dashboard at once, the recent jobs with jobs, a value or a
+// promise.
+const pending: unknown[] = []
 function answer(jobs: unknown) {
-  api.mockImplementationOnce(async () => dashboard)
-  api.mockImplementationOnce(() => jobs)
+  pending.push(jobs)
+}
+function route(url: string) {
+  if (url.startsWith('/api/v1/dashboard/activity')) return Promise.resolve(activity)
+  if (url === '/api/v1/dashboard') return Promise.resolve(dashboard)
+  return pending.shift()
 }
 
 describe('DashboardPage', () => {
   beforeEach(() => {
     api.mockReset()
+    api.mockImplementation(route)
+    pending.length = 0
     live.refresh = null
   })
 
@@ -74,5 +86,11 @@ describe('DashboardPage', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('latest')
     expect(wrapper.text()).not.toContain('stale')
+  })
+
+  it('loads the activity charts with the page, for twice the range they show', async () => {
+    answer(recentJobs('first'))
+    await mountPage(DashboardPage, { path: '/' })
+    expect(api).toHaveBeenCalledWith('/api/v1/dashboard/activity?days=14')
   })
 })

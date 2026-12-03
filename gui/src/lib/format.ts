@@ -171,3 +171,9 @@ export function formatCount(n: number | null | undefined): string {
     if (n === null || n === undefined || !Number.isFinite(n)) return EMPTY_VALUE
     return numberFormat().format(n)
 }
+
+/** A share from 0 to 1 as a percentage, "94%", or "94.3%" with digits: 1. */
+export function formatPercent(ratio: number | null | undefined, { digits = 0 }: { digits?: number } = {}): string {
+    if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return EMPTY_VALUE
+    return numberFormat({ style: 'percent', maximumFractionDigits: digits }).format(ratio)
+}

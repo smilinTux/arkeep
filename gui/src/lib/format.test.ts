@@ -8,6 +8,7 @@ import {
   formatDateTime,
   formatDuration,
   formatElapsed,
+  formatPercent,
   formatRate,
   formatRelative,
   formatShortDate,
@@ -97,5 +98,12 @@ describe('sizes and counts', () => {
     expect(formatCount(12345)).toBe('12,345')
     expect(formatBytes(1234.5 * 1024 ** 2)).toBe('1.2 GB')
     expect(formatCount(null)).toBe(EMPTY_VALUE)
+  })
+
+  it('writes a share as a percentage', () => {
+    expect(formatPercent(0.9)).toBe('90%')
+    expect(formatPercent(0.9431, { digits: 1 })).toBe('94.3%')
+    expect(formatPercent(1, { digits: 1 })).toBe('100%')
+    expect(formatPercent(null)).toBe(EMPTY_VALUE)
   })
 })
