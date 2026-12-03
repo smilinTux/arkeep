@@ -41,6 +41,26 @@ func TestBuildRepositoryForgetArgs(t *testing.T) {
 				"--host", "a", "--keep-monthly", "6"},
 		},
 		{
+			name:   "a separate prune schedule: forget only",
+			policy: RetentionPolicy{Daily: 7, Prune: retention.Prune{Separate: true, MaxUnused: "10%"}},
+			sweep:  retention.RepositorySweep{GroupBy: retention.GroupByHostPaths},
+			want: []string{"forget", "--json", "--group-by", "host,paths", "--cleanup-cache",
+				"--keep-daily", "7"},
+		},
+		{
+			name:   "prune with max unused and keep options",
+			policy: RetentionPolicy{Options: retention.Options{Within: "30d", KeepTags: []string{"keep"}}, Prune: retention.Prune{MaxUnused: "5%"}},
+			sweep:  retention.RepositorySweep{GroupBy: retention.GroupByHostPaths},
+			want: []string{"forget", "--json", "--group-by", "host,paths", "--prune", "--cleanup-cache", "--max-unused", "5%",
+				"--keep-within", "30d", "--keep-tag", "keep"},
+		},
+		{
+			name:    "invalid keep option",
+			policy:  RetentionPolicy{Last: 1, Options: retention.Options{Within: "--forever"}},
+			sweep:   retention.RepositorySweep{GroupBy: retention.GroupByHostPaths},
+			wantErr: "restic:",
+		},
+		{
 			name:    "no keep rule",
 			sweep:   retention.RepositorySweep{GroupBy: retention.GroupByHostPaths},
 			wantErr: "without a keep rule",

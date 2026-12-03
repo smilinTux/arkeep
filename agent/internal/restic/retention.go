@@ -62,12 +62,25 @@ func buildRepositoryForgetArgs(policy RetentionPolicy, sweep retention.Repositor
 	if err := sweep.Validate(); err != nil {
 		return nil, fmt.Errorf("restic: %w", err)
 	}
+	if err := policy.Options.Validate(); err != nil {
+		return nil, fmt.Errorf("restic: %w", err)
+	}
+	if err := policy.Prune.Validate(); err != nil {
+		return nil, fmt.Errorf("restic: %w", err)
+	}
 	args := []string{"forget", "--json", "--group-by", sweep.GroupBy}
 	if dryRun {
 		args = append(args, "--dry-run", "--no-lock")
 	} else {
-		// See buildForgetArgs for --cleanup-cache.
-		args = append(args, "--prune", "--cleanup-cache")
+		// See buildForgetArgs for --cleanup-cache and for the prune settings:
+		// a destination with its own prune schedule forgets without --prune.
+		if !policy.Prune.Separate {
+			args = append(args, "--prune")
+		}
+		args = append(args, "--cleanup-cache")
+		if !policy.Prune.Separate && policy.Prune.MaxUnused != "" {
+			args = append(args, "--max-unused", policy.Prune.MaxUnused)
+		}
 	}
 	for _, host := range sweep.Hosts {
 		args = append(args, "--host", host)
