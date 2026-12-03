@@ -3,70 +3,29 @@
  * Used by JobsPage, JobDetailPage, and DashboardPage.
  */
 
+import type { Component } from 'vue'
 import {
     Ban,
-    CheckCircle,
+    CircleCheck,
+    CircleX,
     Clock,
     Hourglass,
-    Loader,
+    LoaderCircle,
     PlugZap,
     SkipForward,
-    XCircle,
 } from '@lucide/vue'
 import { i18n } from '@/i18n'
+import { jobStatus, type Status } from '@/lib/status'
 
 // ── Status helpers ────────────────────────────────────────────────────────────
 
-export function statusVariant(status: string): 'default' | 'secondary' | 'destructive' | 'outline' {
-    switch (status) {
-        case 'succeeded': return 'outline'
-        case 'running': return 'outline'
-        case 'failed': return 'destructive'
-        case 'pending': return 'outline'
-        case 'waiting': return 'outline'
-        case 'cancelled': return 'outline'
-        case 'interrupted': return 'outline'
-        case 'skipped': return 'outline'
-        default: return 'secondary'
-    }
-}
-
-export function statusClass(status: string): string {
-    switch (status) {
-        case 'succeeded': return 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/20'
-        case 'running': return 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20'
-        case 'pending': return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
-        // Violet: queued behind another operation on the same destination
-        // (issue #285) — it starts by itself, nothing is wrong.
-        case 'waiting': return 'bg-violet-500/10 text-violet-700 dark:text-violet-400 border-violet-500/20'
-        case 'cancelled': return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20'
-        // Amber rather than red: the backup was cut off, not broken, and it is
-        // normally picked up again when the agent reconnects.
-        case 'interrupted': return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
-        // Slate rather than red: a destination deferred because another
-        // backup/retention sweep was already in progress against the same
-        // repository (issue #130) — expected contention, not a failure.
-        case 'skipped': return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20'
-        default: return ''
-    }
-}
-
 /**
- * Solid dot colour for a job status, matching the hue of its chip
- * (statusClass) — used where a status is shown as a small dot rather than a
- * labelled chip, such as the run history on the policies list.
+ * Props for a StatusBadge showing a job status (or that of one destination,
+ * hook or tag of a job): the status colour from lib/status, the job's own
+ * label and icon, and a spinning icon while it runs.
  */
-export function statusDotClass(status: string): string {
-    switch (status) {
-        case 'succeeded': return 'bg-green-500'
-        case 'running': return 'bg-blue-500'
-        case 'pending': return 'bg-amber-500'
-        case 'waiting': return 'bg-violet-500'
-        case 'interrupted': return 'bg-amber-500'
-        case 'failed': return 'bg-destructive'
-        case 'cancelled': return 'bg-slate-400 dark:bg-slate-500'
-        default: return 'bg-muted-foreground'
-    }
+export function jobBadge(status: string): { status: Status; label: string; icon: Component; spin: boolean } {
+    return { status: jobStatus(status), label: statusLabel(status), icon: statusIcon(status), spin: status === 'running' }
 }
 
 export function statusLabel(status: string): string {
@@ -84,11 +43,11 @@ export function jobTypeLabel(type: string): string {
 }
 
 /** Returns the Lucide icon component for a given job status. */
-export function statusIcon(status: string) {
+export function statusIcon(status: string): Component {
     switch (status) {
-        case 'succeeded': return CheckCircle
-        case 'running': return Loader
-        case 'failed': return XCircle
+        case 'succeeded': return CircleCheck
+        case 'running': return LoaderCircle
+        case 'failed': return CircleX
         case 'cancelled': return Ban
         case 'interrupted': return PlugZap
         case 'skipped': return SkipForward
@@ -96,35 +55,6 @@ export function statusIcon(status: string) {
         case 'pending':
         default: return Clock
     }
-}
-
-// ── Date / duration formatters ────────────────────────────────────────────────
-
-/** Locale-formatted date+time string, or "—" if null. */
-export function formatDate(iso: string | null | undefined): string {
-    if (!iso) return '—'
-    return new Date(iso).toLocaleString(i18n.global.locale.value, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    })
-}
-
-/**
- * Human-readable elapsed time between two ISO timestamps.
- * If finishedAt is absent (job still running), calculates from startedAt to now.
- */
-export function formatDuration(startedAt: string | null | undefined, finishedAt: string | null | undefined): string {
-    if (!startedAt) return '—'
-    const end = finishedAt ? new Date(finishedAt).getTime() : Date.now()
-    const ms = end - new Date(startedAt).getTime()
-    if (ms < 0) return '—'
-    const s = Math.floor(ms / 1000)
-    const { t } = i18n.global
-    if (s < 60) return t('time.seconds', { n: s })
-    const m = Math.floor(s / 60)
-    if (m < 60) return t('time.minutesSeconds', { m, s: s % 60 })
-    const h = Math.floor(m / 60)
-    return t('time.hoursMinutes', { h, m: m % 60 })
 }
 
 /**
@@ -153,12 +83,4 @@ export function checkPhaseLabel(phase: string): string {
 export function checkPercent(done: number, total: number): number {
     if (total <= 0) return 0
     return Math.min((done / total) * 100, 100)
-}
-
-/** Human-readable byte size string. */
-export function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B'
-    const units = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
-    return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`
 }

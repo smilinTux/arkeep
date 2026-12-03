@@ -43,7 +43,7 @@ import {
 import { AlertTriangle, Eye, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, RetentionGroupBy, RetentionPreview, RetentionScopeRequest } from '@/types'
-import { formatDate } from '@/lib/jobUtils'
+import { formatDate } from '@/lib/format'
 import {
     buildEnableRequest,
     buildPreviewRequest,
@@ -181,9 +181,9 @@ function selectGroupBy(value: unknown) {
 </script>
 
 <template>
-    <div class="border rounded-md p-4 flex flex-col gap-4" data-testid="retention-scope-section">
+    <div class="flex flex-col gap-4 rounded-xl border bg-card px-4 py-4 text-card-foreground shadow-xs sm:px-5" data-testid="retention-scope-section">
         <div class="flex items-center justify-between gap-3">
-            <h2 class="text-sm font-semibold">{{ t('retentionScope.title') }}</h2>
+            <h2 class="text-base font-semibold">{{ t('retentionScope.title') }}</h2>
             <Badge variant="outline" data-testid="retention-scope-badge"
                 :class="repositoryScope ? 'border-amber-500/40 text-amber-600 dark:text-amber-400' : ''">
                 {{ repositoryScope ? t('retentionScope.badge.repository') : t('retentionScope.badge.policies') }}

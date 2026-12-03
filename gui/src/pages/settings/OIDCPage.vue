@@ -6,7 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { integerInRange } from '@/lib/validation'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
 import {
     Dialog,
@@ -278,9 +278,7 @@ onMounted(fetchOIDC)
             <div class="flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="font-medium truncate">{{ provider.name }}</span>
-                    <Badge :variant="provider.enabled ? 'default' : 'secondary'">
-                        {{ provider.enabled ? t('common.enabled') : t('common.disabled') }}
-                    </Badge>
+                    <StatusBadge v-if="!provider.enabled" status="idle" :label="t('common.disabled')" />
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                     <Button variant="ghost" size="icon" :aria-label="t('common.edit')" @click="openEditSheet(provider)">
@@ -307,7 +305,7 @@ onMounted(fetchOIDC)
                     <Button variant="outline" size="icon" class="size-8 shrink-0"
                         :aria-label="copiedId === provider.id ? t('settingsOidc.copied') : t('settingsOidc.copyCallback')"
                         @click="copyCallbackURL(provider.callback_url, provider.id)">
-                        <Check v-if="copiedId === provider.id" class="size-3.5 text-emerald-500" />
+                        <Check v-if="copiedId === provider.id" class="size-3.5 text-status-healthy" />
                         <ClipboardCopy v-else class="size-3.5" />
                     </Button>
                 </div>

@@ -37,6 +37,23 @@ function createBody() {
   return call?.[1]?.body as Record<string, unknown> | undefined
 }
 
+// openExclusions unfolds the exclusions of the Sources section and waits
+// until their fields are rendered.
+async function openExclusions(wrapper: Awaited<ReturnType<typeof openCreate>>) {
+  await wrapper.findAll('button').find((b) => b.text().startsWith('Exclusions'))!.trigger('click')
+  await vi.waitFor(() => {
+    if (!wrapper.find('#exclude-if-present').exists()) throw new Error('the exclusions are not rendered yet')
+  })
+}
+
+// openAdvanced unfolds the Advanced section.
+async function openAdvanced(wrapper: Awaited<ReturnType<typeof openCreate>>) {
+  await wrapper.find('#policy-section-advanced button[aria-expanded]').trigger('click')
+  await vi.waitFor(() => {
+    if (!wrapper.find('#limit-upload').exists()) throw new Error('the advanced options are not rendered yet')
+  })
+}
+
 describe('PolicySheet', () => {
   beforeEach(mockApi)
 
@@ -127,6 +144,7 @@ describe('PolicySheet', () => {
     it('sends the values set', async () => {
       const wrapper = await openCreate()
       await fillValid(wrapper)
+      await openExclusions(wrapper)
       await wrapper.find('#exclude-if-present').setValue('.nobackup\n# a comment\n\nCACHEDIR.TAG:Signature')
       await wrapper.find('#exclude-caches').trigger('click')
       await wrapper.find('#one-file-system').trigger('click')
@@ -140,6 +158,7 @@ describe('PolicySheet', () => {
     it('rejects an exclude-if-present entry without a file name', async () => {
       const wrapper = await openCreate()
       await fillValid(wrapper)
+      await openExclusions(wrapper)
       await wrapper.find('#exclude-if-present').setValue(':Signature')
       await submitForm(wrapper)
 
@@ -157,6 +176,7 @@ describe('PolicySheet', () => {
 
     it('rejects a custom limit out of range', async () => {
       const wrapper = await openCreate()
+      await openAdvanced(wrapper)
       await setStaleMode(wrapper, 'custom')
       await wrapper.find('#policy-stale-hours').setValue('9000')
       await submitForm(wrapper)
@@ -167,6 +187,7 @@ describe('PolicySheet', () => {
 
     it('ignores the hours of an alert that is off', async () => {
       const wrapper = await openCreate()
+      await openAdvanced(wrapper)
       await setStaleMode(wrapper, 'custom')
       await wrapper.find('#policy-stale-hours').setValue('')
       await setStaleMode(wrapper, 'off')
@@ -214,13 +235,12 @@ describe('PolicySheet', () => {
   })
 
   describe('hook timeout', () => {
-    // enablePreHook opens the hooks section and switches the pre-backup hook
-    // on, as an admin does. The section's content is mounted a few ticks after
-    // the click (reka-ui's Presence waits a tick in a watcher, then renders):
-    // the switch is waited for, not looked up once.
+    // enablePreHook opens the advanced options and switches the pre-backup
+    // hook on, as an admin does. The switch is waited for, not looked up once,
+    // so the test does not depend on when the section's content mounts.
     async function enablePreHook(wrapper: Awaited<ReturnType<typeof openCreate>>) {
       useAuthStore().user = { role: 'admin' } as User
-      await wrapper.findAll('button').find((b) => b.text().startsWith('Hooks'))!.trigger('click')
+      await wrapper.find('#policy-section-advanced button[aria-expanded]').trigger('click')
       const preHook = await vi.waitFor(() => {
         const found = wrapper.findAllComponents({ name: 'Switch' })
           .find((s) => s.element.parentElement?.textContent?.includes('Pre-backup'))
@@ -286,6 +306,7 @@ describe('PolicySheet', () => {
     it('sends the limits in KiB/s', async () => {
       const wrapper = await openCreate()
       await fillValid(wrapper)
+      await openAdvanced(wrapper)
       await wrapper.find('#limit-upload').setValue('512')
       await wrapper.find('#limit-download').setValue('10')
       await setUnit(wrapper, 'limit-download-unit', 'MiB')
@@ -302,6 +323,7 @@ describe('PolicySheet', () => {
     ])('rejects a limit that is %s', async (_, value, unit, message) => {
       const wrapper = await openCreate()
       await fillValid(wrapper)
+      await openAdvanced(wrapper)
       await wrapper.find('#limit-upload').setValue(value)
       await setUnit(wrapper, 'limit-upload-unit', unit)
       await submitForm(wrapper)
@@ -330,11 +352,72 @@ describe('PolicySheet', () => {
         stubs: { AsyncCombobox: true },
       })
       await flushPromises()
+      await openAdvanced(wrapper)
 
       expect((wrapper.find('#limit-upload').element as HTMLInputElement).value).toBe('1536')
       expect(wrapper.find('#limit-upload-unit').text()).toContain('KiB/s')
       expect((wrapper.find('#limit-download').element as HTMLInputElement).value).toBe('10')
       expect(wrapper.find('#limit-download-unit').text()).toContain('MiB/s')
+    })
+  })
+
+  describe('sections', () => {
+    it('names the sections that need attention after a failed save', async () => {
+      const wrapper = await openCreate()
+      expect(wrapper.find('[data-testid="form-error-summary"]').exists()).toBe(false)
+
+      await submitForm(wrapper)
+
+      const summary = wrapper.find('[data-testid="form-error-summary"]')
+      expect(summary.findAll('button').map((b) => b.text())).toEqual(['General', 'Sources', 'Destinations', 'Password'])
+      expect(wrapper.find('[data-testid="section-link-policy-section-schedule"]').text()).not.toContain('has errors')
+      expect(wrapper.find('[data-testid="section-link-policy-section-sources"]').text()).toContain('has errors')
+    })
+
+    it('leaves the repository password out of an edit', async () => {
+      const { wrapper } = await mountPage(PolicySheet, {
+        props: { open: true, policy: { id: 'p1', name: 'Nightly', agent_id: 'a1', agent_name: 'web-01', schedule: '0 2 * * *', sources: '[]', enabled: true } },
+        stubs: { AsyncCombobox: true },
+      })
+      const links = wrapper.findAll('[data-testid^="section-link-"]').map((l) => l.text())
+      expect(links).toEqual(['General', 'Sources', 'Schedule', 'Destinations', 'Advanced'])
+      expect(wrapper.find('#repo_password').exists()).toBe(false)
+    })
+
+    it('keeps the advanced options closed and says what they hold', async () => {
+      const wrapper = await openCreate()
+      expect(wrapper.find('#policy-healthcheck-url').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="section-summary"]').text()).toBe('Using the defaults')
+    })
+
+    it('opens the advanced options when a field inside fails', async () => {
+      const wrapper = await openCreate()
+      useAuthStore().user = { role: 'admin' } as User
+      const advanced = wrapper.find('#policy-section-advanced button[aria-expanded]')
+      await advanced.trigger('click')
+      await wrapper.find('#policy-healthcheck-url').setValue('not a url')
+      await advanced.trigger('click')
+      expect(wrapper.find('#policy-healthcheck-url').exists()).toBe(false)
+
+      await submitForm(wrapper)
+
+      expect(wrapper.find('#policy-healthcheck-url').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="form-error-summary"]').text()).toContain('Advanced')
+    })
+
+    it('counts the exclude patterns while they are folded away', async () => {
+      const wrapper = await openCreate()
+      const excludes = wrapper.findAll('button').find((b) => b.text().startsWith('Exclusions'))!
+      expect(excludes.text()).toContain('Nothing excluded')
+      await excludes.trigger('click')
+      const area = await vi.waitFor(() => {
+        const found = wrapper.find('#exclude-patterns')
+        if (!found.exists()) throw new Error('the exclude patterns are not rendered yet')
+        return found
+      })
+      await area.setValue('*.log\n# a comment\n**/.cache')
+      await excludes.trigger('click')
+      await vi.waitFor(() => expect(excludes.text()).toContain('2 patterns'))
     })
   })
 })

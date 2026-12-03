@@ -13,18 +13,21 @@ vi.mock('@/services/api', () => ({
 
 // mountWithSources mounts the page as a read-only user for a policy with the
 // given sources JSON, as the API returns it to that role.
-async function mountWithSources(sources: string) {
+async function mountWithSources(sources: string, path = '/policies/p1', extra: Partial<Policy> = {}) {
   const policy = {
     id: 'p1', name: 'db-backup', agent_id: 'a1', agent_name: 'host', schedule: '0 3 * * *', enabled: true,
     sources, hook_pre_backup: '', hook_post_backup: '', exclude_patterns: '[]', healthcheck_url: '',
-    destinations: [], created_at: '2026-10-01T00:00:00Z',
+    destinations: [], created_at: '2026-10-01T00:00:00Z', ...extra,
   } as unknown as Policy
-  vi.mocked(api).mockImplementation(async (url: string) =>
-    url.includes('/jobs') ? { data: { items: [], total: 0 } } : { data: policy })
+  vi.mocked(api).mockImplementation(async (url: string) => {
+    if (url.includes('/jobs')) return { data: { items: [], total: 0 } }
+    if (url.includes('/snapshots')) return { data: { items: [], total: 3 } }
+    return { data: policy }
+  })
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role: 'user' } as User
-  const { wrapper } = await mountPage(PolicyDetailPage, { pinia, stubs: { PolicySheet: true, RouterLink: true } })
+  const { wrapper } = await mountPage(PolicyDetailPage, { pinia, path, stubs: { PolicySheet: true, RouterLink: true } })
   return wrapper
 }
 
@@ -34,5 +37,45 @@ describe('PolicyDetailPage', () => {
     expect(wrapper.find('[data-testid="command-hidden"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('app-db')
     expect(wrapper.text()).toContain('/data')
+  })
+
+  it('opens on the Overview with the snapshot count in the tab bar', async () => {
+    const wrapper = await mountWithSources('[]')
+    expect(wrapper.find('[data-testid="policy-summary"]').text()).toContain('Never run')
+    expect(wrapper.find('[data-testid="tab-snapshots"]').text()).toContain('3')
+  })
+
+  it('lists destinations in priority order, linked to their pages', async () => {
+    const wrapper = await mountWithSources('[]', '/policies/p1', {
+      destinations: [
+        { destination_id: 'd2', destination_name: 'Offsite', priority: 2 },
+        { destination_id: 'd1', destination_name: 'NAS', priority: 1 },
+      ],
+    } as Partial<Policy>)
+    const links = wrapper.findAllComponents({ name: 'RouterLink' })
+      .map((l) => l.props('to') as { name: string; params: { id: string } })
+      .filter((to) => to.name === 'destination-detail')
+    expect(links.map((to) => to.params.id)).toEqual(['d1', 'd2'])
+  })
+
+  it('shows exclude patterns and hook names, never hook commands, on the Settings tab', async () => {
+    const wrapper = await mountWithSources('[]', '/policies/p1?tab=settings', {
+      exclude_patterns: '["*.tmp",".cache"]',
+      hook_pre_backup: '{"name":"stop-db","command":"secret-command","args":[],"timeout_secs":30}',
+    })
+    expect(wrapper.find('[data-testid="policy-excludes"]').text()).toContain('*.tmp')
+    expect(wrapper.text()).toContain('stop-db')
+    expect(wrapper.text()).not.toContain('secret-command')
+  })
+
+  it('shows the exclude markers, bandwidth limits and overdue alert on the Settings tab', async () => {
+    const wrapper = await mountWithSources('[]', '/policies/p1?tab=settings', {
+      exclude_if_present: '[".nobackup"]', exclude_caches: true, one_file_system: false,
+      limit_upload_kib: 10240, limit_download_kib: 0, stale_after_hours: -1, stale_limit_hours: 48,
+    })
+    expect(wrapper.find('[data-testid="policy-exclude-markers"]').text()).toContain('.nobackup')
+    expect(wrapper.find('[data-testid="policy-upload-limit"]').text()).toContain('10 MiB/s')
+    expect(wrapper.text()).toContain('Unlimited')
+    expect(wrapper.find('[data-testid="policy-overdue"]').text()).toContain('Automatic, after 48 hours')
   })
 })

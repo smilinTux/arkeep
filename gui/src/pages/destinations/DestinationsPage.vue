@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -44,7 +45,8 @@ import {
   Network,
   Cloud,
 } from '@lucide/vue'
-import { formatDate } from '@/lib/jobUtils'
+import { EMPTY_VALUE, formatBytes, formatDateTime } from '@/lib/format'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
@@ -68,7 +70,7 @@ interface DestinationListResponse {
 
 const router = useRouter()
 const authStore = useAuthStore()
-const { t, te, locale } = useI18n()
+const { t, te } = useI18n()
 
 const destinations = ref<Destination[]>([])
 const total = ref(0)
@@ -125,13 +127,7 @@ function typeLabel(type: string): string {
   return te(key) ? t(key) : type
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '—'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
-}
+
 
 // A new sort starts again from the first page.
 watch(sortParams, () => {
@@ -342,9 +338,8 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                   </Badge>
                   <!-- Retention badges (issue #130) — priority: needs review
                        > append-only > no retention configured. -->
-                  <Badge v-if="dest.retention_needs_review" variant="destructive" class="text-xs font-normal">
-                    {{ t('destinations.retentionNeedsReview') }}
-                  </Badge>
+                  <StatusBadge v-if="dest.retention_needs_review" status="warning" class="font-normal"
+                    :label="t('destinations.retentionNeedsReview')" />
                   <Badge v-else-if="dest.append_only" variant="outline" class="text-xs font-normal">
                     {{ t('destinations.appendOnly') }}
                   </Badge>
@@ -352,9 +347,8 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                     {{ t('destinations.noRetention') }}
                   </Badge>
                   <!-- Most recent integrity check failed (issue #307). -->
-                  <Badge v-if="dest.last_check_status === 'failed'" variant="destructive" class="text-xs font-normal">
-                    {{ t('destinations.integrityCheckFailed') }}
-                  </Badge>
+                  <StatusBadge v-if="dest.last_check_status === 'failed'" status="failing" class="font-normal"
+                    :label="t('destinations.integrityCheckFailed')" />
                 </div>
               </TableCell>
               <TableCell>
@@ -365,14 +359,12 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
               </TableCell>
               <TableCell>
                 <div class="flex items-center gap-2">
-                  <Badge :variant="dest.enabled ? 'default' : 'secondary'">
-                    {{ dest.enabled ? t('common.enabled') : t('common.disabled') }}
-                  </Badge>
+                  <StatusBadge v-if="!dest.enabled" status="idle" :label="t('common.disabled')" />
                   <!-- Destination locks: the jobs holding the repository; links
                        to the oldest one (issues #290, #319). -->
                   <RouterLink v-if="dest.locks.length" :to="{ name: 'job-detail', params: { id: dest.locks[0].job_id } }"
                     :title="t('destinations.inUseSince', {
-                      since: formatDate(dest.locks[0].since),
+                      since: formatDateTime(dest.locks[0].since),
                       explanation: lockExplanation(dest.locks),
                     })"
                     @click.stop>
@@ -381,10 +373,10 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                 </div>
               </TableCell>
               <TableCell class="text-sm tabular-nums" :class="dest.repo_size_bytes > 0 ? '' : 'text-muted-foreground'">
-                {{ formatBytes(dest.repo_size_bytes) }}
+                {{ dest.repo_size_bytes ? formatBytes(dest.repo_size_bytes) : EMPTY_VALUE }}
               </TableCell>
               <TableCell class="text-sm text-muted-foreground">
-                {{ new Date(dest.created_at).toLocaleDateString(locale) }}
+                <TimeAgo :value="dest.created_at" />
               </TableCell>
 
               <!-- Actions dropdown -->

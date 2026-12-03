@@ -49,6 +49,9 @@ export const JobType = {
   // Repair: one restic repair command run under the destination's
   // maintenance mode (ADR 0026).
   Repair: 'repair',
+  // Prune: a destination's own restic prune, on the prune schedule of its
+  // retention options (server prunescheduler).
+  Prune: 'prune',
 } as const
 export type JobType = (typeof JobType)[keyof typeof JobType]
 

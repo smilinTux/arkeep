@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
 import { mountPage, submitForm } from '@/test/mount'
 import { api } from '@/services/api'
 import type { Destination } from '@/types'
@@ -23,7 +24,7 @@ async function openSheet(destination: Destination | null = null) {
 }
 
 // The toggles of a new destination, in template order.
-const TOGGLES = ['Append-only', 'Enable retention', 'Integrity check', 'Import existing repository'] as const
+const TOGGLES = ['Append-only', 'Enable retention', 'Pruned outside Arkeep', 'Integrity check', 'Import existing repository'] as const
 
 // toggle switches a toggle of a new destination on or off.
 async function toggle(wrapper: Wrapper, label: typeof TOGGLES[number], on: boolean) {
@@ -216,7 +217,8 @@ describe('DestinationSheet', () => {
       const wrapper = await newS3('minio')
       await wrapper.find('#s3-bucket').setValue('backups')
       await wrapper.find('#s3-endpoint').setValue('https://nas.example.com:9000')
-      await wrapper.find('[data-testid="s3-advanced-toggle"]').trigger('click')
+      await wrapper.find('[data-testid="s3-advanced"] button').trigger('click')
+      await flushPromises()
       await wrapper.find('#s3-storage-class').setValue('GLACIER')
       await wrapper.find('#s3-ca-cert').setValue('not a certificate')
       await submitForm(wrapper)
@@ -544,6 +546,60 @@ describe('DestinationSheet', () => {
     it('asks for the parts only in rolling mode', async () => {
       const wrapper = await openSheet()
       expect(wrapper.find('#check-rolling-parts').exists()).toBe(false)
+    })
+  })
+
+  describe('sections', () => {
+    it('names the sections that need attention after a failed save', async () => {
+      const wrapper = await openSheet()
+      await submitForm(wrapper)
+
+      const summary = wrapper.find('[data-testid="form-error-summary"]')
+      expect(summary.findAll('button').map((b) => b.text())).toEqual(['General', 'Connection', 'Agent'])
+    })
+
+    it('shows the maintenance agent only while retention or checks are on', async () => {
+      const wrapper = await openSheet()
+      await toggle(wrapper, 'Integrity check', false)
+      expect(wrapper.find('#destination-section-agent').exists()).toBe(false)
+
+      await toggle(wrapper, 'Enable retention', true)
+      expect(wrapper.find('#destination-section-agent').exists()).toBe(true)
+    })
+
+    it('folds the advanced S3 options away and still saves them', async () => {
+      const wrapper = await openSheet({
+        ...s3Destination,
+        config: JSON.stringify({
+          bucket: 'backups', endpoint: 's3.example.com', region: 'eu-west-1', prefix: 'web/',
+          provider: 'other', bucket_lookup: 'path', storage_class: '', list_objects_v1: 'false', ca_cert: '',
+        }),
+      } as unknown as Destination)
+      expect((wrapper.find('#s3-region').element as HTMLInputElement).value).toBe('eu-west-1')
+      expect((wrapper.find('#s3-prefix').element as HTMLInputElement).value).toBe('web/')
+      const more = wrapper.findAll('button').find((b) => b.text().startsWith('Advanced S3 options'))!
+      expect(more.attributes('aria-expanded')).toBe('true')
+
+      await more.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('#s3-bucket-lookup').exists()).toBe(false)
+      expect(more.text()).toContain('Bucket lookup')
+
+      await submitForm(wrapper)
+
+      expect(JSON.parse(savedBody()!.config as string)).toMatchObject({ region: 'eu-west-1', prefix: 'web/', bucket_lookup: 'path' })
+    })
+
+    it('offers the import as its own section on create only', async () => {
+      const wrapper = await openSheet()
+      expect(wrapper.find('#destination-section-import').exists()).toBe(true)
+      expect(wrapper.find('#import-password').exists()).toBe(false)
+
+      await toggle(wrapper, 'Import existing repository', true)
+      expect(wrapper.find('#import-password').exists()).toBe(true)
+
+      const edit = await openSheet(s3Destination)
+      expect(edit.find('#destination-section-import').exists()).toBe(false)
     })
   })
 })

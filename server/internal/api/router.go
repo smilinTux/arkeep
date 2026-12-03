@@ -330,12 +330,14 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 
 			// Jobs
 			r.Get("/jobs", jobHandler.List)
+			r.Get("/jobs/counts", jobHandler.Counts)
 			r.Get("/jobs/{id}", jobHandler.GetByID)
 			r.Get("/jobs/{id}/logs", jobHandler.GetLogs)
 			r.With(RequireRole("admin")).Post("/jobs/{id}/cancel", jobHandler.Cancel)
 
 			// Snapshots
 			r.Get("/snapshots", snapshotHandler.List)
+			r.Get("/snapshots/groups", snapshotHandler.Groups)
 			r.Get("/snapshots/{id}", snapshotHandler.GetByID)
 			r.With(RequireRole("admin")).Delete("/snapshots/{id}", snapshotHandler.Delete)
 			r.With(RequireRole("admin")).Post("/snapshots/{id}/restore", snapshotHandler.Restore)
