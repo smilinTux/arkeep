@@ -230,9 +230,9 @@ function selectAction(value: unknown) {
 </script>
 
 <template>
-    <div class="border rounded-md p-4 flex flex-col gap-4" data-testid="repair-section">
+    <div class="rounded-xl border bg-card px-5 py-4 shadow-xs flex flex-col gap-4" data-testid="repair-section">
         <div class="flex items-center justify-between gap-3">
-            <h2 class="text-sm font-semibold">{{ t('repair.title') }}</h2>
+            <h2 class="text-base font-semibold">{{ t('repair.title') }}</h2>
             <StatusBadge v-if="maintenance" status="warning"
                 :label="maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering')" />
         </div>

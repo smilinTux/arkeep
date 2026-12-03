@@ -1,16 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
 import {
     AlertDialog,
     AlertDialogAction,
@@ -27,30 +19,39 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
     ArrowLeft,
-    RefreshCw,
     PencilLine,
     Trash2,
     Play,
     Loader2,
-    CalendarClock,
-    AlertTriangle,
     RefreshCcw,
     ShieldCheck,
     DatabaseBackup,
+    LayoutDashboard,
+    Archive,
+    CalendarClock,
+    Settings2,
+    ListChecks,
 } from '@lucide/vue'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
+import PageTabsList from '@/components/shared/PageTabsList.vue'
+import type { PageTab } from '@/lib/pageTabs'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
-import { formatDateTime, formatBytes } from '@/lib/format'
+import type { Destination, Job, ApiResponse, Snapshot, SyncDestinationResponse } from '@/types'
+import { formatDateTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
-import { checkStatus } from '@/lib/status'
 import { summariseSync } from '@/lib/syncSummary'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
-import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
-import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
+import { useTabQuery } from '@/composables/useTabQuery'
+import { DESTINATION_TABS } from '@/components/destinations/tabs/tabs'
+import DestinationOverviewTab from '@/components/destinations/tabs/DestinationOverviewTab.vue'
+import ScopedSnapshotList from '@/components/snapshots/ScopedSnapshotList.vue'
+import DestinationRetentionTab from '@/components/destinations/tabs/DestinationRetentionTab.vue'
+import DestinationIntegrityTab from '@/components/destinations/tabs/DestinationIntegrityTab.vue'
+import DestinationSettingsTab from '@/components/destinations/tabs/DestinationSettingsTab.vue'
+import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -80,6 +81,21 @@ interface JobListResponse { items: Job[]; total: number }
 
 const jobs = ref<Job[]>([])
 const jobsLoading = ref(true)
+
+// ---------------------------------------------------------------------------
+// State: snapshot summary (the newest one and the count, for the Overview
+// tab and the Snapshots tab's count)
+// ---------------------------------------------------------------------------
+
+const latestSnapshot = ref<Snapshot | null>(null)
+const snapshotTotal = ref<number | null>(null)
+const snapshotsLoading = ref(true)
+
+// ---------------------------------------------------------------------------
+// Tabs: the open tab lives in the URL (?tab=retention)
+// ---------------------------------------------------------------------------
+
+const tab = useTabQuery(DESTINATION_TABS, 'overview')
 
 // ---------------------------------------------------------------------------
 // Edit / Delete / Trigger
@@ -145,9 +161,24 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
     }
 }
 
-// refreshAll reloads the destination and its latest jobs.
+async function fetchSnapshotSummary({ quiet = false }: FetchOptions = {}) {
+    if (!quiet) snapshotsLoading.value = true
+    try {
+        const res = await api<ApiResponse<{ items: Snapshot[]; total: number }>>(
+            `/api/v1/snapshots?destination_id=${destinationId}&limit=1&offset=0`
+        )
+        latestSnapshot.value = res.data.items[0] ?? null
+        snapshotTotal.value = res.data.total
+    } catch {
+        // Non-fatal: the summary shows no count
+    } finally {
+        if (!quiet) snapshotsLoading.value = false
+    }
+}
+
+// refreshAll reloads the destination, its latest jobs and its snapshot count.
 function refreshAll(options: FetchOptions = {}) {
-    return Promise.all([fetchDestination(options), fetchJobs(options)])
+    return Promise.all([fetchDestination(options), fetchJobs(options), fetchSnapshotSummary(options)])
 }
 
 // ---------------------------------------------------------------------------
@@ -245,19 +276,39 @@ function typeLabel(type: string): string {
     return te(key) ? t(key) : type
 }
 
-function checkModeLabel(d: Destination): string {
-    switch (d.check_mode) {
-        case 'structure': return t('destinationDetail.checkStructure')
-        case 'full': return t('destinationDetail.checkFull')
-        default: return t('destinationDetail.checkSubset', { percent: d.check_subset_percent })
-    }
-}
+const tabs = computed<PageTab[]>(() => {
+    const d = destination.value
+    return [
+        { value: 'overview', label: t('destinationTabs.tabs.overview'), icon: LayoutDashboard },
+        { value: 'snapshots', label: t('destinationTabs.tabs.snapshots'), icon: Archive, count: snapshotTotal.value },
+        {
+            value: 'retention', label: t('destinationTabs.tabs.retention'), icon: CalendarClock,
+            status: d?.retention_needs_review ? 'warning' : null,
+            statusLabel: t('destinations.retentionNeedsReview'),
+        },
+        {
+            value: 'integrity', label: t('destinationTabs.tabs.integrity'), icon: ShieldCheck,
+            status: d?.last_check_status === 'failed' ? 'failing'
+                : d?.check_enabled && !d.retention_agent_id ? 'warning' : null,
+            statusLabel: d?.last_check_status === 'failed' ? t('destinationTabs.health.checkFailed') : t('destinationTabs.health.noMaintenanceAgent'),
+        },
+        {
+            value: 'settings', label: t('destinationTabs.tabs.settings'), icon: Settings2,
+            status: d?.maintenance ? 'warning' : null,
+            statusLabel: t('destinationDetail.inMaintenance'),
+        },
+        { value: 'activity', label: t('destinationTabs.tabs.activity'), icon: ListChecks },
+    ]
+})
 
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
-onMounted(() => Promise.all([fetchDestination(), fetchJobs()]))
+onMounted(() => Promise.all([fetchDestination(), fetchJobs(), fetchSnapshotSummary()]))
+
+// Keep the snapshot count current as backups, syncs and retention change it.
+useLiveRefresh('snapshots', fetchSnapshotSummary)
 
 // Refresh the recent jobs in place when a job is created or changes on the
 // server.
@@ -363,214 +414,42 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             <AlertDescription>{{ syncMessage }}</AlertDescription>
         </Alert>
 
-        <!-- ── Info cards ──────────────────────────────────────────────────── -->
-        <div v-if="loading" class="grid grid-cols-2 gap-4 sm:grid-cols-3">
-            <div v-for="n in 3" :key="n" class="p-4 border rounded-md">
-                <Skeleton class="w-16 h-3 mb-2" />
-                <Skeleton class="w-24 h-4" />
+        <!-- ── Tabs (Overview, Snapshots, Retention, Integrity, Settings, Activity) ── -->
+        <div v-if="loading" class="flex flex-col gap-4">
+            <Skeleton class="h-10 w-full max-w-xl" />
+            <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <Skeleton v-for="n in 4" :key="n" class="h-24 rounded-lg" />
             </div>
         </div>
-        <div v-else-if="destination" class="grid grid-cols-2 gap-4 sm:grid-cols-3">
-            <div class="p-4 border rounded-md">
-                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('destinationDetail.repoSize') }}</p>
-                <p class="text-sm font-medium">{{ formatBytes(destination.repo_size_bytes) }}</p>
-            </div>
-            <div class="p-4 border rounded-md">
-                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('destinationDetail.retentionSchedule') }}</p>
-                <p class="text-sm font-mono font-medium" :title="destination.retention_schedule">
-                    {{ destination.append_only || !destination.retention_enabled ? '—' : (scheduleLabel(destination.retention_schedule) || t('destinationDetail.notScheduled')) }}
-                </p>
-            </div>
-            <div class="p-4 border rounded-md">
-                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('destinationDetail.created') }}</p>
-                <p class="text-sm font-medium">{{ formatDateTime(destination.created_at) }}</p>
-            </div>
-        </div>
+        <Tabs v-else-if="destination" v-model="tab" class="gap-6">
+            <PageTabsList :tabs="tabs" :label="t('destinationTabs.label')" />
 
-        <!-- ── Retention ───────────────────────────────────────────────────── -->
-        <div v-if="!loading && destination" class="border rounded-md p-4 flex flex-col gap-3">
-            <h2 class="text-sm font-semibold">{{ t('destinationDetail.retention') }}</h2>
-
-            <Alert v-if="destination.append_only">
-                <AlertDescription class="text-sm text-muted-foreground">
-                    {{ t('destinationDetail.appendOnlyWarning') }}
-                </AlertDescription>
-            </Alert>
-
-            <template v-else-if="destination.retention_needs_review">
-                <Alert variant="destructive">
-                    <AlertTriangle class="h-4 w-4" />
-                    <AlertDescription class="text-xs">
-                        {{ t('destinationDetail.needsReviewWarning') }}
-                    </AlertDescription>
-                </Alert>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" class="self-start" @click="editSheetOpen = true">
-                    <PencilLine class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.configureRetention') }}
-                </Button>
-            </template>
-
-            <template v-else-if="!destination.retention_enabled">
-                <p class="text-sm text-muted-foreground">{{ t('destinationDetail.retentionNotConfigured') }}</p>
-            </template>
-
-            <template v-else>
-                <div class="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs text-muted-foreground">{{ t('destinationDetail.retentionLast') }}</span>
-                        <span class="text-sm font-mono font-medium">{{ destination.retention_last }}</span>
-                    </div>
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs text-muted-foreground">{{ t('destinationDetail.retentionHourly') }}</span>
-                        <span class="text-sm font-mono font-medium">{{ destination.retention_hourly }}</span>
-                    </div>
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs text-muted-foreground">{{ t('destinationDetail.retentionDaily') }}</span>
-                        <span class="text-sm font-mono font-medium">{{ destination.retention_daily }}</span>
-                    </div>
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs text-muted-foreground">{{ t('destinationDetail.retentionWeekly') }}</span>
-                        <span class="text-sm font-mono font-medium">{{ destination.retention_weekly }}</span>
-                    </div>
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs text-muted-foreground">{{ t('destinationDetail.retentionMonthly') }}</span>
-                        <span class="text-sm font-mono font-medium">{{ destination.retention_monthly }}</span>
-                    </div>
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs text-muted-foreground">{{ t('destinationDetail.retentionYearly') }}</span>
-                        <span class="text-sm font-mono font-medium">{{ destination.retention_yearly }}</span>
-                    </div>
-                </div>
-                <p class="text-xs text-muted-foreground">
-                    <i18n-t keypath="destinationDetail.agent" scope="global">
-                        <template #name><span class="font-medium text-foreground">{{ destination.retention_agent_name || '—' }}</span></template>
-                    </i18n-t>
-                </p>
-            </template>
-        </div>
-        <div v-else-if="loading" class="border rounded-md p-4 flex flex-col gap-3">
-            <Skeleton class="w-24 h-4" />
-            <Skeleton class="w-full h-8" />
-        </div>
-
-        <!-- ── Integrity check (issue #307) ────────────────────────────────── -->
-        <div v-if="!loading && destination" class="border rounded-md p-4 flex flex-col gap-3">
-            <h2 class="text-sm font-semibold">{{ t('destinationDetail.integrityCheck') }}</h2>
-
-            <p v-if="!destination.check_enabled" class="text-sm text-muted-foreground">
-                {{ t('destinationDetail.checksDisabled') }}
-            </p>
-            <div v-else class="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
-                <div class="flex items-center justify-between">
-                    <span class="text-xs text-muted-foreground">{{ t('destinationDetail.depth') }}</span>
-                    <span class="text-sm font-medium">{{ checkModeLabel(destination) }}</span>
-                </div>
-                <div class="flex items-center justify-between">
-                    <span class="text-xs text-muted-foreground">{{ t('destinationDetail.schedule') }}</span>
-                    <span class="text-sm font-mono font-medium" :title="destination.check_schedule">{{ scheduleLabel(destination.check_schedule) || t('destinationDetail.notScheduled') }}</span>
-                </div>
-            </div>
-
-            <div class="flex items-center gap-2 text-sm">
-                <span class="text-xs text-muted-foreground">{{ t('destinationDetail.lastCheck') }}</span>
-                <template v-if="destination.last_check_status">
-                    <StatusBadge :status="checkStatus(destination.last_check_status)"
-                        :label="destination.last_check_status === 'succeeded' ? t('destinationDetail.passed') : t('destinationDetail.failed')" />
-                    <span class="text-muted-foreground">{{ formatDateTime(destination.last_check_at) }}</span>
-                    <RouterLink v-if="destination.last_check_job_id"
-                        :to="{ name: 'job-detail', params: { id: destination.last_check_job_id } }"
-                        class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
-                        {{ t('destinationDetail.viewJob') }}
-                    </RouterLink>
-                </template>
-                <span v-else class="text-muted-foreground">{{ t('destinationDetail.neverRun') }}</span>
-            </div>
-
-            <p v-if="destination.check_enabled && !destination.retention_agent_id" class="text-xs text-destructive">
-                {{ t('destinationDetail.noMaintenanceAgent') }}
-            </p>
-        </div>
-
-        <!-- ── Maintenance & repair (ADR 0026) ─────────────────────────────── -->
-        <DestinationRepairSection v-if="!loading && destination && authStore.isAdmin"
-            :destination="destination" @changed="onRepairChanged" />
-
-        <!-- ── Recent Jobs (backups + retention runs) ─────────────────────── -->
-        <div class="flex flex-col gap-3">
-            <div class="flex items-center justify-between">
-                <h2 class="text-sm font-semibold">{{ t('destinationDetail.recentJobs') }}</h2>
-                <Button variant="ghost" size="icon" class="w-7 h-7" :disabled="jobsLoading" @click="fetchJobs">
-                    <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': jobsLoading }" />
-                </Button>
-            </div>
-
-            <div class="border rounded-md">
-                <Table>
-                    <TableHeader>
-                        <TableRow>
-                            <TableHead>{{ t('destinationDetail.colType') }}</TableHead>
-                            <TableHead>{{ t('destinationDetail.colStatus') }}</TableHead>
-                            <TableHead>{{ t('destinationDetail.colStarted') }}</TableHead>
-                            <TableHead>{{ t('destinationDetail.colFinished') }}</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        <!-- Loading -->
-                        <template v-if="jobsLoading">
-                            <TableRow v-for="n in 3" :key="n">
-                                <TableCell v-for="col in 4" :key="col">
-                                    <Skeleton class="w-full h-4" />
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Empty -->
-                        <template v-else-if="jobs.length === 0">
-                            <TableRow>
-                                <TableCell colspan="4">
-                                    <div class="flex flex-col items-center justify-center gap-3 py-12 text-center">
-                                        <div class="p-3 rounded-full bg-muted">
-                                            <CalendarClock class="w-6 h-6 text-muted-foreground" />
-                                        </div>
-                                        <div>
-                                            <p class="font-medium text-sm">{{ t('destinationDetail.noJobs') }}</p>
-                                            <p class="mt-1 text-xs text-muted-foreground">
-                                                {{ t('destinationDetail.noJobsDetail') }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Rows -->
-                        <template v-else>
-                            <TableRow v-for="job in jobs" :key="job.id" class="cursor-pointer"
-                                @click="router.push(`/jobs/${job.id}`)">
-                                <TableCell class="text-sm text-muted-foreground">{{ jobTypeLabel(job.type) }}</TableCell>
-                                <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDateTime(job.started_at) }}
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDateTime(job.ended_at) }}
-                                </TableCell>
-                            </TableRow>
-                        </template>
-                    </TableBody>
-                </Table>
-                <div class="flex justify-end px-4 py-2 border-t">
-                    <RouterLink
-                        :to="{ name: 'jobs', query: { destination_id: destinationId } }"
-                        class="text-sm text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                        {{ t('destinationDetail.viewAllJobs') }}
-                    </RouterLink>
-                </div>
-            </div>
-        </div>
+            <TabsContent value="overview">
+                <DestinationOverviewTab :destination="destination" :jobs="jobs" :jobs-loading="jobsLoading"
+                    :latest-snapshot="latestSnapshot" :snapshot-total="snapshotTotal"
+                    :snapshots-loading="snapshotsLoading" @navigate="tab = $event" />
+            </TabsContent>
+            <TabsContent value="snapshots">
+                <ScopedSnapshotList scope="destination" :id="destinationId" />
+            </TabsContent>
+            <TabsContent value="retention">
+                <DestinationRetentionTab :destination="destination" :running="triggerLoading"
+                    @edit="editSheetOpen = true" @run="triggerRetention" />
+            </TabsContent>
+            <TabsContent value="integrity">
+                <DestinationIntegrityTab :destination="destination" :running="checkLoading"
+                    @edit="editSheetOpen = true" @run="triggerCheck" />
+            </TabsContent>
+            <TabsContent value="settings">
+                <DestinationSettingsTab :destination="destination" :type-label="typeLabel(destination.type)"
+                    @edit="editSheetOpen = true" @reset-repository="resetRepoDialogOpen = true"
+                    @delete="deleteDialogOpen = true" @changed="onRepairChanged" />
+            </TabsContent>
+            <TabsContent value="activity">
+                <RecentJobsCard :jobs="jobs" :loading="jobsLoading" :all-query="{ destination_id: destinationId }"
+                    :empty-detail="t('destinationDetail.noJobsDetail')" @refresh="fetchJobs()" />
+            </TabsContent>
+        </Tabs>
 
     </div>
 
