@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { ConfigProvider } from 'reka-ui'
 import { pageTitleFor } from '@/composables/usePageTitle'
+import Toaster from '@/components/shared/Toaster.vue'
 
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -29,5 +30,6 @@ watchEffect(() => {
        the UI language. -->
   <ConfigProvider :locale="locale">
     <RouterView />
+    <Toaster />
   </ConfigProvider>
 </template>

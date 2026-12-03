@@ -50,6 +50,7 @@ const breadcrumbs = computed<Crumb[]>(() => {
             }
         })
 })
+import ConnectionBanner from './ConnectionBanner.vue'
 </script>
 
 <template>
@@ -88,6 +89,7 @@ const breadcrumbs = computed<Crumb[]>(() => {
                     <NotificationBell />
                 </div>
             </header>
+            <ConnectionBanner />
             <div id="main-content" class="flex-1 overflow-y-auto">
                 <RouterView />
             </div>
