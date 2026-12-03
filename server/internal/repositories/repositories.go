@@ -303,6 +303,10 @@ type DestinationRepository interface {
 	// recent integrity check job.
 	UpdateLastCheck(ctx context.Context, destinationID, jobID uuid.UUID, status string, at time.Time) error
 
+	// UpdateLastPrune records the terminal status of a destination's most
+	// recent prune job (package prunescheduler).
+	UpdateLastPrune(ctx context.Context, destinationID, jobID uuid.UUID, status string, at time.Time) error
+
 	// Destination locks (issues #130, #319): the server-side gate on a
 	// destination's repository, instead of relying only on restic's own lock
 	// file (see agent/internal/restic/wrapper.go's withLockRetry, which only

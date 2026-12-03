@@ -74,7 +74,7 @@ func newTestEnv(t *testing.T) *testEnv {
 // queue, registered as its retention starter.
 func (e *testEnv) newScheduler(t *testing.T) *RetentionScheduler {
 	t.Helper()
-	s, err := New(e.dests, e.jobs, e.agentMgr, zap.NewNop())
+	s, err := New(e.dests, e.jobs, e.agents, e.agentMgr, zap.NewNop())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

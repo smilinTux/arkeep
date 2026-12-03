@@ -1,0 +1,13 @@
+ALTER TABLE agents DROP COLUMN retention_options_available;
+ALTER TABLE destinations DROP COLUMN last_prune_job_id;
+ALTER TABLE destinations DROP COLUMN last_prune_status;
+ALTER TABLE destinations DROP COLUMN last_prune_at;
+ALTER TABLE destinations DROP COLUMN prune_max_unused;
+ALTER TABLE destinations DROP COLUMN prune_schedule;
+ALTER TABLE destinations DROP COLUMN retention_keep_tags;
+ALTER TABLE destinations DROP COLUMN retention_within_yearly;
+ALTER TABLE destinations DROP COLUMN retention_within_monthly;
+ALTER TABLE destinations DROP COLUMN retention_within_weekly;
+ALTER TABLE destinations DROP COLUMN retention_within_daily;
+ALTER TABLE destinations DROP COLUMN retention_within_hourly;
+ALTER TABLE destinations DROP COLUMN retention_within;

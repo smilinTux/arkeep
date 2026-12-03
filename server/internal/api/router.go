@@ -15,6 +15,7 @@ import (
 	grpccerts "github.com/arkeep-io/arkeep/server/internal/grpc"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
+	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
 	"github.com/arkeep-io/arkeep/server/internal/repairs"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
@@ -34,6 +35,9 @@ type RouterConfig struct {
 	// CheckScheduler runs each destination's integrity check on its own
 	// schedule (issue #307). Optional, like RetentionScheduler.
 	CheckScheduler *checkscheduler.CheckScheduler
+	// PruneScheduler runs the prune of each destination with its own prune
+	// schedule. Optional, like RetentionScheduler.
+	PruneScheduler *prunescheduler.PruneScheduler
 	AgentManager   *agentmanager.Manager
 	Logger         *zap.Logger
 	Hub            *websocket.Hub
@@ -160,7 +164,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	// the agent can check (ADR 0023), instead of an unauthenticated 405.
 	enrollHandler := NewEnrollHandler(cfg.AutoCerts, cfg.AgentSecret, cfg.Logger)
 	agentHandler := NewAgentHandler(cfg.Agents, cfg.Policies, cfg.Destinations, cfg.AgentManager, cfg.Audit, cfg.Logger)
-	destinationHandler := NewDestinationHandler(cfg.Destinations, cfg.Policies, cfg.Agents, cfg.AgentManager, cfg.RetentionScheduler, cfg.CheckScheduler, cfg.SnapshotSync, cfg.Audit, cfg.Logger)
+	destinationHandler := NewDestinationHandler(cfg.Destinations, cfg.Policies, cfg.Agents, cfg.AgentManager, cfg.RetentionScheduler, cfg.CheckScheduler, cfg.PruneScheduler, cfg.SnapshotSync, cfg.Audit, cfg.Logger)
 	policyHandler := NewPolicyHandler(cfg.Policies, cfg.Agents, cfg.Jobs, cfg.Destinations, cfg.Scheduler, cfg.Pinger, cfg.Audit, cfg.Logger)
 	jobHandler := NewJobHandler(cfg.Jobs, cfg.AgentManager, cfg.Hub, cfg.Pinger, cfg.Queue, cfg.Logger)
 	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
@@ -294,6 +298,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RequireRole("admin")).Post("/destinations/{id}/check-repo", destinationHandler.CheckRepo)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/trigger-retention", destinationHandler.TriggerRetention)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/trigger-check", destinationHandler.TriggerCheck)
+			r.With(RequireRole("admin")).Post("/destinations/{id}/trigger-prune", destinationHandler.TriggerPrune)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/sync", destinationHandler.Sync)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/reset-repository", destinationHandler.ResetRepository)
 			// Maintenance mode and repairs (ADR 0026): no job can claim a

@@ -367,6 +367,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			existing.Arch = req.Arch
 			existing.DockerAvailable = req.Capabilities != nil && req.Capabilities.Docker
 			existing.RepairAvailable = req.Capabilities != nil && req.Capabilities.Repair
+			existing.RetentionOptionsAvailable = req.Capabilities != nil && req.Capabilities.RetentionOptions
 
 			if err := s.agentRepo.Update(ctx, existing); err != nil {
 				logger.Error("register: failed to update agent record", zap.Error(err))
@@ -399,16 +400,17 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 	// ID is a UUIDv7 generated in the BeforeCreate hook (see db/models.go).
 	// Default display name is the hostname — the user can rename it in the GUI.
 	agent := &db.Agent{
-		Name:            req.Hostname,
-		Hostname:        req.Hostname,
-		Version:         req.Version,
-		ResticVersion:   req.ResticVersion,
-		RcloneVersion:   req.RcloneVersion,
-		OS:              req.Os,
-		Arch:            req.Arch,
-		Status:          "offline", // transitions to "online" when StreamJobs opens
-		DockerAvailable: req.Capabilities != nil && req.Capabilities.Docker,
-		RepairAvailable: req.Capabilities != nil && req.Capabilities.Repair,
+		Name:                      req.Hostname,
+		Hostname:                  req.Hostname,
+		Version:                   req.Version,
+		ResticVersion:             req.ResticVersion,
+		RcloneVersion:             req.RcloneVersion,
+		OS:                        req.Os,
+		Arch:                      req.Arch,
+		Status:                    "offline", // transitions to "online" when StreamJobs opens
+		DockerAvailable:           req.Capabilities != nil && req.Capabilities.Docker,
+		RepairAvailable:           req.Capabilities != nil && req.Capabilities.Repair,
+		RetentionOptionsAvailable: req.Capabilities != nil && req.Capabilities.RetentionOptions,
 	}
 
 	if err := s.agentRepo.Create(ctx, agent); err != nil {
@@ -778,7 +780,8 @@ func (s *Server) notifyJobTerminal(ctx context.Context, jobID uuid.UUID, st prot
 
 // recordCheckOutcome stores the outcome of an integrity check job on the
 // destination it checked, so the GUI can show each destination's last check
-// without scanning job history. Jobs of any other type are ignored. A
+// without scanning job history. A prune job's outcome is recorded the same
+// way, as the destination's last prune. Jobs of any other type are ignored. A
 // cancelled or interrupted check says nothing about the repository and is
 // never recorded. Runs in a goroutine — errors are logged, never propagated.
 func (s *Server) recordCheckOutcome(ctx context.Context, jobID uuid.UUID, dbStatus string, at time.Time) {
@@ -793,7 +796,12 @@ func (s *Server) recordCheckOutcome(ctx context.Context, jobID uuid.UUID, dbStat
 		)
 		return
 	}
-	if job.Type != "check" {
+	update := s.destRepo.UpdateLastCheck
+	switch job.Type {
+	case "check":
+	case "prune":
+		update = s.destRepo.UpdateLastPrune
+	default:
 		return
 	}
 	dests, err := s.jobRepo.ListDestinationsByJob(ctx, jobID)
@@ -805,7 +813,7 @@ func (s *Server) recordCheckOutcome(ctx context.Context, jobID uuid.UUID, dbStat
 		return
 	}
 	for _, d := range dests {
-		if err := s.destRepo.UpdateLastCheck(ctx, d.DestinationID, jobID, dbStatus, at); err != nil {
+		if err := update(ctx, d.DestinationID, jobID, dbStatus, at); err != nil {
 			s.logger.Warn("recordCheckOutcome: failed to update destination",
 				zap.String("destination_id", d.DestinationID.String()),
 				zap.Error(err),

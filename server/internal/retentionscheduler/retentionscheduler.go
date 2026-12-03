@@ -18,6 +18,12 @@
 //     it once the destination is free (issues #285, #319)
 //  5. Create one JobRetentionTag per tag, then dispatch a JOB_TYPE_FORGET
 //     JobAssignment to the agent
+//
+// A destination with a prune schedule forgets without --prune here: package
+// prunescheduler runs its prune on that schedule. Its keep-within, keep-tag
+// and prune settings need a retention agent that reported the
+// retention_options capability; an older agent would ignore them, so the
+// sweep is refused instead.
 package retentionscheduler
 
 import (
@@ -39,6 +45,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // destinationPayload mirrors the struct of the same name in
@@ -62,6 +69,9 @@ type retentionPayload struct {
 	Weekly  int `json:"weekly"`
 	Monthly int `json:"monthly"`
 	Yearly  int `json:"yearly"`
+	// The keep-within and keep-tag rules, inline and omitted when unset, so
+	// a destination without them sends exactly what it did before.
+	retention.Options
 }
 
 // retentionSweepPayload is the JSON payload for a standalone JOB_TYPE_FORGET
@@ -72,6 +82,9 @@ type retentionSweepPayload struct {
 	RepoPassword string             `json:"repo_password"`
 	Retention    retentionPayload   `json:"retention"`
 	Tags         []string           `json:"tags"`
+	// Prune is omitted for forget --prune with restic's defaults. With
+	// Separate the sweep only forgets: package prunescheduler prunes.
+	Prune *retention.Prune `json:"prune,omitempty"`
 }
 
 // RetentionScheduler wraps gocron and coordinates retention job creation and
@@ -81,6 +94,7 @@ type RetentionScheduler struct {
 	cron     gocron.Scheduler
 	dests    repositories.DestinationRepository
 	jobs     repositories.JobRepository
+	agents   repositories.AgentRepository
 	agentMgr *agentmanager.Manager
 	logger   *zap.Logger
 	running  atomic.Bool
@@ -99,6 +113,7 @@ func (s *RetentionScheduler) SetQueue(q *destqueue.Dispatcher) {
 func New(
 	dests repositories.DestinationRepository,
 	jobs repositories.JobRepository,
+	agents repositories.AgentRepository,
 	agentMgr *agentmanager.Manager,
 	logger *zap.Logger,
 ) (*RetentionScheduler, error) {
@@ -111,6 +126,7 @@ func New(
 		cron:     c,
 		dests:    dests,
 		jobs:     jobs,
+		agents:   agents,
 		agentMgr: agentMgr,
 		logger:   logger.Named("retention_scheduler"),
 	}, nil
@@ -295,6 +311,9 @@ func (s *RetentionScheduler) runJob(ctx context.Context, dest *db.Destination) (
 	if password == "" {
 		return nil, fmt.Errorf("the repository password of destination %s is unknown", dest.ID)
 	}
+	if err := CheckRetentionOptions(ctx, s.agents, dest, agentID); err != nil {
+		return nil, fmt.Errorf("destination %s: %w", dest.ID, err)
+	}
 
 	// Checked before anything is persisted: an offline agent means this tick
 	// is simply skipped and retried on the next scheduled run — no pending
@@ -381,6 +400,9 @@ func (s *RetentionScheduler) StartQueued(ctx context.Context, job *db.Job, admit
 	if password == "" {
 		return s.failQueued(ctx, job.ID, "the repository password of the destination is unknown")
 	}
+	if err := CheckRetentionOptions(ctx, s.agents, dest, job.AgentID); err != nil {
+		return s.failQueued(ctx, job.ID, err.Error())
+	}
 
 	return s.start(ctx, job, dest, tags, password, admit)
 }
@@ -453,7 +475,41 @@ func buildTags(policies []db.Policy) ([]string, error) {
 	return tags, nil
 }
 
+// ErrRetentionOptionsUnsupported is returned by CheckRetentionOptions when
+// the retention agent is older than the keep-within, keep-tag and prune
+// settings.
+var ErrRetentionOptionsUnsupported = errors.New("the keep-within, keep-tag and prune settings need a newer retention agent")
+
+// CheckRetentionOptions refuses the retention settings of dest that the
+// agent agentID would ignore: when dest uses keep-within, keep-tag or prune
+// settings, the agent must have reported the retention_options capability.
+// Also used by package prunescheduler and the destinations API.
+func CheckRetentionOptions(ctx context.Context, agents repositories.AgentRepository, dest *db.Destination, agentID uuid.UUID) error {
+	if _, err := destutil.RetentionOptions(dest); err != nil {
+		return err
+	}
+	if !destutil.UsesRetentionOptions(dest) {
+		return nil
+	}
+	agent, err := agents.GetByID(ctx, agentID)
+	if err != nil {
+		return fmt.Errorf("failed to load retention agent %s: %w", agentID, err)
+	}
+	if !agent.RetentionOptionsAvailable {
+		return fmt.Errorf("%w: update agent %s, or clear those settings", ErrRetentionOptionsUnsupported, agent.Name)
+	}
+	return nil
+}
+
 func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID uuid.UUID, tags []string, password string) error {
+	options, err := destutil.RetentionOptions(dest)
+	if err != nil {
+		return err
+	}
+	var prune *retention.Prune
+	if p := destutil.RetentionPrune(dest); !p.IsZero() {
+		prune = &p
+	}
 	payload := retentionSweepPayload{
 		Destination: destinationPayload{
 			DestinationID: dest.ID.String(),
@@ -471,8 +527,10 @@ func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID
 			Weekly:  dest.RetentionWeekly,
 			Monthly: dest.RetentionMonthly,
 			Yearly:  dest.RetentionYearly,
+			Options: options,
 		},
-		Tags: tags,
+		Tags:  tags,
+		Prune: prune,
 	}
 
 	payloadBytes, err := json.Marshal(payload)

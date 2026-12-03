@@ -35,6 +35,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/logretention"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
+	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
@@ -350,7 +351,7 @@ func run(ctx context.Context, cfg *config) error {
 	// --- Retention scheduler ---
 	// Runs each destination's retention sweep on its own independent
 	// schedule, fully detached from backup jobs (issue #130).
-	retentionSched, err := retentionscheduler.New(destinationRepo, jobRepo, agentMgr, logger)
+	retentionSched, err := retentionscheduler.New(destinationRepo, jobRepo, agentRepo, agentMgr, logger)
 	if err != nil {
 		return fmt.Errorf("failed to create retention scheduler: %w", err)
 	}
@@ -380,6 +381,24 @@ func run(ctx context.Context, cfg *config) error {
 	defer func() {
 		if err := checkSched.Stop(); err != nil {
 			logger.Warn("check scheduler shutdown error", zap.Error(err))
+		}
+	}()
+
+	// --- Prune scheduler ---
+	// Prunes each destination with its own prune schedule; its retention
+	// sweeps then only forget.
+	pruneSched, err := prunescheduler.New(destinationRepo, jobRepo, agentRepo, agentMgr, logger)
+	if err != nil {
+		return fmt.Errorf("failed to create prune scheduler: %w", err)
+	}
+	pruneSched.SetQueue(destQueue)
+	destQueue.RegisterStarter(prunescheduler.JobType, pruneSched)
+	if err := pruneSched.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start prune scheduler: %w", err)
+	}
+	defer func() {
+		if err := pruneSched.Stop(); err != nil {
+			logger.Warn("prune scheduler shutdown error", zap.Error(err))
 		}
 	}()
 
@@ -523,6 +542,7 @@ func run(ctx context.Context, cfg *config) error {
 		Scheduler:          sched,
 		RetentionScheduler: retentionSched,
 		CheckScheduler:     checkSched,
+		PruneScheduler:     pruneSched,
 		AgentManager:       agentMgr,
 		Logger:             logger,
 		Hub:                wsHub,

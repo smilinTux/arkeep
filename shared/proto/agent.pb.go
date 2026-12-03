@@ -368,9 +368,16 @@ type AgentCapabilities struct {
 	// repair is true when the agent's restic runs the repair commands (restic
 	// 0.16 or later) and the agent handles JOB_TYPE_REPAIR. The server refuses a
 	// repair on a maintenance agent that does not report it.
-	Repair        bool `protobuf:"varint,4,opt,name=repair,proto3" json:"repair,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Repair bool `protobuf:"varint,4,opt,name=repair,proto3" json:"repair,omitempty"`
+	// retention_options is true when the agent applies a destination's
+	// keep-within, keep-tag and prune settings (the "within*" and "keep_tags"
+	// fields of a JOB_TYPE_FORGET payload's retention, and its "prune" and
+	// "prune_only" fields). The server refuses those settings on a maintenance
+	// agent that does not report it: an older agent would ignore them and
+	// forget more than the destination asks to keep.
+	RetentionOptions bool `protobuf:"varint,6,opt,name=retention_options,json=retentionOptions,proto3" json:"retention_options,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AgentCapabilities) Reset() {
@@ -413,6 +420,13 @@ func (x *AgentCapabilities) GetDocker() bool {
 func (x *AgentCapabilities) GetRepair() bool {
 	if x != nil {
 		return x.Repair
+	}
+	return false
+}
+
+func (x *AgentCapabilities) GetRetentionOptions() bool {
+	if x != nil {
+		return x.RetentionOptions
 	}
 	return false
 }
@@ -2260,10 +2274,11 @@ const file_agent_proto_rawDesc = "" +
 	"\fcapabilities\x18\x05 \x01(\v2\x18.agent.AgentCapabilitiesR\fcapabilities\x12\x19\n" +
 	"\bagent_id\x18\x06 \x01(\tR\aagentId\x12%\n" +
 	"\x0erestic_version\x18\a \x01(\tR\rresticVersion\x12%\n" +
-	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"_\n" +
+	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"\x8c\x01\n" +
 	"\x11AgentCapabilities\x12\x16\n" +
 	"\x06docker\x18\x01 \x01(\bR\x06docker\x12\x16\n" +
-	"\x06repair\x18\x04 \x01(\bR\x06repairJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
+	"\x06repair\x18\x04 \x01(\bR\x06repair\x12+\n" +
+	"\x11retention_options\x18\x06 \x01(\bR\x10retentionOptionsJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
 	"\x10RegisterResponse\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1d\n" +
 	"\n" +

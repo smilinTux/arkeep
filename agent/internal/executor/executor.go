@@ -36,6 +36,7 @@ import (
 	"github.com/arkeep-io/arkeep/agent/internal/restic"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 	"github.com/arkeep-io/arkeep/shared/repair"
+	"github.com/arkeep-io/arkeep/shared/retention"
 	"github.com/arkeep-io/arkeep/shared/validation"
 )
 
@@ -114,6 +115,12 @@ type retentionSweepPayload struct {
 	RepoPassword string             `json:"repo_password"`
 	Retention    retentionPayload   `json:"retention"`
 	Tags         []string           `json:"tags"`
+	// Prune says how the sweep frees space: omitted, forget --prune with
+	// restic's defaults. With Prune.Separate the sweep only forgets.
+	Prune *retention.Prune `json:"prune,omitempty"`
+	// PruneOnly marks a prune job: restic prune alone with Prune's options,
+	// run on the destination's prune schedule. Tags is then empty.
+	PruneOnly bool `json:"prune_only,omitempty"`
 }
 
 // checkPayload is the JSON payload for a JOB_TYPE_VERIFY job (issue #307): a
@@ -164,6 +171,9 @@ type retentionPayload struct {
 	Weekly  int `json:"weekly"`
 	Monthly int `json:"monthly"`
 	Yearly  int `json:"yearly"`
+	// The --keep-within* and --keep-tag rules, inline: within,
+	// within_hourly.. within_yearly and keep_tags, all omitted when unset.
+	retention.Options
 }
 
 // commandSourcePayload mirrors the struct of the same name in the server
@@ -993,6 +1003,10 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 		fail(fmt.Sprintf("failed to deserialize retention job payload: %v", err))
 		return
 	}
+	if payload.PruneOnly {
+		e.executePrune(ctx, job, payload, log, reporter)
+		return
+	}
 
 	reporter.ReportStatus(job.JobID, "running", "starting retention sweep")
 	log("info", fmt.Sprintf("retention sweep started for destination %s (%d tag(s))",
@@ -1008,13 +1022,17 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 		Password: payload.RepoPassword,
 		Env:      payload.Destination.Env,
 	}
-	retention := restic.RetentionPolicy{
+	keep := restic.RetentionPolicy{
 		Last:    payload.Retention.Last,
 		Hourly:  payload.Retention.Hourly,
 		Daily:   payload.Retention.Daily,
 		Weekly:  payload.Retention.Weekly,
 		Monthly: payload.Retention.Monthly,
 		Yearly:  payload.Retention.Yearly,
+		Options: payload.Retention.Options,
+	}
+	if payload.Prune != nil {
+		keep.Prune = *payload.Prune
 	}
 
 	sweepFailed := false
@@ -1023,7 +1041,7 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 			break
 		}
 		tagStartedAt := time.Now().UTC()
-		if err := e.wrapper.Forget(ctx, d, retention, []string{tag}); err != nil {
+		if err := e.wrapper.Forget(ctx, d, keep, []string{tag}); err != nil {
 			errMsg := fmt.Sprintf("retention sweep for tag %q on destination %s failed: %v", tag, payload.Destination.DestinationID, err)
 			log("error", errMsg)
 			reporter.ReportRetentionTagResult(job.JobID, payload.Destination.DestinationID, tag, "failed", tagStartedAt, err.Error())
@@ -1082,6 +1100,73 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 
 	log("info", "retention sweep completed successfully")
 	reporter.ReportStatus(job.JobID, "succeeded", "retention sweep completed")
+}
+
+// executePrune runs the prune job of a destination whose retention forgets
+// without --prune (a JOB_TYPE_FORGET payload with prune_only): one restic
+// prune with the destination's --max-unused, on its own schedule.
+//
+// Execution sequence:
+//  1. Report status "running"
+//  2. Run restic prune
+//  3. Report the repository size and the destination result (which releases
+//     the destination's busy gate on the server), then the final job status
+func (e *Executor) executePrune(ctx context.Context, job JobAssignment, payload retentionSweepPayload, log func(level, msg string), reporter StatusReporter) {
+	destID := payload.Destination.DestinationID
+	var opts retention.Prune
+	if payload.Prune != nil {
+		opts = *payload.Prune
+	}
+	reporter.ReportStatus(job.JobID, "running", "starting prune")
+	maxUnused := opts.MaxUnused
+	if maxUnused == "" {
+		maxUnused = "restic default"
+	}
+	log("info", fmt.Sprintf("prune started for destination %s (max unused: %s)", destID, maxUnused))
+
+	repoURL := payload.Destination.RepoURL
+	if restic.DestinationType(payload.Destination.Type) == restic.DestLocal {
+		repoURL = translateLocalPath(repoURL, e.dockerHostRoot)
+	}
+	d := restic.Destination{
+		Type:     restic.DestinationType(payload.Destination.Type),
+		RepoURL:  repoURL,
+		Password: payload.RepoPassword,
+		Env:      payload.Destination.Env,
+	}
+
+	pruneErr := e.wrapper.Prune(ctx, d, opts)
+
+	// The size prune just freed is what the destination shows next.
+	var repoSizeBytes int64
+	if pruneErr == nil {
+		if stats, err := e.wrapper.Stats(ctx, d); err != nil {
+			log("warn", fmt.Sprintf("could not read repository size for destination %s: %v", destID, err))
+		} else {
+			repoSizeBytes = restic.ClampInt64(stats.TotalSize)
+		}
+	}
+
+	status, errMsg := "succeeded", ""
+	switch {
+	case ctx.Err() != nil:
+		status, errMsg = "cancelled", "prune cancelled: "+cancelReason(ctx)
+	case pruneErr != nil:
+		status, errMsg = "failed", fmt.Sprintf("prune of destination %s failed: %v", destID, pruneErr)
+	}
+	reporter.ReportDestinationResult(job.JobID, destID, status, "", time.Now().UTC(), nil, repoSizeBytes, errMsg)
+
+	switch status {
+	case "cancelled":
+		log("warn", errMsg)
+		reporter.ReportStatus(job.JobID, "cancelled", cancelReason(ctx))
+	case "failed":
+		log("error", errMsg)
+		reporter.ReportStatus(job.JobID, "failed", errMsg)
+	default:
+		log("info", "prune completed successfully")
+		reporter.ReportStatus(job.JobID, "succeeded", "prune completed")
+	}
 }
 
 // executeCheck runs a repository integrity check (restic check) of one

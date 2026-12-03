@@ -296,6 +296,23 @@ func (r *gormDestinationRepository) UpdateLastCheck(ctx context.Context, destina
 	return nil
 }
 
+// UpdateLastPrune records the outcome of a destination's most recent prune
+// job. A missing (e.g. deleted) destination is not an error.
+func (r *gormDestinationRepository) UpdateLastPrune(ctx context.Context, destinationID, jobID uuid.UUID, status string, at time.Time) error {
+	err := r.db.WithContext(ctx).
+		Model(&db.Destination{}).
+		Where("id = ?", destinationID).
+		Updates(map[string]interface{}{
+			"last_prune_at":     at,
+			"last_prune_status": status,
+			"last_prune_job_id": jobID,
+		}).Error
+	if err != nil {
+		return fmt.Errorf("destinations: update last prune: %w", err)
+	}
+	return nil
+}
+
 // lockHolderActive matches a destination_locks row whose job can still release
 // it: pending, waiting or running. The hold of a job that finished, was
 // cancelled or was interrupted without its release reaching the lock is stale

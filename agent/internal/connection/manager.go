@@ -546,6 +546,9 @@ func (m *Manager) register(ctx context.Context, client proto.AgentServiceClient)
 	caps := &proto.AgentCapabilities{
 		Docker: m.cfg.DockerAvailable,
 		Repair: true,
+		// The agent applies the keep-within, keep-tag and prune settings of
+		// a retention sweep and runs prune jobs.
+		RetentionOptions: true,
 	}
 
 	resp, err := client.Register(ctx, &proto.RegisterRequest{

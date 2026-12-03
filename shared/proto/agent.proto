@@ -141,6 +141,13 @@ message AgentCapabilities {
   // 0.16 or later) and the agent handles JOB_TYPE_REPAIR. The server refuses a
   // repair on a maintenance agent that does not report it.
   bool repair = 4;
+  // retention_options is true when the agent applies a destination's
+  // keep-within, keep-tag and prune settings (the "within*" and "keep_tags"
+  // fields of a JOB_TYPE_FORGET payload's retention, and its "prune" and
+  // "prune_only" fields). The server refuses those settings on a maintenance
+  // agent that does not report it: an older agent would ignore them and
+  // forget more than the destination asks to keep.
+  bool retention_options = 6;
 }
 
 // RegisterResponse contains the identity the server assigns to this agent.

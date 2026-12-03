@@ -67,6 +67,7 @@ var reportGroups = []struct{ jobType, title string }{
 	{"backup", "Backups"},
 	{"retention", "Retention"},
 	{"check", "Checks"},
+	{"prune", "Prunes"},
 	{"restore", "Restores"},
 }
 
@@ -239,7 +240,7 @@ func newReportRow(j repositories.JobReportRow, withDate bool) reportRow {
 	r := reportRow{Agent: j.AgentName, Started: "–", Duration: "–", Status: capitalize(j.Status), StatusFG: mutedFG}
 
 	switch j.Type {
-	case "retention", "check":
+	case "retention", "check", "prune":
 		r.Name = j.DestinationName
 		if r.Name == "" {
 			r.Name = "Deleted destination"
