@@ -8,16 +8,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
@@ -52,6 +42,7 @@ import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
 import { toast } from '@/composables/useToast'
+import DestinationDeleteDialog from '@/components/destinations/DestinationDeleteDialog.vue'
 
 interface DestinationListResponse {
   items: Destination[]
@@ -109,7 +100,6 @@ const destinationToImport = ref<Destination | null>(null)
 // Delete dialog
 const deleteDialogOpen = ref(false)
 const destinationToDelete = ref<Destination | null>(null)
-const deleteLoading = ref(false)
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -213,23 +203,16 @@ function openDeleteDialog(dest: Destination) {
   deleteDialogOpen.value = true
 }
 
-async function confirmDelete() {
-  if (!destinationToDelete.value) return
-  deleteLoading.value = true
-  try {
-    await api(`/api/v1/destinations/${destinationToDelete.value.id}`, { method: 'DELETE' })
-    toast.success(t('toast.deleted', { name: destinationToDelete.value.name }))
-    deleteDialogOpen.value = false
-    destinationToDelete.value = null
-    if (destinations.value.length === 1 && page.value > 1) {
-      page.value--
-    }
-    await fetchDestinations()
-  } catch (e: any) {
-    toast.error(e, t('destinations.deleteFailed'))
-  } finally {
-    deleteLoading.value = false
+// onDeleted confirms the delete and refreshes the list, stepping back a page
+// when the deleted destination was the last one on it. The dialog shows a
+// failure itself.
+async function onDeleted() {
+  if (destinationToDelete.value) toast.success(t('toast.deleted', { name: destinationToDelete.value.name }))
+  destinationToDelete.value = null
+  if (destinations.value.length === 1 && page.value > 1) {
+    page.value--
   }
+  await fetchDestinations()
 }
 
 // ---------------------------------------------------------------------------
@@ -394,23 +377,6 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
     @update:open="importDialogOpen = $event" @imported="onSaved" />
 
   <!-- Delete confirmation dialog -->
-  <AlertDialog :open="deleteDialogOpen" @update:open="deleteDialogOpen = $event">
-    <AlertDialogContent>
-      <AlertDialogHeader>
-        <AlertDialogTitle>{{ t('destinations.deleteTitle') }}</AlertDialogTitle>
-        <AlertDialogDescription>
-          <span v-if="destinationToDelete">
-            {{ t('destinations.deleteBody', { name: destinationToDelete.name }) }}
-          </span>
-        </AlertDialogDescription>
-      </AlertDialogHeader>
-      <AlertDialogFooter>
-        <AlertDialogCancel :disabled="deleteLoading">{{ t('common.cancel') }}</AlertDialogCancel>
-        <AlertDialogAction class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-          :disabled="deleteLoading" @click="confirmDelete">
-          {{ deleteLoading ? t('destinations.deleting') : t('common.delete') }}
-        </AlertDialogAction>
-      </AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>
+  <DestinationDeleteDialog :open="deleteDialogOpen" :destination="destinationToDelete"
+    @update:open="deleteDialogOpen = $event" @deleted="onDeleted" />
 </template>

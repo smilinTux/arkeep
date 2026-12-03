@@ -58,6 +58,7 @@ import DestinationIntegrityTab from '@/components/destinations/tabs/DestinationI
 import DestinationSettingsTab from '@/components/destinations/tabs/DestinationSettingsTab.vue'
 import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
 import DestinationSpaceSection from '@/components/space/DestinationSpaceSection.vue'
+import DestinationDeleteDialog from '@/components/destinations/DestinationDeleteDialog.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -132,7 +133,6 @@ const tab = useTabQuery(DESTINATION_TABS, 'overview')
 
 const editSheetOpen = ref(false)
 const deleteDialogOpen = ref(false)
-const deleteLoading = ref(false)
 const triggerLoading = ref(false)
 const checkLoading = ref(false)
 const syncLoading = ref(false)
@@ -306,18 +306,11 @@ async function acknowledgeExternalRemoval() {
     }
 }
 
-async function confirmDelete() {
-    deleteLoading.value = true
-    try {
-        await api(`/api/v1/destinations/${destinationId}`, { method: 'DELETE' })
-        toast.success(t('toast.deleted', { name: destination.value?.name ?? '' }))
-        router.push('/destinations')
-    } catch (e: any) {
-        toast.error(e, t('destinationDetail.deleteFailed'))
-    } finally {
-        deleteLoading.value = false
-        deleteDialogOpen.value = false
-    }
+// onDeleted confirms the delete and leaves the page; the dialog shows a
+// failure itself.
+function onDeleted() {
+    toast.success(t('toast.deleted', { name: destination.value?.name ?? '' }))
+    router.push('/destinations')
 }
 
 function onSaved() {
@@ -516,23 +509,6 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
     </AlertDialog>
 
     <!-- Delete dialog -->
-    <AlertDialog :open="deleteDialogOpen" @update:open="deleteDialogOpen = $event">
-        <AlertDialogContent>
-            <AlertDialogHeader>
-                <AlertDialogTitle>{{ t('destinations.deleteTitle') }}</AlertDialogTitle>
-                <AlertDialogDescription>
-                    <span v-if="destination">
-                        {{ t('destinations.deleteBody', { name: destination.name }) }}
-                    </span>
-                </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-                <AlertDialogCancel :disabled="deleteLoading">{{ t('common.cancel') }}</AlertDialogCancel>
-                <AlertDialogAction class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    :disabled="deleteLoading" @click="confirmDelete">
-                    {{ deleteLoading ? t('destinations.deleting') : t('common.delete') }}
-                </AlertDialogAction>
-            </AlertDialogFooter>
-        </AlertDialogContent>
-    </AlertDialog>
+    <DestinationDeleteDialog :open="deleteDialogOpen" :destination="destination"
+        @update:open="deleteDialogOpen = $event" @deleted="onDeleted" />
 </template>
