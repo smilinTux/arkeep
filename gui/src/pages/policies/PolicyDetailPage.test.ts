@@ -18,14 +18,14 @@ vi.mock('@/services/api', () => ({
 
 // mountWithSources mounts the page as a read-only user for a policy with the
 // given sources JSON, as the API returns it to that role.
-async function mountWithSources(sources: string, path = '/policies/p1', extra: Partial<Policy> = {}) {
+async function mountWithSources(sources: string, path = '/policies/p1', extra: Partial<Policy> = {}, jobs: unknown[] = []) {
   const policy = {
     id: 'p1', name: 'db-backup', agent_id: 'a1', agent_name: 'host', schedule: '0 3 * * *', enabled: true,
     sources, hook_pre_backup: '', hook_post_backup: '', exclude_patterns: '[]', healthcheck_url: '',
     destinations: [], created_at: '2026-10-01T00:00:00Z', ...extra,
   } as unknown as Policy
   vi.mocked(api).mockImplementation(async (url: string) => {
-    if (url.includes('/jobs')) return { data: { items: [], total: 0 } }
+    if (url.includes('/jobs')) return { data: { items: jobs, total: jobs.length } }
     if (url.includes('/snapshots')) return { data: { items: [], total: 3 } }
     return { data: policy }
   })
@@ -53,6 +53,18 @@ describe('PolicyDetailPage', () => {
     const wrapper = await mountWithSources('[]')
     expect(wrapper.find('[data-testid="policy-summary"]').text()).toContain('Never run')
     expect(wrapper.find('[data-testid="tab-snapshots"]').text()).toContain('3')
+  })
+
+  it('calls a partial last run partial, not failed', async () => {
+    const wrapper = await mountWithSources('[]', '/policies/p1', {}, [{
+      id: 'j1', policy_id: 'p1', agent_id: 'a1', type: 'backup', status: 'failed', partial: true,
+      destination_results: { total: 2, succeeded: 1, failed: 1 }, created_at: '2026-12-03T10:00:00Z',
+    }])
+    const summary = wrapper.find('[data-testid="policy-summary"]').text()
+    expect(summary).toContain('Last run partly succeeded')
+    expect(summary).toContain('1 of 2 destinations failed')
+    expect(summary).not.toContain('Last run failed')
+    expect(wrapper.find('[data-testid="tab-activity"]').text()).not.toContain('failed')
   })
 
   it('lists destinations in priority order, linked to their pages', async () => {

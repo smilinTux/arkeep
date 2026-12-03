@@ -1379,6 +1379,8 @@ const zhCN: MessageSchema = {
       okReason: '最近一次备份已写入此策略的所有目标存储。',
       failed: '上次运行失败',
       failedReason: '最近一次备份失败。在“活动”中打开它，查看是哪个目标存储以及原因。',
+      partial: '上次运行部分成功',
+      partialReason: '最近一次备份已保存到部分目标存储，其他目标失败（{summary}）。在“活动”中打开它，查看是哪些以及原因。',
       running: '运行中',
       runningReason: '此策略的一次备份正在运行。',
       other: '上次运行未完成',
