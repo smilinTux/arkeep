@@ -15,8 +15,9 @@ import (
 )
 
 // fakeAgentStream is the StreamJobs stream of an in-process agent that answers
-// browse requests with entries, download requests with chunks and destination
-// probes with probeResult, without gRPC or restic.
+// browse requests with entries, download requests with chunks, destination
+// probes with probeResult and snapshot queries with query, without gRPC or
+// restic.
 type fakeAgentStream struct {
 	grpc.ServerStream
 	mgr     *agentmanager.Manager
@@ -28,6 +29,8 @@ type fakeAgentStream struct {
 	// probeResult and probeErr answer destination probes.
 	probeResult []byte
 	probeErr    string
+	// query answers a JOB_TYPE_SNAPSHOT_QUERY: its result JSON, or an error.
+	query func(payload []byte) (result []byte, errMsg string)
 
 	mu   sync.Mutex
 	sent []*proto.JobAssignment
@@ -56,6 +59,13 @@ func (f *fakeAgentStream) Send(a *proto.JobAssignment) error {
 		go f.mgr.DeliverForgetPreview(report)
 	case proto.JobType_JOB_TYPE_PROBE_DESTINATION:
 		go f.mgr.DeliverDestinationProbe(&proto.DestinationProbeReport{AgentId: f.agentID, CorrelationId: a.JobId, Result: f.probeResult, Error: f.probeErr})
+	case proto.JobType_JOB_TYPE_SNAPSHOT_QUERY:
+		var result []byte
+		var errMsg string
+		if f.query != nil {
+			result, errMsg = f.query(a.Payload)
+		}
+		go f.mgr.DeliverSnapshotQuery(&proto.SnapshotQueryReport{AgentId: f.agentID, CorrelationId: a.JobId, Result: result, Error: errMsg})
 	case proto.JobType_JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE:
 		chunks := f.chunks
 		recv := func() (*proto.SnapshotDownloadChunk, error) {

@@ -8,7 +8,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, ChevronRight, Info, MoreHorizontal, RotateCcw, Server, Trash2 } from '@lucide/vue'
+import { ArrowRight, ChevronRight, GitCompareArrows, Info, MoreHorizontal, RotateCcw, Server, Trash2 } from '@lucide/vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
     DropdownMenu,
@@ -176,6 +176,12 @@ watch(() => [props.refreshKey, props.group.count, props.group.last_at], () => {
                                     {{ t('snapshots.details') }}
                                 </DropdownMenuItem>
                                 <template v-if="isAdmin">
+                                    <DropdownMenuItem v-if="!s.destination_deleted" as-child>
+                                        <RouterLink :to="{ name: 'snapshot-compare', params: { id: s.id } }">
+                                            <GitCompareArrows class="mr-2 size-4" />
+                                            {{ t('snapshots.compare') }}
+                                        </RouterLink>
+                                    </DropdownMenuItem>
                                     <DropdownMenuItem @click="emit('restore', s)">
                                         <RotateCcw class="mr-2 size-4" />
                                         {{ t('snapshots.restore') }}

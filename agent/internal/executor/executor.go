@@ -167,6 +167,7 @@ type restorePayload struct {
 	TargetPath       string             `json:"target_path"`
 	IncludePaths     []string           `json:"include_paths,omitempty"`
 	Destination      destinationPayload `json:"destination"`
+	restic.RestoreOptions
 }
 
 type destinationPayload struct {
@@ -1448,101 +1449,37 @@ func (e *Executor) executeRestore(ctx context.Context, job JobAssignment, sink L
 		fail(fmt.Sprintf("failed to deserialize restore payload: %v", err))
 		return
 	}
-
-	if payload.ResticSnapshotID == "" {
-		fail("restore payload missing restic_snapshot_id")
-		return
-	}
-	if payload.TargetPath == "" {
-		fail("restore payload missing target_path")
-		return
-	}
-	if payload.Destination.RepoURL == "" {
-		fail("restore payload missing destination repo_url")
+	if err := payload.validate(); err != nil {
+		fail(err.Error())
 		return
 	}
 
 	// --- 2. Report running ---
 	reporter.ReportStatus(job.JobID, "running", "starting restore")
 
-	// Translate the restore target path when ARKEEP_DOCKER_HOST_ROOT is set.
-	// Exception: "/" is the in-place sentinel — the GUI sends it to mean "restore
-	// to original location". Since the backup was already written under hostRoot
-	// (e.g. /hostfs/c/Users/…), restoring to "/" lets restic reconstruct the
-	// original paths exactly. Translating "/" → hostRoot would produce double
-	// nesting (e.g. /hostfs/hostfs/c/…).
-	targetPath := payload.TargetPath
-	if payload.TargetPath != "/" {
-		targetPath = translateLocalPath(payload.TargetPath, e.dockerHostRoot)
-	}
-	if msg, nested := nestedRestoreTarget(payload.TargetPath, targetPath, payload.IncludePaths); nested {
-		fail(msg)
+	plan, err := e.planRestore(ctx, payload)
+	if err != nil {
+		fail(err.Error())
 		return
 	}
-	log("info", fmt.Sprintf("restore started: snapshot %s → %s", payload.ResticSnapshotID, targetPath))
-
-	// --- 3. Build exclude list for in-place restore ---
-	// When restoring in-place (target "/"), Docker volume paths may be
-	// read-only, and paths used by running containers (volumes, writable bind
-	// mounts) must not be overwritten under them. We build an --exclude list
-	// before calling restic so the restore degrades gracefully instead of failing.
-	//
-	// restic rejects --include together with --exclude (still true in 0.19.1),
-	// so a targeted restore (IncludePaths set) never passes excludes: selected
-	// paths that fall inside an excluded path are dropped instead. Only the
-	// warnings of excludes that touch a selected path are logged.
-	includePaths := payload.IncludePaths
-	var excludePaths []string
-	if payload.TargetPath == "/" {
-		excludes := e.buildInPlaceExcludes(ctx)
-		var all []string
-		for _, ex := range excludes {
-			if len(includePaths) == 0 || slices.ContainsFunc(ex.paths, func(p string) bool { return anyPathOverlaps(includePaths, p) }) {
-				log("warn", ex.warning)
-			}
-			all = append(all, ex.paths...)
-		}
-		if len(includePaths) == 0 {
-			excludePaths = all
-		} else {
-			kept, skipped, err := reconcileRestoreFilters(includePaths, all)
-			if err != nil {
-				fail(err.Error())
-				return
-			}
-			for _, p := range skipped {
-				log("warn", fmt.Sprintf("skipping %q for in-place restore: it is inside a path excluded from in-place restore", p))
-			}
-			includePaths = kept
-		}
-	}
-
-	// --- 4. Run restore ---
-	// Translate the repository path for local destinations, the same way
-	// backup destination paths are translated in executeBackup.
-	repoURL := payload.Destination.RepoURL
-	if payload.Destination.Type == "local" {
-		repoURL = translateLocalPath(repoURL, e.dockerHostRoot)
-	}
-
-	d := restic.Destination{
-		Type:     restic.DestinationType(payload.Destination.Type),
-		RepoURL:  repoURL,
-		Password: payload.RepoPassword,
-		Env:      payload.Destination.Env,
+	log("info", fmt.Sprintf("restore started: snapshot %s → %s", payload.ResticSnapshotID, plan.target))
+	for _, w := range plan.warnings {
+		log("warn", w)
 	}
 
 	// A restore to a chosen folder writes there as the agent, often root: the
 	// folder must be one no other local user controls (P-03). Restoring in
 	// place ("/") writes to the original locations instead.
 	if payload.TargetPath != "/" {
-		if err := secureRestoreTarget(targetPath); err != nil {
+		if err := secureRestoreTarget(plan.target); err != nil {
 			fail(err.Error())
 			return
 		}
 	}
 
-	if err := e.wrapper.Restore(ctx, d, payload.ResticSnapshotID, targetPath, includePaths, excludePaths, e.dockerHostRoot); err != nil {
+	// --- 3. Run restore ---
+	summary, err := e.wrapper.Restore(ctx, plan.dest, payload.ResticSnapshotID, plan.target, plan.includes, plan.excludes, e.dockerHostRoot, payload.RestoreOptions)
+	if err != nil {
 		if ctx.Err() != nil {
 			log("warn", "restore cancelled: "+cancelReason(ctx))
 			reporter.ReportStatus(job.JobID, "cancelled", cancelReason(ctx))
@@ -1562,9 +1499,148 @@ func (e *Executor) executeRestore(ctx context.Context, job JobAssignment, sink L
 		}
 	}
 
-	// --- 5. Final status ---
-	log("info", fmt.Sprintf("restore completed successfully: files written to %s", targetPath))
+	// --- 4. Final status ---
+	if summary.TotalFiles > 0 {
+		log("info", fmt.Sprintf("restic summary: %d entries, %d written (%d bytes), %d unchanged, %d deleted",
+			summary.TotalFiles, summary.FilesRestored, summary.BytesRestored, summary.FilesSkipped, summary.FilesDeleted))
+	}
+	log("info", fmt.Sprintf("restore completed successfully: files written to %s", plan.target))
 	reporter.ReportStatus(job.JobID, "succeeded", "restore completed")
+}
+
+// validate checks the fields a restore cannot run without, and the options.
+func (p restorePayload) validate() error {
+	switch {
+	case p.ResticSnapshotID == "":
+		return errors.New("restore payload missing restic_snapshot_id")
+	case p.TargetPath == "":
+		return errors.New("restore payload missing target_path")
+	case p.Destination.RepoURL == "":
+		return errors.New("restore payload missing destination repo_url")
+	case p.Overwrite != "" && !slices.Contains(restic.OverwriteModes, p.Overwrite):
+		return fmt.Errorf("restore payload has an unknown overwrite mode %q", p.Overwrite)
+	case p.Delete && p.TargetPath == "/" && len(p.IncludePaths) == 0:
+		return errors.New("an exact match restore to the original location needs the files or folders to restore")
+	}
+	return nil
+}
+
+// restorePlan is a restore payload made ready for restic: the target and the
+// repository translated for a Docker agent, and the include and exclude
+// filters of an in-place restore worked out.
+type restorePlan struct {
+	target   string
+	includes []string
+	excludes []string
+	dest     restic.Destination
+	// warnings are paths left out of an in-place restore, for the job log.
+	warnings []string
+}
+
+// planRestore prepares a validated payload for restic. It is shared by the
+// restore job and its preview, so the preview runs exactly what the job will.
+func (e *Executor) planRestore(ctx context.Context, payload restorePayload) (restorePlan, error) {
+	// Translate the restore target path when ARKEEP_DOCKER_HOST_ROOT is set.
+	// Exception: "/" is the in-place sentinel — the GUI sends it to mean "restore
+	// to original location". Since the backup was already written under hostRoot
+	// (e.g. /hostfs/c/Users/…), restoring to "/" lets restic reconstruct the
+	// original paths exactly. Translating "/" → hostRoot would produce double
+	// nesting (e.g. /hostfs/hostfs/c/…).
+	plan := restorePlan{target: payload.TargetPath, includes: payload.IncludePaths}
+	if payload.TargetPath != "/" {
+		plan.target = translateLocalPath(payload.TargetPath, e.dockerHostRoot)
+	}
+	if msg, nested := nestedRestoreTarget(payload.TargetPath, plan.target, payload.IncludePaths); nested {
+		return restorePlan{}, errors.New(msg)
+	}
+
+	// Build the exclude list for an in-place restore.
+	// When restoring in-place (target "/"), Docker volume paths may be
+	// read-only, and paths used by running containers (volumes, writable bind
+	// mounts) must not be overwritten under them. We build an --exclude list
+	// before calling restic so the restore degrades gracefully instead of failing.
+	//
+	// restic rejects --include together with --exclude (still true in 0.19.1),
+	// so a targeted restore (IncludePaths set) never passes excludes: selected
+	// paths that fall inside an excluded path are dropped instead. Only the
+	// warnings of excludes that touch a selected path are logged.
+	if payload.TargetPath == "/" {
+		excludes := e.buildInPlaceExcludes(ctx)
+		var all []string
+		for _, ex := range excludes {
+			if len(plan.includes) == 0 || slices.ContainsFunc(ex.paths, func(p string) bool { return anyPathOverlaps(plan.includes, p) }) {
+				plan.warnings = append(plan.warnings, ex.warning)
+			}
+			all = append(all, ex.paths...)
+		}
+		if len(plan.includes) == 0 {
+			plan.excludes = all
+		} else {
+			kept, skipped, err := reconcileRestoreFilters(plan.includes, all)
+			if err != nil {
+				return restorePlan{}, err
+			}
+			for _, p := range skipped {
+				plan.warnings = append(plan.warnings, fmt.Sprintf("skipping %q for in-place restore: it is inside a path excluded from in-place restore", p))
+			}
+			plan.includes = kept
+		}
+	}
+
+	// Translate the repository path for local destinations, the same way
+	// backup destination paths are translated in executeBackup.
+	repoURL := payload.Destination.RepoURL
+	if payload.Destination.Type == "local" {
+		repoURL = translateLocalPath(repoURL, e.dockerHostRoot)
+	}
+	plan.dest = restic.Destination{
+		Type:     restic.DestinationType(payload.Destination.Type),
+		RepoURL:  repoURL,
+		Password: payload.RepoPassword,
+		Env:      payload.Destination.Env,
+	}
+	return plan, nil
+}
+
+// RestorePreview is the answer to a restore preview query: what the restore
+// would do, and the paths an in-place restore would leave out.
+type RestorePreview struct {
+	restic.RestorePreview
+	Warnings []string `json:"warnings"`
+}
+
+// PreviewRestore works out what the restore in rawPayload (the payload of a
+// restore job) would do, with restic restore --dry-run, without writing
+// anything. sample caps the files listed per action.
+func (e *Executor) PreviewRestore(ctx context.Context, rawPayload []byte, sample int) (RestorePreview, error) {
+	if e.wrapper == nil {
+		return RestorePreview{}, errors.New("restic is unavailable on this agent")
+	}
+	var payload restorePayload
+	if err := json.Unmarshal(rawPayload, &payload); err != nil {
+		return RestorePreview{}, fmt.Errorf("failed to deserialize restore payload: %w", err)
+	}
+	if err := payload.validate(); err != nil {
+		return RestorePreview{}, err
+	}
+	plan, err := e.planRestore(ctx, payload)
+	if err != nil {
+		return RestorePreview{}, err
+	}
+	if payload.TargetPath != "/" {
+		if err := checkRestoreTarget(plan.target); err != nil {
+			return RestorePreview{}, err
+		}
+	}
+	p, err := e.wrapper.PreviewRestore(ctx, plan.dest, payload.ResticSnapshotID, plan.target, plan.includes, plan.excludes, e.dockerHostRoot, payload.RestoreOptions, sample)
+	if err != nil {
+		return RestorePreview{}, err
+	}
+	warnings := plan.warnings
+	if warnings == nil {
+		warnings = []string{}
+	}
+	return RestorePreview{RestorePreview: p, Warnings: warnings}, nil
 }
 
 // nestedRestoreTarget reports whether a folder restore to target would nest

@@ -98,3 +98,33 @@ func TestRestoreSelection(t *testing.T) {
 		t.Errorf("malformed sources = %q, want nil", got)
 	}
 }
+
+func TestSnapshotPaths(t *testing.T) {
+	tests := []struct {
+		name    string
+		sources string
+		want    []string
+	}{
+		{name: "imported snapshot", sources: `["/home/ana/photos","/etc/"]`, want: []string{"/home/ana/photos", "/etc"}},
+		{
+			name:    "policy sources skip docker volumes and commands",
+			sources: `[{"type":"directory","path":"/srv/app"},{"type":"docker-volume","path":"pg_data"},{"type":"command","path":"pg_dumpall","label":"db"}]`,
+			want:    []string{"/srv/app"},
+		},
+		{name: "windows drive path in restic's form", sources: `["C:\\Users\\ana\\Documents"]`, want: []string{"/C/Users/ana/Documents"}},
+		{name: "relative path is skipped", sources: `["data"]`, want: []string{}},
+		{name: "malformed sources", sources: `not json`, want: []string{}},
+		{name: "empty", sources: ``, want: []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := snapshotPaths(tt.sources)
+			if got == nil {
+				t.Fatal("snapshotPaths returned nil, want an array")
+			}
+			if strings.Join(got, "|") != strings.Join(tt.want, "|") || len(got) != len(tt.want) {
+				t.Errorf("snapshotPaths(%s) = %q, want %q", tt.sources, got, tt.want)
+			}
+		})
+	}
+}

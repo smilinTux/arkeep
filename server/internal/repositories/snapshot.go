@@ -172,6 +172,45 @@ func (r *gormSnapshotRepository) ListByDestination(ctx context.Context, destinat
 	return rows, total, nil
 }
 
+// ListSeries returns the snapshots of the same series as s, newest first and
+// at most limit, with the number of snapshots in the series. A series is what
+// one source keeps on one destination over time: the snapshots s's policy took
+// on s's destination or, for an imported snapshot, the imported snapshots of
+// the same host on that destination. s itself is part of its series.
+func (r *gormSnapshotRepository) ListSeries(ctx context.Context, s *db.Snapshot, limit int) ([]db.Snapshot, int64, error) {
+	var total int64
+	if err := r.series(ctx, s).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("snapshots: series count: %w", err)
+	}
+	var rows []db.Snapshot
+	if err := r.series(ctx, s).Order("snapshot_at DESC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("snapshots: series: %w", err)
+	}
+	return rows, total, nil
+}
+
+// PreviousInSeries returns the snapshot of s's series (see ListSeries) taken
+// just before s, or ErrNotFound when s is the first.
+func (r *gormSnapshotRepository) PreviousInSeries(ctx context.Context, s *db.Snapshot) (*db.Snapshot, error) {
+	var rows []db.Snapshot
+	if err := r.series(ctx, s).Where("snapshot_at < ?", s.SnapshotAt).Order("snapshot_at DESC").Limit(1).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("snapshots: previous in series: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	return &rows[0], nil
+}
+
+// series selects the snapshots of s's series.
+func (r *gormSnapshotRepository) series(ctx context.Context, s *db.Snapshot) *gorm.DB {
+	q := r.db.WithContext(ctx).Model(&db.Snapshot{}).Where("destination_id = ?", s.DestinationID)
+	if s.PolicyID != nil {
+		return q.Where("policy_id = ?", *s.PolicyID)
+	}
+	return q.Where("policy_id IS NULL AND hostname = ?", s.Hostname)
+}
+
 // ExistsBySnapshotIDAndDestination returns true if a snapshot with the given
 // opaque snapshot ID already exists for the specified destination.
 // Used to avoid creating duplicate records during bulk import.

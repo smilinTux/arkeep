@@ -12,7 +12,8 @@ import (
 )
 
 // The golden files in shared/testdata/contract are the JSON the server sends
-// to the agent for restore, snapshot browse and snapshot download. The agent
+// to the agent for restore, snapshot browse, snapshot download and snapshot
+// queries. The agent
 // tests decode the same files, so a field rename on either side fails a test.
 var updateContract = flag.Bool("update-contract", false, "rewrite the payload contract golden files")
 
@@ -43,6 +44,36 @@ func TestPayloadContract(t *testing.T) {
 			TargetPath:       "/restore/target",
 			IncludePaths:     []string{"/data/docs"},
 			Destination:      contractDestination(),
+			restoreOptions:   restoreOptions{Overwrite: "if-changed", Delete: true, Verify: true},
+		},
+		"query-restore-preview.json": snapshotQueryPayload{
+			Op: "restore_preview",
+			RestorePreview: &restorePayload{
+				ResticSnapshotID: "abc123def456",
+				RepoPassword:     "repo-secret",
+				TargetPath:       "/",
+				IncludePaths:     []string{"/data/docs"},
+				Destination:      contractDestination(),
+				restoreOptions:   restoreOptions{Overwrite: "never"},
+			},
+		},
+		"query-file-versions.json": snapshotQueryPayload{
+			Op: "file_versions",
+			FileVersions: &fileVersionsPayload{
+				RepoPassword:      "repo-secret",
+				Destination:       contractDestination(),
+				ResticSnapshotIDs: []string{"abc123def456", "0123456789ab"},
+				Path:              "/data/docs/report.xlsx",
+			},
+		},
+		"query-diff.json": snapshotQueryPayload{
+			Op: "diff",
+			Diff: &snapshotDiffPayload{
+				RepoPassword: "repo-secret",
+				Destination:  contractDestination(),
+				Base:         "0123456789ab",
+				Target:       "abc123def456",
+			},
 		},
 		"browse.json": snapshotBrowsePayload{
 			snapshotRepoAccess: contractAccess(),

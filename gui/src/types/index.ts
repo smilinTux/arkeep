@@ -567,9 +567,10 @@ export interface Job {
   destination_results?: DestinationResults
   partial?: boolean
   // params: the parameters of a job started from the GUI with options (a
-  // repair's RepairParams), null otherwise. requested_by: the email of the
-  // admin who started it, '' for scheduled jobs.
-  params?: RepairParams | CheckParams | null
+  // repair's RepairParams, a check's CheckParams, a restore's
+  // RestoreJobParams), null otherwise. requested_by: the email of the admin
+  // who started it, '' for scheduled jobs.
+  params?: RepairParams | CheckParams | RestoreJobParams | null
   requested_by?: string
 }
 
@@ -620,6 +621,69 @@ export interface SnapshotBrowseResponse {
   entries: SnapshotFileEntry[]
 }
 
+/** One snapshot of a file's history (GET /snapshots/{id}/versions). */
+export interface FileVersion {
+  snapshot_id: string
+  restic_snapshot_id: string
+  /** When the snapshot was taken. */
+  created_at: string
+  /** False when the snapshot does not hold the path. */
+  present: boolean
+  type?: 'file' | 'dir' | 'symlink' | string
+  size: number
+  /** The file's modification time in that snapshot. */
+  mtime?: string
+}
+
+/** How a file differs between two snapshots (GET /snapshots/{id}/diff). */
+export type DiffKind = 'added' | 'removed' | 'modified'
+
+export interface DiffChange {
+  path: string
+  kind: DiffKind
+  /** Type and sizes are looked up for the first changes only. */
+  type?: string
+  /** Size in the base snapshot. */
+  size_before?: number
+  /** Size in the target snapshot. */
+  size_after?: number
+}
+
+/** restic diff's tally of one side: bytes count the data blobs, deduplicated. */
+export interface DiffStats {
+  files: number
+  dirs: number
+  bytes: number
+}
+
+export interface SnapshotRef {
+  id: string
+  restic_snapshot_id: string
+  created_at: string
+}
+
+export interface SnapshotDiffResponse {
+  base: SnapshotRef
+  target: SnapshotRef
+  diff: {
+    /** Changed files in path order, capped; truncated says some were left out. */
+    changes: DiffChange[]
+    truncated: boolean
+    /** Every changed file, by kind. */
+    counts: Partial<Record<DiffKind, number>>
+    added: DiffStats
+    removed: DiffStats
+  }
+}
+
+export interface FileVersionsResponse {
+  path: string
+  /** Every snapshot searched, newest first. */
+  items: FileVersion[]
+  /** Snapshots in the series; more than items when only the newest were searched. */
+  total: number
+}
+
 // ─── Snapshot ─────────────────────────────────────────────────────────────────
 
 export interface Snapshot {
@@ -645,6 +709,9 @@ export interface Snapshot {
   hostname: string
   is_imported: boolean
   created_at: string
+  // paths are the absolute paths the snapshot was taken of, as restic lists
+  // them (Windows drives as /C/...). Empty when unknown.
+  paths: string[]
   // summary is null when the restic summary of the snapshot is unknown: the
   // record predates it and no snapshot sync has filled it in yet, or the
   // snapshot was made by restic < 0.17.
@@ -851,6 +918,59 @@ export interface TokenResponse {
 
 export interface RestoreResponse {
   job_id: string
+}
+
+// ─── Restore options and preview ─────────────────────────────────────────────
+
+// OverwriteMode is restic restore --overwrite: what happens to a file that
+// already exists at the target.
+export type OverwriteMode = 'always' | 'if-changed' | 'if-newer' | 'never'
+
+// RestoreOptions are the optional restic restore flags of a restore request.
+export interface RestoreOptions {
+  overwrite?: OverwriteMode
+  // delete: remove files the snapshot does not hold from the restored
+  // folders, so they match the snapshot exactly.
+  delete?: boolean
+  // verify: read every restored file back and check it.
+  verify?: boolean
+}
+
+// RestoreAction is what a restore does with one file.
+export type RestoreAction = 'restored' | 'updated' | 'unchanged' | 'deleted'
+
+export interface RestorePreviewItem {
+  action: RestoreAction
+  path: string
+  size: number
+}
+
+// RestorePreview is the answer of POST /snapshots/{id}/restore/preview: what
+// the restore would do, from restic restore --dry-run. files and bytes count
+// every file per action; items is a sample of up to 50 files per action.
+export interface RestorePreview {
+  files: Partial<Record<RestoreAction, number>>
+  bytes: Partial<Record<RestoreAction, number>>
+  items: RestorePreviewItem[]
+  truncated: boolean
+  // warnings are paths an in-place restore leaves out.
+  warnings: string[]
+  summary: {
+    total_files: number
+    files_restored: number
+    files_skipped: number
+    files_deleted: number
+    total_bytes: number
+    bytes_restored: number
+    bytes_skipped: number
+  }
+}
+
+// RestoreJobParams are the parameters a restore job records (Job.params).
+export interface RestoreJobParams extends RestoreOptions {
+  target_path: string
+  // paths: how many files and folders were selected, 0 for the whole snapshot.
+  paths: number
 }
 
 export interface TriggerResponse {

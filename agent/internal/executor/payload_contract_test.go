@@ -27,6 +27,9 @@ func TestRestorePayloadContract(t *testing.T) {
 	if len(p.IncludePaths) == 0 {
 		t.Error("include_paths not decoded")
 	}
+	if p.Overwrite == "" || !p.Delete || !p.Verify {
+		t.Errorf("restore options not decoded: %+v", p.RestoreOptions)
+	}
 	d := p.Destination
 	if d.Type == "" || d.RepoURL == "" || len(d.Env) == 0 {
 		t.Errorf("destination type, repo_url or env not decoded: %+v", d)
@@ -98,5 +101,34 @@ func TestCheckPayloadContract(t *testing.T) {
 	}
 	if p.Mode != "rolling" || p.RollingPart != 3 || p.RollingParts != 30 || p.RepoPassword == "" || p.Destination.RepoURL == "" {
 		t.Errorf("check payload not decoded: %+v", p)
+	}
+}
+
+// TestRestorePreviewQueryContract decodes the restore in the golden restore
+// preview query (shared/testdata/contract/query-restore-preview.json) as the
+// executor does, refusing fields it would ignore.
+func TestRestorePreviewQueryContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../shared/testdata/contract/query-restore-preview.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var q struct {
+		Op             string          `json:"op"`
+		RestorePreview json.RawMessage `json:"restore_preview"`
+	}
+	if err := json.Unmarshal(raw, &q); err != nil {
+		t.Fatal(err)
+	}
+	if q.Op != "restore_preview" {
+		t.Errorf("op = %q, want restore_preview", q.Op)
+	}
+	dec := json.NewDecoder(bytes.NewReader(q.RestorePreview))
+	dec.DisallowUnknownFields()
+	var p restorePayload
+	if err := dec.Decode(&p); err != nil {
+		t.Fatalf("agent cannot decode the restore of a preview query: %v", err)
+	}
+	if err := p.validate(); err != nil {
+		t.Errorf("the golden preview restore does not validate: %v", err)
 	}
 }

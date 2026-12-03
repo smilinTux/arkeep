@@ -44,6 +44,7 @@ import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
 import type { PageAction } from '@/components/shared/pageActions'
 import { toast } from '@/composables/useToast'
+import { formatRestoreParams, isRestoreParams } from '@/lib/restore'
 
 // ---------------------------------------------------------------------------
 // Route
@@ -108,6 +109,16 @@ const PROGRESS_KEY = `arkeep:job-progress:${jobId}`
 // started while it was still running must not revert it back to a live state.
 const TERMINAL: JobStatus[] = ['succeeded', 'failed', 'cancelled', 'interrupted']
 const terminalSeen = ref(false)
+
+// paramLines lists the options the job was started with: a repair's or a
+// restore's. A check's are shown by checkParamsLabel instead.
+const paramLines = computed(() => {
+    const j = job.value
+    const p = j?.params
+    if (!j || !p) return []
+    if (isRestoreParams(p)) return formatRestoreParams(p)
+    return j.type === 'repair' ? formatParams(p as RepairParams) : []
+})
 
 // ---------------------------------------------------------------------------
 // Helpers — jobBadge/formatDate/formatDuration/formatBytes imported from
@@ -375,14 +386,14 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
 
         </div>
 
-        <!-- Repair or check parameters and requester (ADR 0026) -->
+        <!-- Repair, check or restore parameters and requester (ADR 0026) -->
         <div v-if="!loading && job && (job.params || job.requested_by)"
             class="border rounded-md p-4 flex flex-col gap-1 text-sm" data-testid="job-params">
             <i18n-t v-if="job.requested_by" keypath="jobDetail.startedBy" tag="p" scope="global" class="text-muted-foreground">
                 <template #user><span class="text-foreground">{{ job.requested_by }}</span></template>
             </i18n-t>
             <p v-if="job.type === 'check' && checkParamsLabel(job)" class="text-xs">{{ checkParamsLabel(job) }}</p>
-            <p v-for="line in (job.params && job.type === 'repair' ? formatParams(job.params as RepairParams) : [])" :key="line" class="font-mono text-xs">
+            <p v-for="line in paramLines" :key="line" class="font-mono text-xs">
                 {{ line }}
             </p>
         </div>

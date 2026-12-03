@@ -1298,6 +1298,16 @@ func (s *Server) ReportSnapshotBrowse(ctx context.Context, req *proto.SnapshotBr
 	return &proto.SnapshotBrowseResponse{Ok: true}, nil
 }
 
+// ReportSnapshotQuery receives the answer to a JOB_TYPE_SNAPSHOT_QUERY from an
+// agent and hands it to the REST request waiting for it.
+func (s *Server) ReportSnapshotQuery(ctx context.Context, req *proto.SnapshotQueryReport) (*proto.SnapshotQueryResponse, error) {
+	if _, err := s.authenticateAgent(ctx, req.AgentId); err != nil {
+		return nil, err
+	}
+	s.agentManager.DeliverSnapshotQuery(req)
+	return &proto.SnapshotQueryResponse{Ok: true}, nil
+}
+
 // UploadSnapshotDownload receives the output of restic dump from an agent in
 // response to a JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE request and hands it to the
 // HTTP download waiting for it. The handler stays parked while the download

@@ -992,9 +992,155 @@ func (r *retryWatcher) checkLine(line string) {
 // lchown errors are propagated as-is.
 // On SELinux hosts the removal of a security label is always tolerated (issue
 // #424, see isSELinuxLabelRemoval).
-func (w *Wrapper) Restore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string) error {
-	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, runtime.GOOS)
-	return w.runRestoreJSON(ctx, dest, args, hostRoot)
+//
+// opts sets how files already at the target are treated (see RestoreOptions).
+// The returned summary is restic's count of what it wrote, skipped and deleted.
+func (w *Wrapper) Restore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string, opts RestoreOptions) (RestoreSummary, error) {
+	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, opts, runtime.GOOS)
+	return w.runRestoreJSON(ctx, dest, args, hostRoot, nil)
+}
+
+// RestoreOptions are the restic restore flags a restore may set. The zero
+// value is restic's default: overwrite every existing file, delete nothing,
+// verify nothing.
+type RestoreOptions struct {
+	// Overwrite is restic's --overwrite mode, one of OverwriteModes. Empty
+	// keeps restic's default ("always").
+	Overwrite string `json:"overwrite,omitempty"`
+	// Delete removes files from the restored folders that the snapshot does
+	// not hold, so they match the snapshot exactly (--delete).
+	Delete bool `json:"delete,omitempty"`
+	// Verify reads every restored file back and checks its content (--verify).
+	Verify bool `json:"verify,omitempty"`
+}
+
+// OverwriteModes lists the values RestoreOptions.Overwrite accepts.
+var OverwriteModes = []string{"always", "if-changed", "if-newer", "never"}
+
+// RestoreSummary is restic's closing count of a restore. restic counts
+// directories as files in FilesRestored.
+type RestoreSummary struct {
+	TotalFiles    uint64 `json:"total_files"`
+	FilesRestored uint64 `json:"files_restored"`
+	FilesSkipped  uint64 `json:"files_skipped"`
+	FilesDeleted  uint64 `json:"files_deleted"`
+	TotalBytes    uint64 `json:"total_bytes"`
+	BytesRestored uint64 `json:"bytes_restored"`
+	BytesSkipped  uint64 `json:"bytes_skipped"`
+}
+
+// RestorePreviewItem is one file a restore would touch.
+type RestorePreviewItem struct {
+	// Action is what the restore would do with the file: "restored" (new),
+	// "updated" (overwritten), "unchanged" (left as it is) or "deleted".
+	Action string `json:"action"`
+	// Path is the file's path in the snapshot.
+	Path string `json:"path"`
+	Size uint64 `json:"size"`
+}
+
+// RestorePreview is what a restore would do, read from restic restore --dry-run.
+type RestorePreview struct {
+	Summary RestoreSummary `json:"summary"`
+	// Files counts the files (not directories) per action.
+	Files map[string]uint64 `json:"files"`
+	// Bytes sums the size of those files per action.
+	Bytes map[string]uint64 `json:"bytes"`
+	// Items lists up to the sample limit of files per action, in restic's order.
+	Items []RestorePreviewItem `json:"items"`
+	// Truncated is set when an action had more files than Items lists.
+	Truncated bool `json:"truncated"`
+}
+
+// PreviewRestore runs the restore as restic restore --dry-run -vv and reports
+// what it would do. Nothing is written, not even the target folder. sample
+// caps the files listed per action. A selection that matches nothing is not
+// an error here: the preview counts nothing. opts.Verify is left out: it does
+// not change what the restore does, and restic refuses it with --dry-run.
+// Paths under hostRoot are reported as host paths.
+func (w *Wrapper) PreviewRestore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string, opts RestoreOptions, sample int) (RestorePreview, error) {
+	opts.Verify = false
+	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, opts, runtime.GOOS)
+	// --no-lock: a dry run only reads the repository, like ls.
+	args = append([]string{args[0], "--dry-run", "-vv", "--no-lock"}, args[1:]...)
+	c := newPreviewCollector(sample)
+	summary, err := w.runRestoreJSON(ctx, dest, args, hostRoot, c.add)
+	if err != nil && !errors.Is(err, ErrNothingRestored) {
+		return RestorePreview{}, err
+	}
+	out := c.result()
+	out.Summary = summary
+	// restic names the files where the agent sees them; a Docker agent sees
+	// the host under hostRoot, and the user knows them by their host path.
+	if hostRoot != "" {
+		for i, it := range out.Items {
+			if rest, ok := strings.CutPrefix(it.Path, hostRoot); ok && strings.HasPrefix(rest, "/") {
+				out.Items[i].Path = rest
+			}
+		}
+	}
+	return out, nil
+}
+
+// previewCollector turns the verbose_status lines of a dry run into a
+// RestorePreview. restic reports a directory after its contents, so an item
+// that is the parent of one already seen is a directory and is not counted.
+// An empty directory has no contents and counts as an empty file.
+type previewCollector struct {
+	sample    int
+	parents   map[string]struct{}
+	perAction map[string]int
+	out       RestorePreview
+}
+
+func newPreviewCollector(sample int) *previewCollector {
+	return &previewCollector{
+		sample:    sample,
+		parents:   map[string]struct{}{},
+		perAction: map[string]int{},
+		out:       RestorePreview{Files: map[string]uint64{}, Bytes: map[string]uint64{}, Items: []RestorePreviewItem{}},
+	}
+}
+
+func (c *previewCollector) add(line []byte) {
+	var ev struct {
+		MessageType string `json:"message_type"`
+		Action      string `json:"action"`
+		Item        string `json:"item"`
+		Size        uint64 `json:"size"`
+	}
+	if json.Unmarshal(line, &ev) != nil || ev.MessageType != "verbose_status" || ev.Item == "" {
+		return
+	}
+	if _, isDir := c.parents[ev.Item]; isDir {
+		return
+	}
+	for dir := parentPath(ev.Item); dir != ""; dir = parentPath(dir) {
+		if _, seen := c.parents[dir]; seen {
+			break
+		}
+		c.parents[dir] = struct{}{}
+	}
+	c.out.Files[ev.Action]++
+	c.out.Bytes[ev.Action] += ev.Size
+	if c.perAction[ev.Action] < c.sample {
+		c.perAction[ev.Action]++
+		c.out.Items = append(c.out.Items, RestorePreviewItem{Action: ev.Action, Path: ev.Item, Size: ev.Size})
+	} else {
+		c.out.Truncated = true
+	}
+}
+
+func (c *previewCollector) result() RestorePreview { return c.out }
+
+// parentPath returns the folder holding p, a snapshot path such as "/a/b" or
+// `C:\a\b`, or "" when p is at the root.
+func parentPath(p string) string {
+	i := strings.LastIndexAny(p, `/\`)
+	if i <= 0 {
+		return ""
+	}
+	return p[:i]
 }
 
 // escapeGlob escapes the glob pattern characters in p, a literal path, so
@@ -1030,10 +1176,21 @@ func escapeGlob(p, goos string) string {
 // SELinux), which SELinux always refuses. An in-place restore keeps restoring
 // the labels saved in the snapshot. goos is a parameter so the function can
 // be tested without cross-compiling.
-func buildRestoreArgs(snapshotID, targetDir string, includePaths []string, excludePaths []string, goos string) []string {
+//
+// opts adds --overwrite, --delete and --verify when set.
+func buildRestoreArgs(snapshotID, targetDir string, includePaths []string, excludePaths []string, opts RestoreOptions, goos string) []string {
 	args := []string{"restore", "--target", targetDir, "--json"}
 	if goos == "linux" && targetDir != "/" {
 		args = append(args, "--exclude-xattr", "security.selinux")
+	}
+	if opts.Overwrite != "" {
+		args = append(args, "--overwrite", opts.Overwrite)
+	}
+	if opts.Delete {
+		args = append(args, "--delete")
+	}
+	if opts.Verify {
+		args = append(args, "--verify")
 	}
 	for _, p := range includePaths {
 		args = append(args, "--include", escapeGlob(p, goos))
@@ -1157,6 +1314,262 @@ func buildDumpArgs(snapshotID, path string, archive bool) []string {
 	return append(args, "--", snapshotID, path)
 }
 
+// FileVersion is a path as one snapshot holds it.
+type FileVersion struct {
+	// Snapshot is the snapshot ID as the caller named it.
+	Snapshot string `json:"snapshot"`
+	Type     string `json:"type"`
+	Size     int64  `json:"size"`
+	Mtime    string `json:"mtime"`
+}
+
+// FileVersions is what FindVersions found: the snapshots that hold the path,
+// and the snapshot IDs the repository does not have.
+type FileVersions struct {
+	Versions []FileVersion `json:"versions"`
+	Missing  []string      `json:"missing"`
+}
+
+// noMatchingID matches restic's error for a snapshot ID the repository does
+// not have (restic 0.20.0: no matching ID found for prefix "deadbeef").
+var noMatchingID = regexp.MustCompile(`no matching ID found for prefix \\?"([0-9a-fA-F]+)\\?"`)
+
+// FindVersions looks for path in each snapshot of snapshotIDs with one restic
+// find, which reads only the folders along the path, not whole snapshots.
+// restic stops at the first snapshot ID it does not know (one forgotten
+// since the caller listed it): that ID goes to Missing and the find runs
+// again without it.
+func (w *Wrapper) FindVersions(ctx context.Context, dest Destination, snapshotIDs []string, path string) (FileVersions, error) {
+	out := FileVersions{Versions: []FileVersion{}, Missing: []string{}}
+	ids := slices.Clone(snapshotIDs)
+	for len(ids) > 0 {
+		raw, err := w.output(ctx, dest, buildFindArgs(ids, path, runtime.GOOS))
+		if err != nil {
+			m := noMatchingID.FindStringSubmatch(err.Error())
+			if m == nil || !slices.Contains(ids, m[1]) {
+				return FileVersions{}, err
+			}
+			out.Missing = append(out.Missing, m[1])
+			ids = slices.DeleteFunc(ids, func(id string) bool { return id == m[1] })
+			continue
+		}
+		versions, err := parseFindVersions(raw, ids, path)
+		if err != nil {
+			return FileVersions{}, err
+		}
+		out.Versions = versions
+		break
+	}
+	return out, nil
+}
+
+// buildFindArgs constructs the restic find arguments that look for one path
+// in the given snapshots. The path is escaped so restic matches it literally,
+// and it starts with "/", so it matches from the snapshot root only.
+func buildFindArgs(snapshotIDs []string, path, goos string) []string {
+	args := []string{"find", "--json", "--no-lock"}
+	for _, id := range snapshotIDs {
+		args = append(args, "--snapshot", id)
+	}
+	return append(args, "--", escapeGlob(path, goos))
+}
+
+// parseFindVersions reads restic find --json output: one object per snapshot
+// with hits, named by its full ID. Each is reported under the ID in ids it
+// starts with; a match for another path (none is expected) is ignored.
+func parseFindVersions(raw []byte, ids []string, path string) ([]FileVersion, error) {
+	var found []struct {
+		Snapshot string `json:"snapshot"`
+		Matches  []struct {
+			Path  string `json:"path"`
+			Type  string `json:"type"`
+			Size  int64  `json:"size"`
+			Mtime string `json:"mtime"`
+		} `json:"matches"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &found); err != nil {
+		return nil, fmt.Errorf("restic: cannot read find output: %w", err)
+	}
+	out := []FileVersion{}
+	for _, f := range found {
+		i := slices.IndexFunc(ids, func(id string) bool { return strings.HasPrefix(f.Snapshot, id) })
+		if i < 0 {
+			continue
+		}
+		for _, m := range f.Matches {
+			if m.Path == path {
+				out = append(out, FileVersion{Snapshot: ids[i], Type: m.Type, Size: m.Size, Mtime: m.Mtime})
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+// DiffChange is one file that differs between two snapshots.
+type DiffChange struct {
+	Path string `json:"path"`
+	// Kind is "added", "removed" or "modified" (content or type changed).
+	Kind string `json:"kind"`
+	// Type and the sizes come from the snapshots themselves; they are empty
+	// for changes past the size lookup cap. SizeBefore is the size in the
+	// base snapshot, SizeAfter in the target.
+	Type       string `json:"type,omitempty"`
+	SizeBefore *int64 `json:"size_before,omitempty"`
+	SizeAfter  *int64 `json:"size_after,omitempty"`
+}
+
+// DiffStats is restic diff's tally of what one side has that the other has
+// not. Bytes counts the data blobs, after deduplication.
+type DiffStats struct {
+	Files int    `json:"files"`
+	Dirs  int    `json:"dirs"`
+	Bytes uint64 `json:"bytes"`
+}
+
+// SnapshotDiff is what changed from a base snapshot to a target snapshot.
+type SnapshotDiff struct {
+	// Changes lists changed files (not folders) in path order, at most the
+	// cap given to Diff; Truncated says some were left out.
+	Changes   []DiffChange `json:"changes"`
+	Truncated bool         `json:"truncated"`
+	// Counts tallies every changed file by kind, listed or not.
+	Counts  map[string]int `json:"counts"`
+	Added   DiffStats      `json:"added"`
+	Removed DiffStats      `json:"removed"`
+}
+
+// diffKinds maps restic diff's modifiers to change kinds: + added, - removed,
+// M content changed, T type changed (a file became a link, say).
+var diffKinds = map[string]string{"+": "added", "-": "removed", "M": "modified", "T": "modified"}
+
+// Diff compares two snapshots of one repository with restic diff, listing at
+// most maxChanges changed files, then looks up the type and sizes of the
+// first sizeLookup of them on both sides with one restic find, which reads
+// only the folders along those paths.
+func (w *Wrapper) Diff(ctx context.Context, dest Destination, base, target string, maxChanges, sizeLookup int) (SnapshotDiff, error) {
+	out := SnapshotDiff{Changes: []DiffChange{}, Counts: map[string]int{}}
+	cmd := w.buildCmd(ctx, dest, []string{"diff", "--json", "--no-lock", "--", base, target})
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return SnapshotDiff{}, fmt.Errorf("restic: failed to open stdout pipe: %w", err)
+	}
+	var stderrBuf strings.Builder
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Start(); err != nil {
+		return SnapshotDiff{}, fmt.Errorf("restic: failed to start: %w", err)
+	}
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		addDiffLine(&out, scanner.Bytes(), maxChanges)
+	}
+	if err := scanner.Err(); err != nil {
+		killAndWait(cmd)
+		return SnapshotDiff{}, fmt.Errorf("restic: error reading diff output: %w", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		return SnapshotDiff{}, commandError(err, stderrBuf.String())
+	}
+
+	lookup := out.Changes[:min(sizeLookup, len(out.Changes))]
+	if len(lookup) == 0 {
+		return out, nil
+	}
+	paths := make([]string, len(lookup))
+	for i, c := range lookup {
+		paths[i] = c.Path
+	}
+	raw, err := w.output(ctx, dest, buildFindPathsArgs([]string{base, target}, paths, runtime.GOOS))
+	if err != nil {
+		return SnapshotDiff{}, err
+	}
+	if err := fillDiffSizes(lookup, raw, base, target); err != nil {
+		return SnapshotDiff{}, err
+	}
+	return out, nil
+}
+
+// addDiffLine adds one line of restic diff --json output to d. Folders
+// (paths ending in "/") are left out: their files are listed, and the
+// statistics count them.
+func addDiffLine(d *SnapshotDiff, line []byte, maxChanges int) {
+	var ev struct {
+		MessageType string    `json:"message_type"`
+		Path        string    `json:"path"`
+		Modifier    string    `json:"modifier"`
+		Added       DiffStats `json:"added"`
+		Removed     DiffStats `json:"removed"`
+	}
+	if json.Unmarshal(line, &ev) != nil {
+		return
+	}
+	switch ev.MessageType {
+	case "statistics":
+		d.Added, d.Removed = ev.Added, ev.Removed
+	case "change":
+		kind, ok := diffKinds[ev.Modifier]
+		if !ok || strings.HasSuffix(ev.Path, "/") {
+			return
+		}
+		d.Counts[kind]++
+		if len(d.Changes) < maxChanges {
+			d.Changes = append(d.Changes, DiffChange{Path: ev.Path, Kind: kind})
+		} else {
+			d.Truncated = true
+		}
+	}
+}
+
+// buildFindPathsArgs is buildFindArgs for several paths.
+func buildFindPathsArgs(snapshotIDs, paths []string, goos string) []string {
+	args := buildFindArgs(snapshotIDs, paths[0], goos)
+	for _, p := range paths[1:] {
+		args = append(args, escapeGlob(p, goos))
+	}
+	return args
+}
+
+// fillDiffSizes sets the type and sizes of changes from restic find --json
+// output over the base and target snapshots.
+func fillDiffSizes(changes []DiffChange, raw []byte, base, target string) error {
+	var found []struct {
+		Snapshot string `json:"snapshot"`
+		Matches  []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			Size int64  `json:"size"`
+		} `json:"matches"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &found); err != nil {
+		return fmt.Errorf("restic: cannot read find output: %w", err)
+	}
+	at := make(map[string]int, len(changes))
+	for i, c := range changes {
+		at[c.Path] = i
+	}
+	for _, f := range found {
+		isBase, isTarget := strings.HasPrefix(f.Snapshot, base), strings.HasPrefix(f.Snapshot, target)
+		for _, m := range f.Matches {
+			i, ok := at[m.Path]
+			if !ok {
+				continue
+			}
+			size := m.Size
+			if isBase {
+				changes[i].SizeBefore = &size
+			}
+			if isTarget {
+				changes[i].SizeAfter = &size
+				changes[i].Type = m.Type
+			} else if changes[i].Type == "" {
+				changes[i].Type = m.Type
+			}
+		}
+	}
+	return nil
+}
+
 // StatsResult holds the real on-disk footprint of a restic repository.
 type StatsResult struct {
 	// TotalSize is the deduplicated, compressed size of all data stored in the
@@ -1242,8 +1655,12 @@ func parseResticStats(r io.Reader) (StatsResult, bool, error) {
 // with a bind-mounted host filesystem); SELinux label removals are tolerated
 // everywhere (see isOnlyToleratedRestoreErrors). Any other error is propagated
 // unchanged.
-func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []string, hostRoot string) error {
-	return w.withLockRetry(ctx, dest, func() error {
+//
+// It returns restic's closing summary. onLine, when set, sees every stdout line.
+func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []string, hostRoot string, onLine func([]byte)) (RestoreSummary, error) {
+	var summary RestoreSummary
+	err := w.withLockRetry(ctx, dest, func() error {
+		summary = RestoreSummary{}
 		cmd := w.buildCmd(ctx, dest, args)
 
 		stdout, err := cmd.StdoutPipe()
@@ -1262,9 +1679,17 @@ func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []s
 		// summary is kept, to tell whether anything matched.
 		var empty bool
 		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for scanner.Scan() {
-			if e, ok := emptyRestoreSummary(scanner.Bytes()); ok {
-				empty = e
+			line := scanner.Bytes()
+			if s, ok := parseRestoreSummary(line); ok {
+				// total_files counts every restored entry, directories
+				// included, so it is zero only when the selection matched
+				// nothing; restic leaves it out of the JSON then.
+				summary, empty = s, s.TotalFiles == 0
+			}
+			if onLine != nil {
+				onLine(line)
 			}
 		}
 		if err := scanner.Err(); err != nil {
@@ -1284,6 +1709,20 @@ func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []s
 		}
 		return nil
 	})
+	return summary, err
+}
+
+// parseRestoreSummary parses one line of `restic restore --json` output and
+// reports whether it is the closing summary.
+func parseRestoreSummary(line []byte) (RestoreSummary, bool) {
+	var ev struct {
+		MessageType string `json:"message_type"`
+		RestoreSummary
+	}
+	if json.Unmarshal(line, &ev) != nil || ev.MessageType != "summary" {
+		return RestoreSummary{}, false
+	}
+	return ev.RestoreSummary, true
 }
 
 // ErrNothingRestored is returned when restic restore succeeded but matched
@@ -1291,22 +1730,6 @@ func (w *Wrapper) runRestoreJSON(ctx context.Context, dest Destination, args []s
 // does not contain. restic exits 0 in that case, so without this check the
 // job would succeed without writing a single file.
 var ErrNothingRestored = errors.New("restic: nothing in the snapshot matched the files to restore")
-
-// emptyRestoreSummary reports, for one line of `restic restore --json` output,
-// whether it is the summary (ok) and whether that summary counts no entries
-// (empty). total_files counts every restored entry, directories included, so
-// it is zero only when the selection matched nothing; restic leaves it out of
-// the JSON then.
-func emptyRestoreSummary(line []byte) (empty, ok bool) {
-	var ev struct {
-		MessageType string `json:"message_type"`
-		TotalFiles  uint64 `json:"total_files"`
-	}
-	if json.Unmarshal(line, &ev) != nil || ev.MessageType != "summary" {
-		return false, false
-	}
-	return ev.TotalFiles == 0, true
-}
 
 // isOnlyToleratedRestoreErrors returns true when every error restic
 // encountered left the file data intact and is one of:

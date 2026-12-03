@@ -25,7 +25,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Camera, Info, Layers, List, MoreHorizontal, RefreshCcw, RotateCcw, SearchX, Trash2, X } from '@lucide/vue'
+import { Camera, GitCompareArrows, Info, Layers, List, MoreHorizontal, RefreshCcw, RotateCcw, SearchX, Trash2, X } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
@@ -622,6 +622,11 @@ useLiveRefresh('snapshots', refresh)
                             {{ t('snapshots.details') }}
                         </DropdownMenuItem>
                         <template v-if="authStore.isAdmin">
+                            <DropdownMenuItem v-if="!snapshot.destination_deleted"
+                                @click="router.push({ name: 'snapshot-compare', params: { id: snapshot.id } })">
+                                <GitCompareArrows class="w-4 h-4 mr-2" />
+                                {{ t('snapshots.compare') }}
+                            </DropdownMenuItem>
                             <DropdownMenuItem @click="openRestoreSheet(snapshot)">
                                 <RotateCcw class="w-4 h-4 mr-2" />
                                 {{ t('snapshots.restore') }}

@@ -100,3 +100,13 @@ func checkRestoreComponent(p string, fi fs.FileInfo, uid int, target bool) error
 	}
 	return nil
 }
+
+// checkRestoreTarget applies the checks of secureRestoreTarget to the parts
+// of dir that exist, without creating anything. A restore preview uses it to
+// report a target the restore would refuse.
+func checkRestoreTarget(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("restore target %q must be an absolute path", dir)
+	}
+	return checkRestorePath(filepath.Clean(dir), os.Geteuid(), false)
+}

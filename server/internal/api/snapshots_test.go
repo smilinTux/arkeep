@@ -197,6 +197,34 @@ func TestSnapshotHandler_GetByID(t *testing.T) {
 		}
 	})
 
+	t.Run("returns the paths the snapshot holds", func(t *testing.T) {
+		e := newTestEnv(t)
+		s := createDBSnapshot(t, e.deps)
+		s.Sources = `[{"type":"directory","path":"/srv/www"},{"type":"docker-volume","path":"pg_data"}]`
+		if err := e.deps.gdb.Save(s).Error; err != nil {
+			t.Fatalf("save sources: %v", err)
+		}
+		bare := createDBSnapshot(t, e.deps)
+
+		var data struct {
+			Paths []string `json:"paths"`
+		}
+		resp := e.get(t, "/api/v1/snapshots/"+s.ID.String(), e.userToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		decodeData(t, resp, &data)
+		if len(data.Paths) != 1 || data.Paths[0] != "/srv/www" {
+			t.Errorf("paths = %q, want [/srv/www]", data.Paths)
+		}
+
+		data.Paths = nil
+		resp = e.get(t, "/api/v1/snapshots/"+bare.ID.String(), e.userToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		decodeData(t, resp, &data)
+		if data.Paths == nil || len(data.Paths) != 0 {
+			t.Errorf("paths = %#v, want an empty array", data.Paths)
+		}
+	})
+
 	t.Run("returns 404 for non-existent snapshot", func(t *testing.T) {
 		e := newTestEnv(t)
 		resp := e.get(t, "/api/v1/snapshots/00000000-0000-0000-0000-000000000001", e.adminToken(t))

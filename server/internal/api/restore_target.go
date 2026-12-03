@@ -31,6 +31,23 @@ func restoreSelection(includePaths []string, sourcesJSON string) []string {
 	return sources
 }
 
+// snapshotPaths returns the paths a snapshot holds, as restic lists them in
+// the snapshot: absolute, with forward slashes, and Windows drive paths in
+// restic's form (C:\Users becomes /C/Users). Sources that are not paths in
+// the snapshot (docker-volume:// URIs, command sources) are left out. It never
+// returns nil, so the JSON field is always an array.
+func snapshotPaths(sourcesJSON string) []string {
+	out := []string{}
+	for _, p := range restoreSelection(nil, sourcesJSON) {
+		c, ok := comparablePath(p)
+		if !ok {
+			continue
+		}
+		out = append(out, toResticWindowsPath(c))
+	}
+	return out
+}
+
 // nestedRestoreTarget reports whether restoring paths to the folder target
 // would nest them inside their own original location. restic recreates each
 // path's full absolute path below the target, so restoring /data/app to

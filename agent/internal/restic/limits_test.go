@@ -156,7 +156,7 @@ func TestLimits_EveryCommand(t *testing.T) {
 	}
 	commands := map[string][]string{
 		"backup":  buildBackupArgs(BackupOptions{Sources: []string{"/data"}}, "linux"),
-		"restore": buildRestoreArgs("abc123", "/restore", nil, nil, "linux"),
+		"restore": buildRestoreArgs("abc123", "/restore", nil, nil, RestoreOptions{}, "linux"),
 		"check":   check,
 		"forget":  forget,
 		"ls":      buildLsArgs("abc123", "/"),

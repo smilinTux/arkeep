@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -87,6 +89,10 @@ type snapshotResponse struct {
 	Hostname             string `json:"hostname"`
 	IsImported           bool   `json:"is_imported"`
 	CreatedAt            string `json:"created_at"`
+	// Paths are the absolute paths the snapshot was taken of, in the form
+	// restic stores them (see snapshotPaths), so the snapshot browser can open
+	// at what was backed up instead of at the filesystem root.
+	Paths []string `json:"paths"`
 	// Summary is null when the restic summary of the snapshot is unknown (see
 	// db.SnapshotSummary).
 	Summary *snapshotSummaryResponse `json:"summary"`
@@ -138,6 +144,48 @@ type restoreRequest struct {
 	// are used for this one restore and never persisted.
 	Credentials  map[string]string `json:"credentials,omitempty"`
 	RepoPassword string            `json:"repo_password,omitempty"`
+	restoreOptions
+}
+
+// restoreOptions are the restic restore flags a restore may set. The zero
+// value is restic's default: overwrite every existing file, delete nothing,
+// verify nothing. Mirrors restic.RestoreOptions in the agent.
+type restoreOptions struct {
+	// Overwrite is restic's --overwrite mode: always, if-changed, if-newer or
+	// never. Empty keeps restic's default (always).
+	Overwrite string `json:"overwrite,omitempty"`
+	// Delete removes files the snapshot does not hold from the restored
+	// folders, so they match the snapshot exactly (--delete).
+	Delete bool `json:"delete,omitempty"`
+	// Verify reads every restored file back and checks it (--verify).
+	Verify bool `json:"verify,omitempty"`
+}
+
+// restoreOverwriteModes are the values restoreOptions.Overwrite accepts.
+var restoreOverwriteModes = []string{"always", "if-changed", "if-newer", "never"}
+
+// validateRestoreOptions returns why the options cannot be used for a restore
+// of includePaths to target, or "" when they can.
+func validateRestoreOptions(o restoreOptions, target string, includePaths []string) string {
+	if o.Overwrite != "" && !slices.Contains(restoreOverwriteModes, o.Overwrite) {
+		return "overwrite must be one of always, if-changed, if-newer or never"
+	}
+	// In place, the restore target is the root of the machine: --delete
+	// without a selection would remove everything the snapshot does not
+	// hold. restic refuses it too.
+	if o.Delete && target == "/" && len(includePaths) == 0 {
+		return "an exact match restore to the original location needs the files or folders to restore: select them first"
+	}
+	return ""
+}
+
+// restoreJobParams is what a restore job records in db.Job.Params, shown on
+// the job page. It holds no secret.
+type restoreJobParams struct {
+	TargetPath string `json:"target_path"`
+	// Paths counts the selected files and folders, 0 for the whole snapshot.
+	Paths int `json:"paths"`
+	restoreOptions
 }
 
 // restoreResponse is returned after a restore job is successfully dispatched.
@@ -153,6 +201,97 @@ type restorePayload struct {
 	TargetPath       string            `json:"target_path"`
 	IncludePaths     []string          `json:"include_paths,omitempty"`
 	Destination      destinationFields `json:"destination"`
+	restoreOptions
+}
+
+// snapshotQueryPayload is the JSON-encoded payload for JOB_TYPE_SNAPSHOT_QUERY.
+// Op names the question; the field of the same name carries its input.
+// Mirrors snapshotQueryPayload in the agent's connection manager.
+type snapshotQueryPayload struct {
+	Op string `json:"op"`
+	// RestorePreview is the restore to preview, for op "restore_preview".
+	RestorePreview *restorePayload `json:"restore_preview,omitempty"`
+	// FileVersions asks for one path in several snapshots, for op
+	// "file_versions".
+	FileVersions *fileVersionsPayload `json:"file_versions,omitempty"`
+	// Diff compares two snapshots of one repository, for op "diff".
+	Diff *snapshotDiffPayload `json:"diff,omitempty"`
+}
+
+// snapshotDiffPayload asks the agent what changed from the base snapshot to
+// the target snapshot (restic diff).
+type snapshotDiffPayload struct {
+	RepoPassword string            `json:"repo_password"`
+	Destination  destinationFields `json:"destination"`
+	Base         string            `json:"base"`
+	Target       string            `json:"target"`
+}
+
+// snapshotRef names one side of a diff.
+type snapshotRef struct {
+	ID               string `json:"id"`
+	ResticSnapshotID string `json:"restic_snapshot_id"`
+	CreatedAt        string `json:"created_at"`
+}
+
+func refOf(s *db.Snapshot) snapshotRef {
+	return snapshotRef{ID: s.ID.String(), ResticSnapshotID: s.SnapshotID, CreatedAt: s.SnapshotAt.UTC().Format(time.RFC3339)}
+}
+
+// snapshotDiffResponse is what changed from Base to Target. Diff is the
+// agent's answer: the changed files with their kind and sizes, the counts per
+// kind, and restic's tally of files, folders and bytes added and removed.
+type snapshotDiffResponse struct {
+	Base   snapshotRef     `json:"base"`
+	Target snapshotRef     `json:"target"`
+	Diff   json.RawMessage `json:"diff"`
+}
+
+// fileVersionsPayload asks the agent for path in each of the snapshots of
+// one repository (restic find).
+type fileVersionsPayload struct {
+	RepoPassword      string            `json:"repo_password"`
+	Destination       destinationFields `json:"destination"`
+	ResticSnapshotIDs []string          `json:"restic_snapshot_ids"`
+	Path              string            `json:"path"`
+}
+
+// fileVersionsAnswer is the agent's answer to a file_versions query: the
+// snapshots that hold the path, and the snapshot IDs the repository no
+// longer has (a record not yet evicted by snapshot sync).
+type fileVersionsAnswer struct {
+	Versions []struct {
+		Snapshot string `json:"snapshot"`
+		Type     string `json:"type"`
+		Size     int64  `json:"size"`
+		Mtime    string `json:"mtime"`
+	} `json:"versions"`
+	Missing []string `json:"missing"`
+}
+
+// fileVersionsLimit caps the snapshots a file_versions query searches, the
+// newest of the series.
+const fileVersionsLimit = 100
+
+// fileVersionResponse is one snapshot of a file's history. Present is false
+// when the snapshot does not hold the path; the other file fields are then
+// empty.
+type fileVersionResponse struct {
+	SnapshotID       string `json:"snapshot_id"`
+	ResticSnapshotID string `json:"restic_snapshot_id"`
+	CreatedAt        string `json:"created_at"`
+	Present          bool   `json:"present"`
+	Type             string `json:"type,omitempty"`
+	Size             int64  `json:"size"`
+	Mtime            string `json:"mtime,omitempty"`
+}
+
+// fileVersionsResponse is the history of one path: every snapshot searched,
+// newest first, and how many snapshots the series holds in all.
+type fileVersionsResponse struct {
+	Path  string                `json:"path"`
+	Items []fileVersionResponse `json:"items"`
+	Total int64                 `json:"total"`
 }
 
 // snapshotRepoAccess is the part of the browse and download payloads that
@@ -230,6 +369,7 @@ func snapshotWithNamesToResponse(s repositories.SnapshotWithNames) snapshotRespo
 		Hostname:             s.Hostname,
 		IsImported:           s.IsImported,
 		CreatedAt:            s.SnapshotAt.UTC().Format(time.RFC3339),
+		Paths:                snapshotPaths(s.Sources),
 		Summary:              newSnapshotSummaryResponse(&s.Snapshot),
 	}
 }
@@ -507,9 +647,20 @@ func (h *SnapshotHandler) failUndispatchedRestore(ctx context.Context, jobID uui
 	}
 }
 
-// Restore handles POST /api/v1/snapshots/{id}/restore.
-// Creates a restore job and dispatches it to the chosen agent via gRPC.
-// The agent will run `restic restore <snapshot_id> --target <target_path>`.
+// preparedRestore is a restore request that passed every check, with the
+// payload the agent receives.
+type preparedRestore struct {
+	snapshotID  uuid.UUID
+	snapshot    *db.Snapshot
+	agentID     uuid.UUID
+	destDeleted bool
+	req         restoreRequest
+	payload     restorePayload
+}
+
+// prepareRestore reads and checks a restore request, for Restore and
+// PreviewRestore alike. It writes the error response and returns ok=false on
+// failure.
 //
 // Flow:
 //  1. Load snapshot → get restic_snapshot_id, destination_id, policy_id
@@ -519,33 +670,34 @@ func (h *SnapshotHandler) failUndispatchedRestore(ctx context.Context, jobID uui
 //  3. Resolve repo password (from the policy, or the destination if imported;
 //     for a deleted destination with neither, from the caller)
 //  4. Require the chosen agent to be online — a restore is never queued
-//  5. Create db.Job{Type: "restore"} for the chosen agent
-//  6. Build and dispatch JobAssignment with JOB_TYPE_RESTORE; if dispatch
-//     still fails, the job is marked failed rather than left pending
-func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
+func (h *SnapshotHandler) prepareRestore(w http.ResponseWriter, r *http.Request) (*preparedRestore, bool) {
 	snapshotID, ok := parseUUID(w, r, "id")
 	if !ok {
-		return
+		return nil, false
 	}
 
 	var req restoreRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		ErrBadRequest(w, "invalid request body")
-		return
+		return nil, false
 	}
 	if req.AgentID == "" {
 		ErrBadRequest(w, "agent_id is required")
-		return
+		return nil, false
 	}
 	if req.TargetPath == "" {
 		ErrBadRequest(w, "target_path is required")
-		return
+		return nil, false
 	}
 
 	agentID, err := uuid.Parse(req.AgentID)
 	if err != nil {
 		ErrBadRequest(w, "invalid agent_id: must be a valid UUID")
-		return
+		return nil, false
+	}
+	if msg := validateRestoreOptions(req.restoreOptions, req.TargetPath, req.IncludePaths); msg != "" {
+		ErrBadRequest(w, msg)
+		return nil, false
 	}
 
 	ctx := r.Context()
@@ -555,11 +707,11 @@ func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, repositories.ErrNotFound) {
 			ErrNotFound(w)
-			return
+			return nil, false
 		}
 		h.logger.Error("failed to load snapshot for restore", zap.Error(err))
 		ErrInternal(w)
-		return
+		return nil, false
 	}
 
 	// A folder restore recreates each path's full absolute path below the
@@ -568,7 +720,7 @@ func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	// files as they were. Refuse it before anything is written.
 	if msg, nested := nestedRestoreTarget(req.TargetPath, restoreSelection(req.IncludePaths, snapshot.Sources)); nested {
 		ErrBadRequest(w, msg)
-		return
+		return nil, false
 	}
 
 	// --- 2. Load destination ---
@@ -578,15 +730,15 @@ func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, repositories.ErrNotFound) {
 			ErrBadRequest(w, "destination not found")
-			return
+			return nil, false
 		}
 		h.logger.Error("failed to load destination for restore", zap.Error(err))
 		ErrInternal(w)
-		return
+		return nil, false
 	}
 	destDeleted := dest.DeletedAt.Valid
 	if destDeleted && !applySuppliedCredentials(w, dest, &req) {
-		return
+		return nil, false
 	}
 
 	// --- 3. Resolve the repo password (from the policy, or from the
@@ -597,11 +749,11 @@ func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
 		missing := errors.Is(err, errPolicyMissing) || errors.Is(err, errRepoPasswordUnavailable)
 		if !destDeleted || !missing {
 			h.writeRepoAccessError(w, err, "restore")
-			return
+			return nil, false
 		}
 		if req.RepoPassword == "" {
 			ErrUnprocessable(w, "the repository password is required: the destination of this snapshot was deleted and no policy holds the password any more")
-			return
+			return nil, false
 		}
 		repoPassword = req.RepoPassword
 	}
@@ -612,15 +764,60 @@ func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	// pending queue only rebuilds backups — see Scheduler.DispatchPending).
 	if !h.agentMgr.IsConnected(agentID.String()) {
 		ErrServiceUnavailable(w, "agent is not connected — start the restore again once the agent is online")
-		return
+		return nil, false
 	}
 
+	return &preparedRestore{
+		snapshotID:  snapshotID,
+		snapshot:    snapshot,
+		agentID:     agentID,
+		destDeleted: destDeleted,
+		req:         req,
+		payload: restorePayload{
+			ResticSnapshotID: snapshot.SnapshotID,
+			RepoPassword:     repoPassword,
+			TargetPath:       req.TargetPath,
+			IncludePaths:     req.IncludePaths,
+			Destination: destinationFields{
+				DestinationID: dest.ID.String(),
+				Type:          dest.Type,
+				RepoURL:       destutil.BuildRepoURL(dest),
+				Env:           destutil.BuildEnv(dest),
+			},
+			restoreOptions: req.restoreOptions,
+		},
+	}, true
+}
+
+// Restore handles POST /api/v1/snapshots/{id}/restore.
+// Creates a restore job and dispatches it to the chosen agent via gRPC.
+// The agent will run `restic restore <snapshot_id> --target <target_path>`,
+// with --overwrite, --delete and --verify when the request sets them.
+//
+// After prepareRestore's checks it creates db.Job{Type: "restore"} for the
+// chosen agent and dispatches a JobAssignment with JOB_TYPE_RESTORE; if
+// dispatch still fails, the job is marked failed rather than left pending.
+func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.prepareRestore(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	req, snapshot, agentID := pr.req, pr.snapshot, pr.agentID
+
 	// --- 5. Create restore job ---
+	params, err := json.Marshal(restoreJobParams{TargetPath: req.TargetPath, Paths: len(req.IncludePaths), restoreOptions: req.restoreOptions})
+	if err != nil {
+		h.logger.Error("failed to marshal restore params", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
 	job := &db.Job{
 		PolicyID: snapshot.PolicyID,
 		AgentID:  agentID,
 		Type:     "restore",
 		Status:   "pending",
+		Params:   string(params),
 	}
 	if err := h.jobs.Create(ctx, job); err != nil {
 		h.logger.Error("failed to create restore job", zap.Error(err))
@@ -629,20 +826,7 @@ func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// --- 6. Build and dispatch ---
-	payload := restorePayload{
-		ResticSnapshotID: snapshot.SnapshotID,
-		RepoPassword:     repoPassword,
-		TargetPath:       req.TargetPath,
-		IncludePaths:     req.IncludePaths,
-		Destination: destinationFields{
-			DestinationID: dest.ID.String(),
-			Type:          dest.Type,
-			RepoURL:       destutil.BuildRepoURL(dest),
-			Env:           destutil.BuildEnv(dest),
-		},
-	}
-
-	payloadBytes, err := json.Marshal(payload)
+	payloadBytes, err := json.Marshal(pr.payload)
 	if err != nil {
 		h.logger.Error("failed to marshal restore payload", zap.Error(err))
 		h.failUndispatchedRestore(ctx, job.ID, "the restore could not be prepared")
@@ -681,14 +865,227 @@ func (h *SnapshotHandler) Restore(w http.ResponseWriter, r *http.Request) {
 		zap.String("target_path", req.TargetPath),
 	)
 
-	logAudit(r, h.auditRepo, h.logger, "snapshot.restore", "snapshot", snapshotID.String(), map[string]any{
+	logAudit(r, h.auditRepo, h.logger, "snapshot.restore", "snapshot", pr.snapshotID.String(), map[string]any{
 		"snapshot_id":         snapshot.SnapshotID,
 		"destination_id":      snapshot.DestinationID.String(),
-		"destination_deleted": destDeleted,
+		"destination_deleted": pr.destDeleted,
 		"target_path":         req.TargetPath,
 		"agent_id":            agentID.String(),
+		"overwrite":           req.Overwrite,
+		"delete":              req.Delete,
+		"verify":              req.Verify,
 	})
 	Ok(w, restoreResponse{JobID: job.ID.String()})
+}
+
+// PreviewRestore handles POST /api/v1/snapshots/{id}/restore/preview. It takes
+// the same body as Restore and runs the same checks, then asks the agent what
+// the restore would do (restic restore --dry-run) and returns the agent's
+// answer: counts and sizes per action ("restored", "updated", "unchanged",
+// "deleted"), a sample of the files, and restic's summary. Nothing is
+// written and no job is created.
+func (h *SnapshotHandler) PreviewRestore(w http.ResponseWriter, r *http.Request) {
+	pr, ok := h.prepareRestore(w, r)
+	if !ok {
+		return
+	}
+
+	result, ok := h.snapshotQuery(w, r, pr.agentID.String(), snapshotQueryPayload{Op: "restore_preview", RestorePreview: &pr.payload}, "restore preview")
+	if !ok {
+		return
+	}
+	Ok(w, json.RawMessage(result))
+}
+
+// FileVersions handles GET /api/v1/snapshots/{id}/versions?path=<path>[&agent_id=<id>].
+// It returns path in each snapshot of the snapshot's series (its policy on its
+// destination, see SnapshotRepository.ListSeries), newest first and at most
+// fileVersionsLimit: present with its type, size and modification time, or
+// absent. The agent answers with one restic find over all of them, which
+// reads only the folders along the path.
+func (h *SnapshotHandler) FileVersions(w http.ResponseWriter, r *http.Request) {
+	snapshotID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	path := r.URL.Query().Get("path")
+	if !strings.HasPrefix(path, "/") || path == "/" {
+		ErrBadRequest(w, "path must be the absolute path of a file or folder in the snapshot")
+		return
+	}
+
+	access, agentID, ok := h.openSnapshot(w, r, snapshotID, r.URL.Query().Get("agent_id"), "versions")
+	if !ok {
+		return
+	}
+	snapshot, err := h.repo.GetByID(r.Context(), snapshotID)
+	if err != nil {
+		h.logger.Error("failed to load snapshot", zap.String("action", "versions"), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	series, total, err := h.repo.ListSeries(r.Context(), snapshot, fileVersionsLimit)
+	if err != nil {
+		h.logger.Error("failed to list the snapshot series", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	ids := make([]string, len(series))
+	for i, s := range series {
+		ids[i] = s.SnapshotID
+	}
+	result, ok := h.snapshotQuery(w, r, agentID, snapshotQueryPayload{Op: "file_versions", FileVersions: &fileVersionsPayload{
+		RepoPassword:      access.RepoPassword,
+		Destination:       access.Destination,
+		ResticSnapshotIDs: ids,
+		Path:              path,
+	}}, "file versions")
+	if !ok {
+		return
+	}
+	var answer fileVersionsAnswer
+	if err := json.Unmarshal(result, &answer); err != nil {
+		errJSON(w, http.StatusBadGateway, "the agent returned an invalid answer", "agent_error")
+		return
+	}
+
+	found := make(map[string]int, len(answer.Versions))
+	for i, v := range answer.Versions {
+		found[v.Snapshot] = i
+	}
+	items := make([]fileVersionResponse, 0, len(series))
+	for _, s := range series {
+		if slices.Contains(answer.Missing, s.SnapshotID) {
+			total--
+			continue
+		}
+		item := fileVersionResponse{
+			SnapshotID:       s.ID.String(),
+			ResticSnapshotID: s.SnapshotID,
+			CreatedAt:        s.SnapshotAt.UTC().Format(time.RFC3339),
+		}
+		if i, ok := found[s.SnapshotID]; ok {
+			v := answer.Versions[i]
+			item.Present, item.Type, item.Size, item.Mtime = true, v.Type, v.Size, v.Mtime
+		}
+		items = append(items, item)
+	}
+	Ok(w, fileVersionsResponse{Path: path, Items: items, Total: total})
+}
+
+// Diff handles GET /api/v1/snapshots/{id}/diff[?base=<id>][&agent_id=<id>].
+// It returns what changed from the base snapshot to this one: by default the
+// snapshot taken just before it in its series (its policy on its
+// destination), or any other snapshot of the same destination. The agent
+// answers with restic diff, plus the sizes of the listed files.
+func (h *SnapshotHandler) Diff(w http.ResponseWriter, r *http.Request) {
+	snapshotID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var baseID uuid.UUID
+	if b := r.URL.Query().Get("base"); b != "" {
+		id, err := uuid.Parse(b)
+		if err != nil {
+			ErrBadRequest(w, "invalid base: must be a valid UUID")
+			return
+		}
+		if id == snapshotID {
+			ErrBadRequest(w, "pick two different snapshots to compare")
+			return
+		}
+		baseID = id
+	}
+
+	access, agentID, ok := h.openSnapshot(w, r, snapshotID, r.URL.Query().Get("agent_id"), "diff")
+	if !ok {
+		return
+	}
+	target, err := h.repo.GetByID(r.Context(), snapshotID)
+	if err != nil {
+		h.logger.Error("failed to load snapshot", zap.String("action", "diff"), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	var base *db.Snapshot
+	if baseID != uuid.Nil {
+		base, err = h.repo.GetByID(r.Context(), baseID)
+		if errors.Is(err, repositories.ErrNotFound) {
+			ErrBadRequest(w, "the base snapshot does not exist")
+			return
+		}
+		if err == nil && base.DestinationID != target.DestinationID {
+			ErrBadRequest(w, "both snapshots must be in the same destination")
+			return
+		}
+	} else {
+		base, err = h.repo.PreviousInSeries(r.Context(), target)
+		if errors.Is(err, repositories.ErrNotFound) {
+			ErrUnprocessable(w, "this is the first snapshot of its policy on this destination: there is no earlier snapshot to compare it with")
+			return
+		}
+	}
+	if err != nil {
+		h.logger.Error("failed to load the base snapshot", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	result, ok := h.snapshotQuery(w, r, agentID, snapshotQueryPayload{Op: "diff", Diff: &snapshotDiffPayload{
+		RepoPassword: access.RepoPassword,
+		Destination:  access.Destination,
+		Base:         base.SnapshotID,
+		Target:       target.SnapshotID,
+	}}, "snapshot diff")
+	if !ok {
+		return
+	}
+	Ok(w, snapshotDiffResponse{Base: refOf(base), Target: refOf(target), Diff: json.RawMessage(result)})
+}
+
+// snapshotQuery asks agentID the question in q (JOB_TYPE_SNAPSHOT_QUERY) and
+// returns its JSON answer. On failure it writes the error response, naming
+// the question as what, and reports ok=false.
+func (h *SnapshotHandler) snapshotQuery(w http.ResponseWriter, r *http.Request, agentID string, q snapshotQueryPayload, what string) ([]byte, bool) {
+	payloadBytes, err := json.Marshal(q)
+	if err != nil {
+		h.logger.Error("failed to marshal snapshot query", zap.String("op", q.Op), zap.Error(err))
+		ErrInternal(w)
+		return nil, false
+	}
+
+	// A query can read a large part of the repository, like a browse of a
+	// cold repository: extend the write deadline past the agent wait.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute)); err != nil {
+		h.logger.Debug("snapshot query: could not extend write deadline", zap.String("op", q.Op), zap.Error(err))
+	}
+
+	result, err := h.agentMgr.RequestSnapshotQuery(r.Context(), agentID, uuid.NewString(), payloadBytes)
+	if err != nil {
+		switch {
+		case errors.Is(err, agentmanager.ErrAgentNotConnected):
+			ErrServiceUnavailable(w, "agent is not connected")
+		case errors.Is(err, agentmanager.ErrSnapshotBrowseTimeout):
+			errJSON(w, http.StatusGatewayTimeout, what+" timed out", "gateway_timeout")
+		default:
+			h.logger.Error("snapshot query failed", zap.String("op", q.Op), zap.Error(err))
+			ErrInternal(w)
+		}
+		return nil, false
+	}
+	if result.Err != "" {
+		h.logger.Warn("agent reported error during snapshot query", zap.String("op", q.Op), zap.String("error", result.Err))
+		errJSON(w, http.StatusBadGateway, result.Err, "agent_error")
+		return nil, false
+	}
+	if !json.Valid(result.Result) {
+		h.logger.Error("agent returned an invalid snapshot query answer", zap.String("op", q.Op))
+		errJSON(w, http.StatusBadGateway, "the agent returned an invalid "+what, "agent_error")
+		return nil, false
+	}
+	return result.Result, true
 }
 
 // Browse handles GET /api/v1/snapshots/{id}/browse[?path=<dir>][&agent_id=<id>].

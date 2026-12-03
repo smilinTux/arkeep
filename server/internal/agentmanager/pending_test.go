@@ -144,3 +144,44 @@ func TestRequestForgetPreview_AgentNotConnected(t *testing.T) {
 		t.Fatalf("err = %v, want ErrAgentNotConnected", err)
 	}
 }
+
+// TestRequestSnapshotQuery sends a JOB_TYPE_SNAPSHOT_QUERY with the payload,
+// takes only the answer of the agent it asked, and returns it.
+func TestRequestSnapshotQuery(t *testing.T) {
+	mgr := newTestManager()
+	stream := &captureStream{sent: make(chan *proto.JobAssignment, 1)}
+	mgr.Register("agent-1", "host1", false, stream)
+
+	results := make(chan SnapshotQueryResult, 1)
+	go func() {
+		res, err := mgr.RequestSnapshotQuery(context.Background(), "agent-1", "q-1", []byte(`{"op":"restore_preview"}`))
+		if err != nil {
+			t.Errorf("RequestSnapshotQuery: %v", err)
+		}
+		results <- res
+	}()
+
+	var a *proto.JobAssignment
+	select {
+	case a = <-stream.sent:
+	case <-time.After(time.Second):
+		t.Fatal("no snapshot query was sent to the agent")
+	}
+	if a.Type != proto.JobType_JOB_TYPE_SNAPSHOT_QUERY || a.JobId != "q-1" || string(a.Payload) != `{"op":"restore_preview"}` {
+		t.Errorf("assignment = %v, want the query with its payload", a)
+	}
+
+	mgr.DeliverSnapshotQuery(&proto.SnapshotQueryReport{AgentId: "agent-2", CorrelationId: "q-1", Result: []byte(`"spoofed"`)})
+	mgr.DeliverSnapshotQuery(&proto.SnapshotQueryReport{AgentId: "agent-1", CorrelationId: "q-1", Result: []byte(`{"files":{}}`)})
+
+	if got := <-results; string(got.Result) != `{"files":{}}` || got.Err != "" {
+		t.Errorf("result = %+v, want the answer of agent-1", got)
+	}
+}
+
+func TestRequestSnapshotQuery_AgentNotConnected(t *testing.T) {
+	mgr := newTestManager()
+	if _, err := mgr.RequestSnapshotQuery(context.Background(), "nobody", "q-1", nil); err != ErrAgentNotConnected {
+		t.Errorf("err = %v, want ErrAgentNotConnected", err)
+	}
+}
