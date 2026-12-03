@@ -56,7 +56,7 @@ async function render(props: Record<string, unknown> = {}, slots: Record<string,
 describe('ResponsiveList', () => {
   afterEach(() => vi.restoreAllMocks())
 
-  describe('from the md breakpoint', () => {
+  describe('wide', () => {
     it('draws a table, with a slot or the field for each cell', async () => {
       const { wrapper } = await render()
       expect(wrapper.find('[data-testid="list-table"]').exists()).toBe(true)
@@ -65,10 +65,12 @@ describe('ResponsiveList', () => {
       expect(cells).toEqual(['Web server files', 'web-01', 'linux', 'Failed'])
     })
 
-    it('hides lower priority columns below their breakpoint', async () => {
+    it('hides lower priority columns when the list is narrow', async () => {
       const { wrapper } = await render()
-      expect(wrapper.findAll('th')[2]!.classes()).toEqual(expect.arrayContaining(['hidden', 'xl:table-cell']))
-      expect(wrapper.findAll('tbody tr')[0]!.findAll('td')[2]!.classes()).toContain('xl:table-cell')
+      // Container queries: the list's own width decides, not the window's.
+      expect(wrapper.get('[data-testid="list-table"]').element.parentElement!.classList).toContain('@container')
+      expect(wrapper.findAll('th')[2]!.classes()).toEqual(expect.arrayContaining(['hidden', '@4xl:table-cell']))
+      expect(wrapper.findAll('tbody tr')[0]!.findAll('td')[2]!.classes()).toContain('@4xl:table-cell')
     })
 
     it('opens a row by click and by Enter, but not from its actions', async () => {
@@ -114,7 +116,7 @@ describe('ResponsiveList', () => {
     })
   })
 
-  describe('on a phone', () => {
+  describe('narrow (on a phone until the list is measured)', () => {
     it('draws cards: the title links to the row, status and actions on top, the rest in one line', async () => {
       onPhone()
       const { wrapper } = await render(
@@ -134,6 +136,13 @@ describe('ResponsiveList', () => {
       expect(cards[0]!.get('[data-column="agent"]').text()).toBe('Agent web-01')
       expect(cards[0]!.find('[data-column="os"]').exists()).toBe(false)
       expect(cards[0]!.text()).not.toContain('linux')
+    })
+
+    it('leaves a cell empty when its slot draws nothing, without the raw field', async () => {
+      onPhone()
+      const { wrapper } = await render({}, { agent: () => [] })
+      expect(wrapper.get('[data-column="agent"]').text()).toBe('Agent')
+      expect(wrapper.text()).not.toContain('web-01')
     })
 
     it('offers the sortable columns in a Sort by select', async () => {

@@ -20,7 +20,7 @@ const { t } = useI18n()
 // The token name leads; creation and last use give way first on narrow
 // tables, and Revoke always stays in reach.
 const columns = computed<ListColumn[]>(() => [
-    { key: 'user', label: t('apiTokens.page.colUser'), class: 'text-sm' },
+    { key: 'user', label: t('apiTokens.page.colUser'), from: 'lg', class: 'text-sm' },
     { key: 'name', label: t('common.name'), mobile: 'title', class: 'text-sm font-medium' },
     { key: 'hint', label: t('apiTokens.page.colToken') },
     { key: 'created', label: t('apiTokens.colCreated'), from: 'xl', mobile: 'hidden', class: 'text-sm text-muted-foreground whitespace-nowrap' },

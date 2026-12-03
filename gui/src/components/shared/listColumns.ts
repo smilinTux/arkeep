@@ -3,7 +3,7 @@ import type { SortOrder } from '@/composables/useListSort'
 
 /**
  * One column of a ResponsiveList. The same definition draws the table cell
- * from the md breakpoint and the card on phones; the cell content comes from
+ * and the card of a narrow list; the cell content comes from
  * the list's slot named after key.
  */
 export interface ListColumn {
@@ -23,7 +23,10 @@ export interface ListColumn {
     mobile?: 'title' | 'status' | 'meta' | 'hidden'
     /** Prefix the meta item with the column label ("Last run 3h ago"). */
     mobileLabel?: boolean
-    /** Narrowest table width that shows the column, for lower priority columns. */
+    /**
+     * For a lower priority column: shown only from 42rem (lg) or 56rem (xl)
+     * of list width, so a narrow table drops it instead of clipping.
+     */
     from?: 'lg' | 'xl'
     /** Classes of the table cell (and of the card item). */
     class?: HTMLAttributes['class']
