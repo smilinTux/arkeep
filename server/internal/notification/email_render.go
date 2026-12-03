@@ -358,7 +358,7 @@ func newJobEmail(title string, failed bool, p jobEmailData, at time.Time, baseUR
 	var extra []string
 
 	switch p.JobType {
-	case "retention", "check":
+	case "retention", "check", "prune":
 		// One destination, no policy, no snapshot.
 		e.Summary = joinNames(p.DestinationName, " by ", p.AgentName)
 	case "restore":

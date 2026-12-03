@@ -39,6 +39,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/agent/internal/childenv"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // cancelGracePeriod is how long a restic subprocess is given to exit after
@@ -250,13 +251,22 @@ type RetentionPolicy struct {
 	Weekly  int
 	Monthly int
 	Yearly  int
+	// Options are the --keep-within* and --keep-tag rules of the
+	// destination; the zero value adds none.
+	Options retention.Options
+	// Prune says whether forget also prunes, and with which --max-unused;
+	// the zero value is forget --prune with restic's defaults.
+	Prune retention.Prune
 }
 
-// IsEnabled reports whether the policy has at least one non-zero keep rule.
-// A zero policy means retention is disabled; Forget should be skipped entirely.
+// IsEnabled reports whether the policy has at least one keep rule: a
+// non-zero count or a --keep-within* duration. A keep tag alone does not
+// count, see retention.Options.HasWithin. A zero policy means retention is
+// disabled; Forget should be skipped entirely.
 func (p RetentionPolicy) IsEnabled() bool {
 	return p.Last > 0 || p.Hourly > 0 || p.Daily > 0 ||
-		p.Weekly > 0 || p.Monthly > 0 || p.Yearly > 0
+		p.Weekly > 0 || p.Monthly > 0 || p.Yearly > 0 ||
+		p.Options.HasWithin()
 }
 
 // ProgressEvent represents a single JSON event emitted by restic --json.
@@ -581,9 +591,25 @@ func buildForgetArgs(policy RetentionPolicy, tags []string) ([]string, error) {
 	// --cleanup-cache removes the cache directories of repositories this
 	// agent has not used for 30 days (a destination deleted or moved), which
 	// restic otherwise keeps forever in the persistent cache.
-	args := []string{"forget", "--prune", "--json", "--cleanup-cache", "--group-by", "paths,tags"}
+	// The options come from the user through the server: validated again.
+	if err := policy.Options.Validate(); err != nil {
+		return nil, fmt.Errorf("restic: %w", err)
+	}
+	if err := policy.Prune.Validate(); err != nil {
+		return nil, fmt.Errorf("restic: %w", err)
+	}
+	// A destination with its own prune schedule forgets without --prune: its
+	// prune job frees the space later.
+	args := []string{"forget"}
+	if !policy.Prune.Separate {
+		args = append(args, "--prune")
+	}
+	args = append(args, "--json", "--cleanup-cache", "--group-by", "paths,tags")
 	for _, tag := range tags {
 		args = append(args, "--tag", tag)
+	}
+	if !policy.Prune.Separate && policy.Prune.MaxUnused != "" {
+		args = append(args, "--max-unused", policy.Prune.MaxUnused)
 	}
 	return appendKeepArgs(args, policy), nil
 }
@@ -608,7 +634,47 @@ func appendKeepArgs(args []string, policy RetentionPolicy) []string {
 	if policy.Yearly > 0 {
 		args = append(args, "--keep-yearly", fmt.Sprintf("%d", policy.Yearly))
 	}
+	o := policy.Options
+	for _, rule := range []struct{ flag, value string }{
+		{"--keep-within", o.Within},
+		{"--keep-within-hourly", o.WithinHourly},
+		{"--keep-within-daily", o.WithinDaily},
+		{"--keep-within-weekly", o.WithinWeekly},
+		{"--keep-within-monthly", o.WithinMonthly},
+		{"--keep-within-yearly", o.WithinYearly},
+	} {
+		if rule.value != "" {
+			args = append(args, rule.flag, rule.value)
+		}
+	}
+	for _, tag := range o.KeepTags {
+		args = append(args, "--keep-tag", tag)
+	}
 	return args
+}
+
+// Prune runs restic prune on its own: the prune job of a destination whose
+// retention forgets without --prune and frees the space on a separate,
+// usually rarer, schedule.
+func (w *Wrapper) Prune(ctx context.Context, dest Destination, opts retention.Prune) error {
+	args, err := buildPruneArgs(opts)
+	if err != nil {
+		return err
+	}
+	return w.run(ctx, dest, args)
+}
+
+// buildPruneArgs assembles the restic prune arguments. MaxUnused is
+// validated again, since it comes from the user through the server.
+func buildPruneArgs(opts retention.Prune) ([]string, error) {
+	if err := opts.Validate(); err != nil {
+		return nil, fmt.Errorf("restic: %w", err)
+	}
+	args := []string{"prune"}
+	if opts.MaxUnused != "" {
+		args = append(args, "--max-unused", opts.MaxUnused)
+	}
+	return args, nil
 }
 
 // Check modes: how much of the repository restic check reads.

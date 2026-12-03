@@ -35,6 +35,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/logretention"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
+	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
@@ -387,6 +388,24 @@ func run(ctx context.Context, cfg *config) error {
 		}
 	}()
 
+	// --- Prune scheduler ---
+	// Prunes each destination with its own prune schedule; its retention
+	// sweeps then only forget.
+	pruneSched, err := prunescheduler.New(destinationRepo, jobRepo, agentRepo, agentMgr, logger)
+	if err != nil {
+		return fmt.Errorf("failed to create prune scheduler: %w", err)
+	}
+	pruneSched.SetQueue(destQueue)
+	destQueue.RegisterStarter(prunescheduler.JobType, pruneSched)
+	if err := pruneSched.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start prune scheduler: %w", err)
+	}
+	defer func() {
+		if err := pruneSched.Stop(); err != nil {
+			logger.Warn("prune scheduler shutdown error", zap.Error(err))
+		}
+	}()
+
 	// --- WebSocket Hub ---
 	// The hub must start before the HTTP server so clients can connect
 	// immediately after the server is ready.
@@ -539,6 +558,7 @@ func run(ctx context.Context, cfg *config) error {
 		Scheduler:          sched,
 		RetentionScheduler: retentionSched,
 		CheckScheduler:     checkSched,
+		PruneScheduler:     pruneSched,
 		AgentManager:       agentMgr,
 		Logger:             logger,
 		Hub:                wsHub,

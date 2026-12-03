@@ -225,6 +225,12 @@ type Agent struct {
 	// retention pass and its preview (issue #559). The server refuses the
 	// repository retention scope on a maintenance agent without it.
 	RepositoryRetentionAvailable bool `gorm:"not null;default:false"`
+	// RetentionOptionsAvailable is true when the agent reported
+	// AgentCapabilities.retention_options: it applies a destination's
+	// keep-within, keep-tag and prune settings and runs prune jobs. The server
+	// refuses those settings on a maintenance agent without it, which would
+	// ignore them and forget more than the destination asks to keep.
+	RetentionOptionsAvailable bool `gorm:"not null;default:false"`
 	// CertFingerprint is the hex SHA-256 of the mTLS client certificate the
 	// agent is bound to; nil until its first registration with one. Read-only
 	// for GORM so that Save on a stale copy can never undo a binding: it is
@@ -316,6 +322,28 @@ type Destination struct {
 	RetentionGroupBy string `gorm:"not null;default:'host,paths,tags'"`
 	RetentionHosts   string `gorm:"type:text;not null;default:'[]'"`
 	RetentionTags    string `gorm:"type:text;not null;default:'[]'"`
+	// More keep rules: restic durations for --keep-within and
+	// --keep-within-{hourly,daily,weekly,monthly,yearly} ("" = no such rule),
+	// and RetentionKeepTags, a JSON array of tags whose snapshots are always
+	// kept (--keep-tag). See destutil.RetentionOptions.
+	RetentionWithin        string `gorm:"not null;default:''"`
+	RetentionWithinHourly  string `gorm:"not null;default:''"`
+	RetentionWithinDaily   string `gorm:"not null;default:''"`
+	RetentionWithinWeekly  string `gorm:"not null;default:''"`
+	RetentionWithinMonthly string `gorm:"not null;default:''"`
+	RetentionWithinYearly  string `gorm:"not null;default:''"`
+	RetentionKeepTags      string `gorm:"type:text;not null;default:'[]'"`
+	// PruneSchedule is the cron expression of the destination's prune job.
+	// "" prunes with every retention sweep (forget --prune); otherwise the
+	// sweep only forgets and package prunescheduler frees the space on this
+	// schedule. PruneMaxUnused is restic's --max-unused for either, "" for
+	// restic's default.
+	PruneSchedule  string `gorm:"not null;default:''"`
+	PruneMaxUnused string `gorm:"not null;default:''"`
+	// Outcome of the most recent prune job, like LastCheck* below.
+	LastPruneAt     *time.Time
+	LastPruneStatus string     `gorm:"not null;default:''"`
+	LastPruneJobID  *uuid.UUID `gorm:"type:text"`
 
 	// Integrity check (restic check) — run on its own schedule by
 	// RetentionAgentID, which acts as the destination's maintenance agent for

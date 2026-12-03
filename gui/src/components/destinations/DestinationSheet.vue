@@ -29,6 +29,16 @@ import {
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
 import StaleAlertField from '@/components/shared/StaleAlertField.vue'
+import DestinationRetentionOptions from '@/components/destinations/DestinationRetentionOptions.vue'
+import {
+    hasWithinRule,
+    retentionOptionsBody,
+    retentionOptionsDefaults,
+    retentionOptionsFromDestination,
+    retentionOptionsIssues,
+    retentionOptionsSchema,
+    usesRetentionOptions,
+} from '@/lib/retentionOptions'
 import {
     Select,
     SelectContent,
@@ -221,6 +231,7 @@ function defaultValues() {
         check_stale_mode: 'auto' as StaleMode,
         check_stale_hours: 336 as number | string,
         check_healthcheck_url: '',
+        ...retentionOptionsDefaults(),
     }
 }
 
@@ -333,6 +344,7 @@ const schema = toTypedSchema(
         check_stale_mode: z.enum(['auto', 'custom', 'off']),
         check_stale_hours: z.unknown(),
         check_healthcheck_url: z.string().trim().refine(v => v === '' || isHttpURL(v), { error: () => t('destinationSheet.validation.urlHttp') }),
+        ...retentionOptionsSchema,
     }).superRefine((v, ctx) => {
         const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
 
@@ -374,9 +386,13 @@ const schema = toTypedSchema(
         const retentionOn = v.retention_enabled && !v.append_only
         if (retentionOn) {
             if (!v.retention_schedule.trim()) issue('retention_schedule', t('destinationSheet.validation.scheduleRequired'))
-            // With no keep rule restic forget removes nothing.
-            if (RETENTION_KEEP_FIELDS.every((f) => Number(v[f]) === 0)) {
+            // With no keep rule restic forget removes nothing. A keep-within
+            // rule counts as one.
+            if (RETENTION_KEEP_FIELDS.every((f) => Number(v[f]) === 0) && !hasWithinRule(v as FormValues)) {
                 issue('retention_keep', t('destinationSheet.validation.keepRequired'))
+            }
+            for (const i of retentionOptionsIssues(v as FormValues)) {
+                issue(i.field, t(`retentionOptions.validation.${i.key}`))
             }
         }
 
@@ -478,6 +494,11 @@ const { value: checkStaleHours, errorMessage: checkStaleHoursError } = useField<
 const { value: checkHealthcheckURL, errorMessage: checkHealthcheckURLError } = useField<string>('check_healthcheck_url')
 
 const retentionNeedsReview = ref(false)
+// The destination uses retention options its maintenance agent cannot apply.
+const olderAgentWithOptions = computed(() =>
+    !!props.destination && !props.destination.retention_options_available &&
+    !!props.destination.retention_agent_id && usesRetentionOptions(props.destination),
+)
 const submitError = ref<string | null>(null)
 const importError = ref<string | null>(null)
 const importResult = ref<ImportDestinationResponse | null>(null)
@@ -562,6 +583,7 @@ function valuesFromDestination(dest: Destination, asClone: boolean): FormValues 
         check_stale_mode: staleMode(dest.check_stale_after_hours),
         check_stale_hours: staleHours(dest.check_stale_after_hours),
         check_healthcheck_url: dest.check_healthcheck_url ?? '',
+        ...retentionOptionsFromDestination(dest),
     }
 
     switch (dest.type as DestType) {
@@ -651,6 +673,7 @@ const onSubmit = handleSubmit(async (formValues) => {
         retention_healthcheck_url: values.retention_healthcheck_url,
         check_stale_after_hours: staleAfterHours(values.check_stale_mode, values.check_stale_hours as number | string),
         check_healthcheck_url: values.check_healthcheck_url,
+        ...retentionOptionsBody(values),
     }
 
     try {
@@ -1242,6 +1265,7 @@ function onOpenChange(value: boolean) {
                                 <FieldError v-if="retentionHealthcheckURLError">{{ retentionHealthcheckURLError }}</FieldError>
                                 <p class="text-muted-foreground text-xs">{{ t('destinationSheet.retentionHealthchecksHelp') }}</p>
                             </Field>
+                            <DestinationRetentionOptions :older-agent="olderAgentWithOptions" />
                         </template>
                     </template>
 

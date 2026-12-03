@@ -155,7 +155,7 @@ func (s *NotificationService) Start(ctx context.Context) {
 // and repairs have no policy and are named after their destination.
 type JobSubject struct {
 	JobID           uuid.UUID
-	Type            string    // db.Job.Type: "backup", "restore", "retention", "check", "repair"
+	Type            string    // db.Job.Type: "backup", "restore", "retention", "check", "repair", "prune"
 	PolicyID        uuid.UUID // uuid.Nil when the job has no policy
 	PolicyName      string
 	DestinationName string
@@ -196,6 +196,9 @@ func (j JobSubject) describe() (operation, name, subject string) {
 	case "check":
 		name = sanitizeHeader(j.DestinationName)
 		return "Integrity check", name, fmt.Sprintf("Integrity check of destination \"%s\"", name)
+	case "prune":
+		name = sanitizeHeader(j.DestinationName)
+		return "Prune", name, fmt.Sprintf("Prune of destination \"%s\"", name)
 	case "repair":
 		name = sanitizeHeader(j.DestinationName)
 		return "Repair", name, fmt.Sprintf("Repair of destination \"%s\"", name)

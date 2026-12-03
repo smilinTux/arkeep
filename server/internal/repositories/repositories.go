@@ -312,6 +312,9 @@ type DestinationRepository interface {
 	// recorded, or clearing one that is not, is a no-op, so two sweeps can
 	// never report the same breach twice.
 	SetStaleSince(ctx context.Context, id uuid.UUID, kind string, since *time.Time) (bool, error)
+	// UpdateLastPrune records the terminal status of a destination's most
+	// recent prune job (package prunescheduler).
+	UpdateLastPrune(ctx context.Context, destinationID, jobID uuid.UUID, status string, at time.Time) error
 
 	// Destination locks (issues #130, #319): the server-side gate on a
 	// destination's repository, instead of relying only on restic's own lock

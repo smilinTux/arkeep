@@ -395,6 +395,7 @@ const en = {
     retention: 'Retention',
     check: 'Check',
     repair: 'Repair',
+    prune: 'Prune',
   },
   validation: {
     nameRequired: 'Name is required',
@@ -507,6 +508,44 @@ const en = {
     exclusiveExplanation: 'other jobs on this destination wait until it finishes',
     sharedExplanation:
       'more backups can run alongside, retention sweeps and integrity checks wait until they finish',
+  },
+  retentionOptions: {
+    advanced: "Advanced retention options",
+    advancedHelp:
+      "Keep snapshots by age or by tag, and prune on a schedule of its own. Leave empty to keep the behaviour above.",
+    keepWithin: "Keep by age",
+    keepWithinHelp:
+      "A duration counted back from the newest snapshot, in years (y), months (m), days (d) and hours (h), such as 30d or 1y6m.",
+    within: "All within",
+    withinHourly: "Hourly within",
+    withinDaily: "Daily within",
+    withinWeekly: "Weekly within",
+    withinMonthly: "Monthly within",
+    withinYearly: "Yearly within",
+    keepTags: "Always keep tags",
+    keepTagsHelp: "Snapshots carrying one of these tags are never removed. Separate tags with commas.",
+    pruneSeparate: "Prune on its own schedule",
+    pruneSeparateHelp:
+      "Retention runs then only forget snapshots, which is quick and cheap. Pruning, which rewrites the repository to free the space, runs on this schedule instead. Off: every retention run prunes, as before.",
+    pruneSchedule: "Prune schedule",
+    maxUnused: "Unused space to tolerate",
+    maxUnusedHelp:
+      "restic prune --max-unused: a percentage such as 5%, a size such as 10G, or unlimited. A higher value repacks less, which saves time and storage requests. Empty uses restic's default (5%).",
+    olderAgent: "The maintenance agent is too old for these options. Update it before you use them.",
+    summaryWithin: "Keep by age",
+    summaryKeepTags: "Always keep",
+    summaryPrune: "Prune",
+    pruneWithRetention: "With every retention run",
+    lastPrune: "Last prune:",
+    runPruneNow: "Run prune now",
+    triggerPruneFailed: "Failed to start the prune",
+    validation: {
+      invalidDuration: "Use years, months, days and hours, such as 30d or 1y6m.",
+      invalidKeepTag: "Tags are letters, digits and . _ : {'@'} + = -, each once.",
+      tooManyKeepTags: "At most 20 tags.",
+      invalidMaxUnused: "Use a percentage such as 5%, a size such as 10G, or unlimited.",
+      pruneScheduleRequired: "A prune schedule is required.",
+    },
   },
   importSnapshots: {
     failedHeadline: '{n} snapshot could not be imported | {n} snapshots could not be imported',

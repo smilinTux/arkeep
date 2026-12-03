@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -465,9 +466,9 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 
 	// The restic and rclone version columns of agents only exist from 000046
 	// on, repair_available, and jobs.params and requested_by, from 000047 on,
-	// repository_retention_available from 000051 on.
+	// and the agent columns of later migrations (agentColumnsAfter48).
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit(append([]string{"restic_version", "rclone_version", "repair_available"}, agentColumnsAfter48...)...).Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	holders := map[string]struct{ jobType, status, wantMode string }{
@@ -689,9 +690,9 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 
 	// The restic and rclone version columns of agents only exist from 000046
 	// on, repair_available, and jobs.params and requested_by, from 000047 on,
-	// repository_retention_available from 000051 on.
+	// and the agent columns of later migrations (agentColumnsAfter48).
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit(append([]string{"restic_version", "rclone_version", "repair_available"}, agentColumnsAfter48...)...).Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	job := &Job{AgentID: agent.ID, Type: "backup", Status: "succeeded"}
@@ -1003,11 +1004,11 @@ var retentionScopeColumns = []string{"retention_scope", "retention_group_by", "r
 // already exists only leaves it at its default, so every such test can use the
 // full list whatever version it stepped down to.
 var (
-	destinationColumnsAfter48 = append(append([]string{"maintenance_credentials"}, retentionScopeColumns...),
-		staleAlertDestinationColumns...)
+	destinationColumnsAfter48 = slices.Concat([]string{"maintenance_credentials"}, retentionScopeColumns,
+		staleAlertDestinationColumns, retentionOptionsColumns)
 	policyColumnsAfter48 = []string{"exclude_caches", "exclude_if_present", "one_file_system",
 		"stale_after_hours", "limit_upload_kib", "limit_download_kib"}
-	agentColumnsAfter48 = []string{"repository_retention_available"}
+	agentColumnsAfter48 = []string{"repository_retention_available", "retention_options_available"}
 )
 
 // TestSQLiteMigration_DestinationRetentionScope checks that 000051 gives

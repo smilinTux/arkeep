@@ -50,6 +50,7 @@ import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
 import DestinationRetentionScopeSection from '@/components/destinations/DestinationRetentionScopeSection.vue'
 import { describeScope } from '@/lib/retentionScope'
+import DestinationRetentionOptionsSummary from '@/components/destinations/DestinationRetentionOptionsSummary.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -179,6 +180,12 @@ async function triggerCheck() {
     } finally {
         checkLoading.value = false
     }
+}
+
+// onPruneTriggered shows the prune job that "Run prune now" just started.
+function onPruneTriggered() {
+    error.value = null
+    setTimeout(fetchJobs, 800)
 }
 
 // syncSnapshots re-reads the repository so snapshots pruned or added outside
@@ -456,6 +463,8 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                         <span class="text-sm font-mono font-medium">{{ destination.retention_yearly }}</span>
                     </div>
                 </div>
+                <DestinationRetentionOptionsSummary :destination="destination" :is-admin="authStore.isAdmin"
+                    @triggered="onPruneTriggered" @error="error = $event" />
                 <p class="text-xs text-muted-foreground">
                     <i18n-t keypath="destinationDetail.agent" scope="global">
                         <template #name><span class="font-medium text-foreground">{{ destination.retention_agent_name || '—' }}</span></template>

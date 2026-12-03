@@ -191,6 +191,7 @@ useLiveRefresh('jobs', fetchJobs)
                     <SelectItem value="retention">{{ t('jobType.retention') }}</SelectItem>
                     <SelectItem value="check">{{ t('jobType.check') }}</SelectItem>
                     <SelectItem value="repair">{{ t('jobType.repair') }}</SelectItem>
+                    <SelectItem value="prune">{{ t('jobType.prune') }}</SelectItem>
                 </SelectContent>
             </Select>
 

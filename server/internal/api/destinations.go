@@ -19,6 +19,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/destutil"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
+	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
@@ -34,6 +35,7 @@ type DestinationHandler struct {
 	agentMgr       *agentmanager.Manager
 	retentionSched *retentionscheduler.RetentionScheduler
 	checkSched     *checkscheduler.CheckScheduler
+	pruneSched     *prunescheduler.PruneScheduler
 	snapshotSync   *snapshotsync.Service
 	auditRepo      repositories.AuditRepository
 	logger         *zap.Logger
@@ -47,6 +49,7 @@ func NewDestinationHandler(
 	agentMgr *agentmanager.Manager,
 	retentionSched *retentionscheduler.RetentionScheduler,
 	checkSched *checkscheduler.CheckScheduler,
+	pruneSched *prunescheduler.PruneScheduler,
 	snapshotSync *snapshotsync.Service,
 	auditRepo repositories.AuditRepository,
 	logger *zap.Logger,
@@ -58,6 +61,7 @@ func NewDestinationHandler(
 		agentMgr:       agentMgr,
 		retentionSched: retentionSched,
 		checkSched:     checkSched,
+		pruneSched:     pruneSched,
 		snapshotSync:   snapshotSync,
 		auditRepo:      auditRepo,
 		logger:         logger.Named("destination_handler"),
@@ -120,6 +124,16 @@ type destinationResponse struct {
 	// RepositoryRetentionAvailable reports that the maintenance agent runs
 	// the repository-wide pass and its preview.
 	RepositoryRetentionAvailable bool `json:"repository_retention_available"`
+	// More keep rules and the prune settings; see retentionOptionsFields.
+	// LastPrune* describe the most recent completed prune job of a
+	// destination with its own prune schedule, "" when none has completed.
+	retentionOptionsFields
+	LastPruneAt     string `json:"last_prune_at"`
+	LastPruneStatus string `json:"last_prune_status"`
+	LastPruneJobID  string `json:"last_prune_job_id"`
+	// RetentionOptionsAvailable reports that the maintenance agent applies
+	// the keep-within, keep-tag and prune settings.
+	RetentionOptionsAvailable bool `json:"retention_options_available"`
 
 	// Integrity check — issue #307, run by the retention agent above, which
 	// acts as the destination's maintenance agent. LastCheck* describe the
@@ -182,6 +196,7 @@ type maintenanceAgentInfo struct {
 	Name                         string
 	RepairAvailable              bool
 	RepositoryRetentionAvailable bool
+	RetentionOptionsAvailable    bool
 }
 
 // newMaintenanceAgentInfo is what a destination response shows of agent.
@@ -190,6 +205,7 @@ func newMaintenanceAgentInfo(agent *db.Agent) maintenanceAgentInfo {
 		Name:                         agent.Name,
 		RepairAvailable:              agent.RepairAvailable,
 		RepositoryRetentionAvailable: agent.RepositoryRetentionAvailable,
+		RetentionOptionsAvailable:    agent.RetentionOptionsAvailable,
 	}
 }
 
@@ -287,6 +303,15 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 	resp.CheckStaleSince = formatTimeOrEmpty(d.CheckStaleSince)
 	resp.RetentionHealthcheckURL = d.RetentionHealthcheckURL
 	resp.CheckHealthcheckURL = d.CheckHealthcheckURL
+	resp.retentionOptionsFields = retentionOptionsOf(d)
+	resp.RetentionOptionsAvailable = agent.RetentionOptionsAvailable
+	resp.LastPruneStatus = d.LastPruneStatus
+	if d.LastPruneAt != nil {
+		resp.LastPruneAt = d.LastPruneAt.UTC().Format(time.RFC3339)
+	}
+	if d.LastPruneJobID != nil {
+		resp.LastPruneJobID = d.LastPruneJobID.String()
+	}
 	for _, l := range locks {
 		resp.Locks = append(resp.Locks, destinationLockResponse{
 			JobID: l.JobID.String(),
@@ -459,6 +484,9 @@ type createDestinationRequest struct {
 	RetentionEnabled  bool   `json:"retention_enabled"`
 	RetentionAgentID  string `json:"retention_agent_id"`
 	AppendOnly        bool   `json:"append_only"`
+	// More keep rules and the prune settings, all optional (defaults: none,
+	// prune with every sweep).
+	retentionOptionsFields
 
 	// Integrity check — issue #307, all optional at creation. Omitting
 	// check_enabled turns the check on with defaultCheckSchedule, as the GUI
@@ -519,7 +547,8 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ErrBadRequest(w, "retention cannot be enabled on an append-only destination")
 		return
 	}
-	if err := validateRetentionKeep(req.RetentionEnabled, req.RetentionLast, req.RetentionHourly, req.RetentionDaily,
+	// A keep-within rule keeps snapshots on its own, like a keep count.
+	if err := validateRetentionKeep(req.RetentionEnabled && !req.hasWithin(), req.RetentionLast, req.RetentionHourly, req.RetentionDaily,
 		req.RetentionWeekly, req.RetentionMonthly, req.RetentionYearly); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
@@ -529,6 +558,10 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 			ErrBadRequest(w, err.Error())
 			return
 		}
+	}
+	if err := req.validate(); err != nil {
+		ErrBadRequest(w, err.Error())
+		return
 	}
 	checkEnabled := true
 	if req.CheckEnabled != nil {
@@ -603,6 +636,12 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		CheckHealthcheckURL:      req.CheckHealthcheckURL,
 	}
 	dest.MaintenanceCredentials = db.EncryptedString(req.MaintenanceCredentials)
+	req.applyTo(dest)
+	if retentionAgentID != nil {
+		if !h.checkRetentionOptions(w, r, dest) {
+			return
+		}
+	}
 
 	ctx := r.Context()
 
@@ -664,6 +703,11 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if h.checkSched != nil {
 		if err := h.checkSched.AddDestination(dest); err != nil {
 			h.logger.Warn("failed to add destination to check scheduler", zap.String("id", dest.ID.String()), zap.Error(err))
+		}
+	}
+	if h.pruneSched != nil {
+		if err := h.pruneSched.AddDestination(dest); err != nil {
+			h.logger.Warn("failed to add destination to prune scheduler", zap.String("id", dest.ID.String()), zap.Error(err))
 		}
 	}
 
@@ -737,7 +781,17 @@ type updateDestinationRequest struct {
 	RetentionEnabled  *bool   `json:"retention_enabled"`
 	// RetentionAgentID: "" clears the assignment.
 	RetentionAgentID *string `json:"retention_agent_id"`
-	AppendOnly       *bool   `json:"append_only"`
+	// More keep rules and the prune settings; only non-nil values apply.
+	RetentionWithin        *string   `json:"retention_within"`
+	RetentionWithinHourly  *string   `json:"retention_within_hourly"`
+	RetentionWithinDaily   *string   `json:"retention_within_daily"`
+	RetentionWithinWeekly  *string   `json:"retention_within_weekly"`
+	RetentionWithinMonthly *string   `json:"retention_within_monthly"`
+	RetentionWithinYearly  *string   `json:"retention_within_yearly"`
+	RetentionKeepTags      *[]string `json:"retention_keep_tags"`
+	PruneSchedule          *string   `json:"prune_schedule"`
+	PruneMaxUnused         *string   `json:"prune_max_unused"`
+	AppendOnly             *bool     `json:"append_only"`
 
 	// Integrity check — issue #307. All optional; only non-nil values are
 	// applied.
@@ -864,7 +918,8 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	// admin never actually looked at.
 	retentionTouched := req.RetentionLast != nil || req.RetentionHourly != nil || req.RetentionDaily != nil ||
 		req.RetentionWeekly != nil || req.RetentionMonthly != nil || req.RetentionYearly != nil ||
-		req.RetentionSchedule != nil || req.RetentionEnabled != nil || req.RetentionAgentID != nil
+		req.RetentionSchedule != nil || req.RetentionEnabled != nil || req.RetentionAgentID != nil ||
+		req.touchesRetentionOptions()
 
 	if req.AppendOnly != nil {
 		dest.AppendOnly = *req.AppendOnly
@@ -932,12 +987,22 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		dest.RetentionYearly = *req.RetentionYearly
 	}
 	dest.RetentionEnabled = effectiveRetentionEnabled
+	req.applyRetentionOptions(dest)
 	// Checked only when the request changes retention, so a destination saved
 	// before these rules existed can still be edited otherwise.
 	if retentionTouched {
-		if err := validateRetentionKeep(dest.RetentionEnabled, dest.RetentionLast, dest.RetentionHourly, dest.RetentionDaily,
+		options := retentionOptionsOf(dest)
+		if err := options.validate(); err != nil {
+			ErrBadRequest(w, err.Error())
+			return
+		}
+		// A keep-within rule keeps snapshots on its own, like a keep count.
+		if err := validateRetentionKeep(dest.RetentionEnabled && !options.hasWithin(), dest.RetentionLast, dest.RetentionHourly, dest.RetentionDaily,
 			dest.RetentionWeekly, dest.RetentionMonthly, dest.RetentionYearly); err != nil {
 			ErrBadRequest(w, err.Error())
+			return
+		}
+		if dest.RetentionAgentID != nil && !h.checkRetentionOptions(w, r, dest) {
 			return
 		}
 	}
@@ -1011,6 +1076,11 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if h.checkSched != nil {
 		if err := h.checkSched.UpdateDestination(dest); err != nil {
 			h.logger.Warn("failed to update check scheduler for destination", zap.String("id", id.String()), zap.Error(err))
+		}
+	}
+	if h.pruneSched != nil {
+		if err := h.pruneSched.UpdateDestination(dest); err != nil {
+			h.logger.Warn("failed to update prune scheduler for destination", zap.String("id", id.String()), zap.Error(err))
 		}
 	}
 
@@ -1443,6 +1513,11 @@ func (h *DestinationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			h.logger.Warn("failed to remove destination from check scheduler", zap.String("id", id.String()), zap.Error(err))
 		}
 	}
+	if h.pruneSched != nil {
+		if err := h.pruneSched.RemoveDestination(id); err != nil {
+			h.logger.Warn("failed to remove destination from prune scheduler", zap.String("id", id.String()), zap.Error(err))
+		}
+	}
 
 	logAudit(r, h.auditRepo, h.logger, "destination.delete", "destination", id.String(), map[string]any{})
 	NoContent(w)
@@ -1499,6 +1574,33 @@ func (h *DestinationHandler) TriggerCheck(w http.ResponseWriter, r *http.Request
 	}
 
 	logAudit(r, h.auditRepo, h.logger, "destination.trigger_check", "destination", id.String(), map[string]any{"job_id": job.ID.String()})
+	Ok(w, map[string]string{"job_id": job.ID.String()})
+}
+
+// TriggerPrune handles POST /api/v1/destinations/{id}/trigger-prune (admin
+// only). Runs the prune of a destination with its own prune schedule now,
+// bypassing that schedule; mirrors TriggerCheck.
+func (h *DestinationHandler) TriggerPrune(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	if h.pruneSched == nil {
+		ErrServiceUnavailable(w, "prune scheduler is not available")
+		return
+	}
+
+	job, err := h.pruneSched.TriggerNow(r.Context(), id)
+	if err != nil {
+		h.logger.Warn("failed to trigger prune",
+			zap.String("destination_id", id.String()),
+			zap.Error(err),
+		)
+		ErrConflict(w, err.Error())
+		return
+	}
+
+	logAudit(r, h.auditRepo, h.logger, "destination.trigger_prune", "destination", id.String(), map[string]any{"job_id": job.ID.String()})
 	Ok(w, map[string]string{"job_id": job.ID.String()})
 }
 
