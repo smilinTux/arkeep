@@ -12,6 +12,7 @@ import {
   formatRate,
   formatRelative,
   formatShortDate,
+  formatSpan,
   formatTime,
 } from './format'
 
@@ -105,5 +106,22 @@ describe('sizes and counts', () => {
     expect(formatPercent(0.9431, { digits: 1 })).toBe('94.3%')
     expect(formatPercent(1, { digits: 1 })).toBe('100%')
     expect(formatPercent(null)).toBe(EMPTY_VALUE)
+  })
+})
+
+describe('formatSpan', () => {
+  it('spells out the largest whole unit', () => {
+    expect(formatSpan(12 * 86400 + 5 * 3600)).toBe('12 days')
+    expect(formatSpan(86400)).toBe('1 day')
+    expect(formatSpan(5 * 3600 + 59 * 60)).toBe('5 hours')
+    expect(formatSpan(40 * 60)).toBe('40 minutes')
+    expect(formatSpan(10)).toBe('1 minute')
+    expect(formatSpan(-1)).toBe(EMPTY_VALUE)
+    expect(formatSpan(null)).toBe(EMPTY_VALUE)
+  })
+
+  it('follows the locale', () => {
+    i18n.global.locale.value = 'zh-CN'
+    expect(formatSpan(3 * 86400)).toBe('3天')
   })
 })

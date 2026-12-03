@@ -25,6 +25,7 @@ import { formatBytes, formatElapsed } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import ActivityCharts from '@/components/dashboard/ActivityCharts.vue'
+import FleetHealth from '@/components/dashboard/FleetHealth.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -59,6 +60,7 @@ const error = ref<string | null>(null)
 const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
 const activityCharts = useTemplateRef<InstanceType<typeof ActivityCharts>>('activityCharts')
+const fleetHealth = useTemplateRef<InstanceType<typeof FleetHealth>>('fleetHealth')
 
 // ---------------------------------------------------------------------------
 // Data fetching — dashboard aggregates + last 5 jobs in parallel
@@ -70,7 +72,8 @@ const beginRequest = requestOrder()
 
 async function fetchAll({ quiet = false }: FetchOptions = {}) {
     const request = beginRequest()
-    // The activity charts load their own range alongside.
+    // The fleet health and the activity charts load their own data alongside.
+    void fleetHealth.value?.refresh({ quiet })
     void activityCharts.value?.refresh({ quiet })
     if (!quiet) {
         loading.value = true
@@ -135,6 +138,9 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                 <RouterLink to="/destinations" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewDestinations') }}</RouterLink>
             </AlertDescription>
         </Alert>
+
+        <!-- ── Fleet health: headline, needs attention, machine tiles ──────────── -->
+        <FleetHealth ref="fleetHealth" />
 
         <!-- ── Stat cards ──────────────────────────────────────────────────────── -->
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

@@ -137,6 +137,22 @@ export function formatDuration(totalSeconds: number | null | undefined): string 
 }
 
 /**
+ * A long span in its largest whole unit, spelled out: "12 days", "5 hours",
+ * "40 minutes" ("12天" in Chinese). For how long something has been so ("no
+ * good backup for 3 days"), where "3d 4h" would be needlessly exact.
+ */
+export function formatSpan(totalSeconds: number | null | undefined): string {
+    if (totalSeconds === null || totalSeconds === undefined || !Number.isFinite(totalSeconds) || totalSeconds < 0) {
+        return EMPTY_VALUE
+    }
+    const minutes = Math.floor(totalSeconds / 60)
+    const hours = Math.floor(minutes / 60)
+    const days = Math.floor(hours / 24)
+    const [value, unit] = days >= 1 ? [days, 'day'] : hours >= 1 ? [hours, 'hour'] : [Math.max(minutes, 1), 'minute']
+    return cached('span', { unit }, (loc) => new Intl.NumberFormat(loc, { style: 'unit', unit, unitDisplay: 'long' })).format(value)
+}
+
+/**
  * Time between two timestamps, as formatDuration. Without an end (a job
  * still running) it counts up to now.
  */

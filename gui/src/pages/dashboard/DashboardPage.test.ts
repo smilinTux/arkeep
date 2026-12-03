@@ -30,6 +30,7 @@ vi.mock('@/composables/useLiveRefresh', () => ({
 
 const days = Array.from({ length: 7 }, (_, i) => ({ date: `2026-01-0${i + 1}`, succeeded: 0, failed: 0, size_bytes: 0 }))
 const activity = { data: { days: 14, job_activity: [...days, ...days], size_activity: [...days, ...days] } }
+const health = { data: { generated_at: '2026-01-07T00:00:00Z', days: 14, machines: [] } }
 const dashboard = {
   data: {
     agents_total: 1, agents_online: 1, policies_total: 1, policies_active: 1,
@@ -57,6 +58,7 @@ function answer(jobs: unknown) {
 }
 function route(url: string) {
   if (url.startsWith('/api/v1/dashboard/activity')) return Promise.resolve(activity)
+  if (url === '/api/v1/dashboard/health') return Promise.resolve(health)
   if (url === '/api/v1/dashboard') return Promise.resolve(dashboard)
   return pending.shift()
 }
