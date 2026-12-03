@@ -629,6 +629,13 @@ func (s *Server) ReportJobStatus(ctx context.Context, req *proto.JobStatusReport
 	if err != nil {
 		return nil, err
 	}
+	// An agent that predates destination probes reports the probe request it
+	// does not know as a failed job: end the waiting probe with its message.
+	// There is no job to update.
+	if req.Status == proto.JobStatus_JOB_STATUS_FAILED &&
+		s.agentManager.FailDestinationProbe(req.JobId, req.AgentId, req.Message) {
+		return &proto.JobStatusResponse{}, nil
+	}
 	jobID, err := uuid.Parse(req.JobId)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid job_id")
@@ -1340,6 +1347,18 @@ func (s *Server) ReportForgetPreview(ctx context.Context, req *proto.ForgetPrevi
 	}
 	s.agentManager.DeliverForgetPreview(req)
 	return &proto.ForgetPreviewResponse{Ok: true}, nil
+}
+
+// ReportDestinationProbe receives the result of a destination capability probe
+// from an agent in response to a JOB_TYPE_PROBE_DESTINATION request. It
+// delivers the result to the waiting RequestDestinationProbe call via the
+// agent manager.
+func (s *Server) ReportDestinationProbe(ctx context.Context, req *proto.DestinationProbeReport) (*proto.DestinationProbeResponse, error) {
+	if _, err := s.authenticateAgent(ctx, req.AgentId); err != nil {
+		return nil, err
+	}
+	s.agentManager.DeliverDestinationProbe(req)
+	return &proto.DestinationProbeResponse{Ok: true}, nil
 }
 
 // ReportSnapshotReconcile receives the authoritative list of snapshot IDs still

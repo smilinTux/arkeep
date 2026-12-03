@@ -284,6 +284,9 @@ export interface Destination {
   // external_prune_expected: the repository is pruned outside Arkeep on
   // purpose, so removals there raise no alert.
   external_prune_expected: boolean
+  // probe_results: the latest "Test destination" of each credential role
+  // ('backup', 'maintenance'), empty until the first one.
+  probe_results: Record<string, DestinationProbeRecord>
 }
 
 export type RetentionScope = 'policies' | 'repository'
@@ -333,6 +336,53 @@ export interface RetentionPreview {
   remove_policy_count: number
   truncated: boolean
   groups: RetentionPreviewGroup[]
+}
+
+// ─── Destination probe ────────────────────────────────────────────────────────
+
+// What one check of a destination probe found: allowed, denied for lack of
+// permission, failed for another reason, or not tried (skipped).
+export type ProbeStatus = 'allowed' | 'denied' | 'failed' | 'skipped'
+
+export interface ProbeCheck {
+  status: ProbeStatus
+  detail?: string // the backend's words when denied, failed or skipped
+}
+
+// ProbeResult mirrors shared/probe.Result.
+export interface ProbeResult {
+  backend: 'local' | 's3' | 'rest' | 'rclone' | string
+  reachable: ProbeCheck
+  list: ProbeCheck
+  read: ProbeCheck
+  write: ProbeCheck
+  delete: ProbeCheck
+  // version_delete: on a versioned bucket, whether the key could also remove
+  // the stored versions of the probe object.
+  version_delete?: ProbeCheck
+  versioning?: 'enabled' | 'suspended' | 'unversioned' | 'unknown'
+  retention_mode?: string // Object Lock default retention: GOVERNANCE or COMPLIANCE
+  retain_until?: string // RFC3339
+  left_behind?: string[] // probe objects the probe could not remove
+  free_bytes?: number
+  total_bytes?: number
+}
+
+export interface DestinationProbeRecord {
+  agent_id: string
+  agent_name: string
+  probed_at: string // RFC3339
+  result: ProbeResult
+}
+
+// POST /api/v1/destinations/{id}/probe
+export interface ProbeDestinationRequest {
+  agent_id: string
+  role?: 'backup' | 'maintenance'
+}
+
+export interface ProbeDestinationResponse extends DestinationProbeRecord {
+  role: string
 }
 
 export interface DestinationMaintenance {

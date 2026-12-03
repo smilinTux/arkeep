@@ -206,6 +206,10 @@ func (r *destinationRepository) SetExternalPruneExpected(ctx context.Context, id
 	return r.after(id, r.DestinationRepository.SetExternalPruneExpected(ctx, id, expected))
 }
 
+func (r *destinationRepository) SetProbeResult(ctx context.Context, id uuid.UUID, role string, record []byte) error {
+	return r.after(id, r.DestinationRepository.SetProbeResult(ctx, id, role, record))
+}
+
 func (r *destinationRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return r.after(id, r.DestinationRepository.Delete(ctx, id))
 }

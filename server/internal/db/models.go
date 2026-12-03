@@ -411,6 +411,11 @@ type Destination struct {
 	// owner, for instance). Read-only for GORM as well, written only by
 	// DestinationRepository.SetExternalPruneExpected.
 	ExternalPruneExpected bool `gorm:"->"`
+	// ProbeResults is the latest destination capability probe of each
+	// credential role, as a JSON object keyed by role ("" before the first
+	// probe). Written only by DestinationRepository.SetProbeResult, so a
+	// destination update never overwrites a probe that finished meanwhile.
+	ProbeResults string `gorm:"->;type:text"`
 }
 
 // Destination lock modes (issue #319). A backup holds its destinations shared:

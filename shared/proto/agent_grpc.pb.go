@@ -31,6 +31,7 @@ const (
 	AgentService_UploadSnapshotDownload_FullMethodName  = "/agent.AgentService/UploadSnapshotDownload"
 	AgentService_ReportSnapshotReconcile_FullMethodName = "/agent.AgentService/ReportSnapshotReconcile"
 	AgentService_ReportForgetPreview_FullMethodName     = "/agent.AgentService/ReportForgetPreview"
+	AgentService_ReportDestinationProbe_FullMethodName  = "/agent.AgentService/ReportDestinationProbe"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -124,6 +125,11 @@ type AgentServiceClient interface {
 	// and remove. The server correlates the response to the waiting REST request
 	// via the correlation_id.
 	ReportForgetPreview(ctx context.Context, in *ForgetPreviewReport, opts ...grpc.CallOption) (*ForgetPreviewResponse, error)
+	// ReportDestinationProbe is called by the agent in response to a
+	// JOB_TYPE_PROBE_DESTINATION assignment with what the destination's
+	// credentials could do. The server correlates the response to the waiting
+	// REST request via the correlation_id.
+	ReportDestinationProbe(ctx context.Context, in *DestinationProbeReport, opts ...grpc.CallOption) (*DestinationProbeResponse, error)
 }
 
 type agentServiceClient struct {
@@ -269,6 +275,16 @@ func (c *agentServiceClient) ReportForgetPreview(ctx context.Context, in *Forget
 	return out, nil
 }
 
+func (c *agentServiceClient) ReportDestinationProbe(ctx context.Context, in *DestinationProbeReport, opts ...grpc.CallOption) (*DestinationProbeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DestinationProbeResponse)
+	err := c.cc.Invoke(ctx, AgentService_ReportDestinationProbe_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -360,6 +376,11 @@ type AgentServiceServer interface {
 	// and remove. The server correlates the response to the waiting REST request
 	// via the correlation_id.
 	ReportForgetPreview(context.Context, *ForgetPreviewReport) (*ForgetPreviewResponse, error)
+	// ReportDestinationProbe is called by the agent in response to a
+	// JOB_TYPE_PROBE_DESTINATION assignment with what the destination's
+	// credentials could do. The server correlates the response to the waiting
+	// REST request via the correlation_id.
+	ReportDestinationProbe(context.Context, *DestinationProbeReport) (*DestinationProbeResponse, error)
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -405,6 +426,9 @@ func (UnimplementedAgentServiceServer) ReportSnapshotReconcile(context.Context, 
 }
 func (UnimplementedAgentServiceServer) ReportForgetPreview(context.Context, *ForgetPreviewReport) (*ForgetPreviewResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportForgetPreview not implemented")
+}
+func (UnimplementedAgentServiceServer) ReportDestinationProbe(context.Context, *DestinationProbeReport) (*DestinationProbeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportDestinationProbe not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -614,6 +638,24 @@ func _AgentService_ReportForgetPreview_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_ReportDestinationProbe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DestinationProbeReport)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).ReportDestinationProbe(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_ReportDestinationProbe_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).ReportDestinationProbe(ctx, req.(*DestinationProbeReport))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -656,6 +698,10 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReportForgetPreview",
 			Handler:    _AgentService_ReportForgetPreview_Handler,
+		},
+		{
+			MethodName: "ReportDestinationProbe",
+			Handler:    _AgentService_ReportDestinationProbe_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

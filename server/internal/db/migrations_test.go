@@ -1006,7 +1006,7 @@ var retentionScopeColumns = []string{"retention_scope", "retention_group_by", "r
 var (
 	destinationColumnsAfter48 = slices.Concat([]string{"maintenance_credentials"}, retentionScopeColumns,
 		staleAlertDestinationColumns, retentionOptionsColumns, []string{"check_rolling_parts", "check_rolling_next"},
-		[]string{"snapshots_listed_at", "external_removal_at", "external_prune_expected"})
+		[]string{"snapshots_listed_at", "external_removal_at", "external_prune_expected", "probe_results"})
 	policyColumnsAfter48 = []string{"exclude_caches", "exclude_if_present", "one_file_system",
 		"stale_after_hours", "limit_upload_kib", "limit_download_kib"}
 	agentColumnsAfter48 = []string{"repository_retention_available", "retention_options_available"}
@@ -1295,6 +1295,51 @@ func TestSQLiteMigration_RollingCheck(t *testing.T) {
 	}
 	if mode != "subset" {
 		t.Errorf("check_mode after down = %q, want subset", mode)
+	}
+}
+
+// TestSQLiteMigration_DestinationProbeResults checks that 000059 adds
+// destinations.probe_results, empty for existing destinations, and that its
+// down migration drops it again.
+func TestSQLiteMigration_DestinationProbeResults(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/probe.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	// 000057 is the migration right before 000059 here: there is no 000058.
+	if err := m.Migrate(57); err != nil {
+		t.Fatalf("down 000059: %v", err)
+	}
+	if gdb.Migrator().HasColumn(&Destination{}, "probe_results") {
+		t.Fatal("down migration kept destinations.probe_results")
+	}
+	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
+	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.ProbeResults != "" {
+		t.Errorf("existing destination ProbeResults = %q, want empty", got.ProbeResults)
 	}
 }
 

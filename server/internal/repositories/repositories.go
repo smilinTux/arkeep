@@ -282,6 +282,11 @@ type DestinationRepository interface {
 	// SetExternalPruneExpected sets whether the repository is pruned outside
 	// Arkeep on purpose, which turns the external removal alerts off.
 	SetExternalPruneExpected(ctx context.Context, id uuid.UUID, expected bool) error
+	// SetProbeResult stores record, a JSON document, as the destination's
+	// latest capability probe for the credential role, keeping the other
+	// roles' probes. It does not change updated_at, which tells the GUI
+	// whether a probe predates the destination's last edit.
+	SetProbeResult(ctx context.Context, id uuid.UUID, role string, record []byte) error
 	Delete(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context, opts ListOptions) ([]db.Destination, int64, error)
 	ListFiltered(ctx context.Context, filter DestinationFilter, opts ListOptions) ([]db.Destination, int64, error)

@@ -189,6 +189,9 @@ type destinationResponse struct {
 	// ExternalPruneExpected turns that alert off.
 	ExternalRemovalAt     string `json:"external_removal_at"`
 	ExternalPruneExpected bool   `json:"external_prune_expected"`
+	// ProbeResults is the latest capability probe of each credential role
+	// ("backup", "maintenance"), empty until the first "Test destination".
+	ProbeResults map[string]destinationProbeRecord `json:"probe_results"`
 }
 
 // destinationMaintenanceResponse describes a destination in maintenance. No
@@ -301,6 +304,7 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		LastCheckStatus:      d.LastCheckStatus,
 		PolicyCount:          policyCount,
 		Locks:                make([]destinationLockResponse, 0, len(locks)),
+		ProbeResults:         decodeProbeResults(d.ProbeResults),
 	}
 	resp.HasMaintenanceCredentials = destutil.HasMaintenanceCredentials(d)
 	if d.LastCheckAt != nil {

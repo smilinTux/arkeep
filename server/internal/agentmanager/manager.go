@@ -42,6 +42,10 @@ var ErrSnapshotImportTimeout = errors.New("snapshot import request timed out")
 // FORGET_PREVIEW request within the deadline.
 var ErrForgetPreviewTimeout = errors.New("forget preview request timed out")
 
+// ErrDestinationProbeTimeout is returned when the agent does not respond to a
+// destination probe request within destinationProbeTimeout.
+var ErrDestinationProbeTimeout = errors.New("destination probe request timed out")
+
 // volumeListTimeout is how long RequestVolumeList waits for the agent to reply.
 const volumeListTimeout = 10 * time.Second
 
@@ -62,6 +66,11 @@ const snapshotImportTimeout = 5 * time.Minute
 // Matches snapshotImportTimeout: the dry run lists every snapshot of the
 // repository, which takes minutes on a cold remote repository.
 const forgetPreviewTimeout = 5 * time.Minute
+
+// destinationProbeTimeout is how long RequestDestinationProbe waits for the
+// agent. The agent bounds a probe to 90 seconds; the rest is slack for the
+// round trip.
+const destinationProbeTimeout = 2 * time.Minute
 
 // ConnectedAgent represents an agent that has an active gRPC connection
 // and an open StreamJobs stream through which jobs can be dispatched.
@@ -144,6 +153,14 @@ type ForgetPreviewResult struct {
 	Err       string // non-empty when the agent reported an error
 }
 
+// DestinationProbeResult carries the outcome of a JOB_TYPE_PROBE_DESTINATION
+// request: the JSON of a shared/probe.Result, or the reason the agent could
+// not run the probe at all.
+type DestinationProbeResult struct {
+	Result []byte
+	Err    string // non-empty when the agent reported an error
+}
+
 // Manager is the in-memory registry of currently connected agents.
 // It is safe for concurrent use by multiple goroutines (gRPC server +
 // scheduler run in separate goroutines).
@@ -161,11 +178,12 @@ type Manager struct {
 	// registers a channel here. The matching Deliver* method sends on the channel
 	// when the agent RPC arrives.
 	pendingMu                sync.Mutex
-	pendingVolumeLists       map[string]pendingCall[VolumeListResult]     // keyed by correlation ID
-	pendingSnapshotBrowses   map[string]pendingCall[SnapshotBrowseResult] // keyed by correlation ID
-	pendingSnapshotImports   map[string]pendingCall[SnapshotImportResult] // keyed by correlation ID
-	pendingForgetPreviews    map[string]pendingCall[ForgetPreviewResult]  // keyed by correlation ID
-	pendingSnapshotDownloads map[string]pendingDownload                   // keyed by correlation ID
+	pendingVolumeLists       map[string]pendingCall[VolumeListResult]       // keyed by correlation ID
+	pendingSnapshotBrowses   map[string]pendingCall[SnapshotBrowseResult]   // keyed by correlation ID
+	pendingSnapshotImports   map[string]pendingCall[SnapshotImportResult]   // keyed by correlation ID
+	pendingSnapshotDownloads map[string]pendingDownload                     // keyed by correlation ID
+	pendingDestinationProbes map[string]pendingCall[DestinationProbeResult] // keyed by correlation ID
+	pendingForgetPreviews    map[string]pendingCall[ForgetPreviewResult]    // keyed by correlation ID
 }
 
 // pendingCall is a request waiting for its agent's report: the agent it was
@@ -201,6 +219,7 @@ func New(logger *zap.Logger) *Manager {
 		pendingSnapshotImports:   make(map[string]pendingCall[SnapshotImportResult]),
 		pendingForgetPreviews:    make(map[string]pendingCall[ForgetPreviewResult]),
 		pendingSnapshotDownloads: make(map[string]pendingDownload),
+		pendingDestinationProbes: make(map[string]pendingCall[DestinationProbeResult]),
 		logger:                   logger.Named("agentmanager"),
 	}
 }
@@ -709,4 +728,79 @@ func (m *Manager) DeliverForgetPreview(report *proto.ForgetPreviewReport) {
 			zap.String("agent_id", report.AgentId),
 		)
 	}
+}
+
+// RequestDestinationProbe sends a JOB_TYPE_PROBE_DESTINATION assignment to the
+// agent and blocks until the agent responds via ReportDestinationProbe, the
+// agent reports the request failed (an agent too old to know it), or the
+// request times out.
+//
+// payloadJSON is the JSON-encoded probe payload (type, repo_url, env).
+// correlationID must be a unique UUID per call.
+//
+// Returns ErrAgentNotConnected if the agent is offline, or
+// ErrDestinationProbeTimeout if the agent does not respond within
+// destinationProbeTimeout.
+func (m *Manager) RequestDestinationProbe(ctx context.Context, agentID, correlationID string, payloadJSON []byte) (DestinationProbeResult, error) {
+	m.mu.RLock()
+	agent, exists := m.agents[agentID]
+	m.mu.RUnlock()
+
+	if !exists {
+		return DestinationProbeResult{}, ErrAgentNotConnected
+	}
+
+	ch := make(chan DestinationProbeResult, 1)
+	m.pendingMu.Lock()
+	m.pendingDestinationProbes[correlationID] = pendingCall[DestinationProbeResult]{agentID: agentID, ch: ch}
+	m.pendingMu.Unlock()
+
+	defer func() {
+		m.pendingMu.Lock()
+		delete(m.pendingDestinationProbes, correlationID)
+		m.pendingMu.Unlock()
+	}()
+
+	assignment := &proto.JobAssignment{
+		JobId:   correlationID,
+		Type:    proto.JobType_JOB_TYPE_PROBE_DESTINATION,
+		Payload: payloadJSON,
+	}
+	if err := agent.send(assignment); err != nil {
+		return DestinationProbeResult{}, fmt.Errorf("failed to send destination probe request to agent %s: %w", agentID, err)
+	}
+
+	timeout := time.NewTimer(destinationProbeTimeout)
+	defer timeout.Stop()
+
+	select {
+	case result := <-ch:
+		return result, nil
+	case <-timeout.C:
+		return DestinationProbeResult{}, ErrDestinationProbeTimeout
+	case <-ctx.Done():
+		return DestinationProbeResult{}, ctx.Err()
+	}
+}
+
+// DeliverDestinationProbe is called by the gRPC server when it receives a
+// ReportDestinationProbe RPC from an agent. It matches the report to the
+// waiting RequestDestinationProbe call via the correlation_id.
+func (m *Manager) DeliverDestinationProbe(report *proto.DestinationProbeReport) {
+	result := DestinationProbeResult{Result: report.Result, Err: report.Error}
+	if !deliver(m, m.pendingDestinationProbes, report.CorrelationId, report.AgentId, result) {
+		m.logger.Warn("DeliverDestinationProbe: no waiter for correlation_id from this agent, discarding",
+			zap.String("correlation_id", report.CorrelationId),
+			zap.String("agent_id", report.AgentId),
+		)
+	}
+}
+
+// FailDestinationProbe ends the probe request waiting on correlationID from
+// agentID with message, and reports false when there is none. An agent that
+// predates destination probes does not know the job type and reports the
+// assignment as a failed job instead of answering: the gRPC server routes that
+// report here, so the request fails at once instead of timing out.
+func (m *Manager) FailDestinationProbe(correlationID, agentID, message string) bool {
+	return deliver(m, m.pendingDestinationProbes, correlationID, agentID, DestinationProbeResult{Err: message})
 }

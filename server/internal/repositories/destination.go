@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -125,6 +126,48 @@ func (r *gormDestinationRepository) ResetRepoInitialized(ctx context.Context, id
 	}
 	if result.RowsAffected == 0 {
 		return ErrNotFound
+	}
+	return nil
+}
+
+// SetProbeResult stores record as the latest probe of role. The read and the
+// write run in one transaction with the row locked, so two probes of
+// different roles finishing together both stay. Returns ErrNotFound if no
+// live destination has this ID.
+func (r *gormDestinationRepository) SetProbeResult(ctx context.Context, id uuid.UUID, role string, record []byte) error {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockDestinationRow(tx, id); err != nil {
+			return err
+		}
+		var current string
+		if err := tx.Raw(`SELECT probe_results FROM destinations WHERE id = ? AND deleted_at IS NULL`, id).
+			Scan(&current).Error; err != nil {
+			return err
+		}
+		results := map[string]json.RawMessage{}
+		if current != "" {
+			// A value that does not parse is replaced rather than kept.
+			_ = json.Unmarshal([]byte(current), &results)
+		}
+		results[role] = json.RawMessage(record)
+		encoded, err := json.Marshal(results)
+		if err != nil {
+			return err
+		}
+		res := tx.Exec(`UPDATE destinations SET probe_results = ? WHERE id = ? AND deleted_at IS NULL`, string(encoded), id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if errors.Is(err, ErrNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("destinations: set probe result: %w", err)
 	}
 	return nil
 }
