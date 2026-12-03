@@ -44,6 +44,7 @@ type env struct {
 	w         *Watcher
 	agent     *db.Agent
 	dest      *db.Destination
+	policyID  uuid.UUID
 	tag       string // the restic tag of the policy's snapshots
 }
 
@@ -71,6 +72,7 @@ func newEnv(t *testing.T, mutate func(*db.Destination)) *env {
 	if err := repositories.NewPolicyRepository(gdb).Create(ctx, policy); err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
+	e.policyID = policy.ID
 	e.tag = "policy:" + policy.ID.String()
 	e.dest = &db.Destination{Name: "nas", Type: "local", Config: `{"path":"/r"}`, Enabled: true,
 		RetentionEnabled: true, RetentionDaily: 7, RetentionSchedule: "0 4 * * *"}
@@ -92,6 +94,18 @@ func (e *env) snapshot(t *testing.T, id string, at time.Time, tags ...string) {
 	tagsJSON, _ := json.Marshal(tags)
 	if err := e.snapshots.Create(context.Background(), &db.Snapshot{
 		DestinationID: e.dest.ID, SnapshotID: id, SnapshotAt: at, Tags: string(tagsJSON), Sources: "[]",
+	}); err != nil {
+		t.Fatalf("create snapshot %s: %v", id, err)
+	}
+}
+
+// backupSnapshot records a snapshot made by a backup run of the env's policy,
+// as the gRPC server's createSnapshotRecord writes it: with its policy and no
+// restic tags.
+func (e *env) backupSnapshot(t *testing.T, id string, at time.Time) {
+	t.Helper()
+	if err := e.snapshots.Create(context.Background(), &db.Snapshot{
+		DestinationID: e.dest.ID, PolicyID: &e.policyID, SnapshotID: id, SnapshotAt: at, Tags: "[]", Sources: `["/data"]`,
 	}); err != nil {
 		t.Fatalf("create snapshot %s: %v", id, err)
 	}
@@ -266,6 +280,70 @@ func TestEvictionsAreJudgedAgainstArkeepSweeps(t *testing.T) {
 			}
 			if details.Count != 1 || !reflect.DeepEqual(details.SnapshotIDs, []string{"0123456789abcdef"}) || !details.Held {
 				t.Errorf("audit details = %+v", details)
+			}
+		})
+	}
+}
+
+// TestBackupRecordsAreJudgedByTheirPolicy: the record of a snapshot made by
+// an Arkeep backup stores no restic tags, only its policy. A sweep of that
+// policy explains its eviction, as it does for a tagged record; without one
+// it is still a removal outside Arkeep.
+func TestBackupRecordsAreJudgedByTheirPolicy(t *testing.T) {
+	prev := t0.Add(10 * time.Hour)
+	afterPrev := prev.Add(time.Hour)
+	tests := []struct {
+		name      string
+		setup     func(t *testing.T, e *env)
+		wantAlert bool
+	}{
+		{name: "a sweep of its policy", setup: func(t *testing.T, e *env) { e.job(t, "retention", &afterPrev, e.tag) }},
+		{name: "a sweep of its policy still running", setup: func(t *testing.T, e *env) { e.job(t, "retention", nil, e.tag) }},
+		{name: "no sweep", setup: func(t *testing.T, e *env) {}, wantAlert: true},
+		{
+			name:      "a sweep of another policy",
+			setup:     func(t *testing.T, e *env) { e.job(t, "retention", &afterPrev, "policy:"+uuid.NewString()) },
+			wantAlert: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.backupSnapshot(t, "older", t0)
+			e.backupSnapshot(t, "newer", t0.Add(time.Hour))
+			e.reconcile(t, prev, "older", "newer") // the baseline
+			tt.setup(t, e)
+
+			if n := e.reconcile(t, prev.Add(2*time.Hour), "newer"); n != 1 {
+				t.Fatalf("evicted = %d, want 1", n)
+			}
+			if got := len(e.notifier.vanished) > 0; got != tt.wantAlert {
+				t.Fatalf("alerted = %v (%+v), want %v", got, e.notifier.vanished, tt.wantAlert)
+			}
+			if got := e.load(t).ExternalRemovalAt != nil; got != tt.wantAlert {
+				t.Errorf("ExternalRemovalAt set = %v, want %v", got, tt.wantAlert)
+			}
+		})
+	}
+}
+
+func TestRecordTags(t *testing.T) {
+	policyID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
+	tests := []struct {
+		name string
+		snap db.Snapshot
+		want []string
+	}{
+		{name: "backup record", snap: db.Snapshot{PolicyID: &policyID, Tags: "[]"}, want: []string{"policy:" + policyID.String()}},
+		{name: "imported record", snap: db.Snapshot{Tags: `["a","b"]`}, want: []string{"a", "b"}},
+		{name: "both", snap: db.Snapshot{PolicyID: &policyID, Tags: `["a"]`}, want: []string{"a", "policy:" + policyID.String()}},
+		{name: "undecodable tags", snap: db.Snapshot{PolicyID: &policyID, Tags: "{"}, want: []string{"policy:" + policyID.String()}},
+		{name: "nothing", snap: db.Snapshot{Tags: ""}, want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := recordTags(tt.snap); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("recordTags = %v, want %v", got, tt.want)
 			}
 		})
 	}
