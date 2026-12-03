@@ -41,7 +41,7 @@ import { agentBadge } from '@/lib/status'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import { useI18n } from 'vue-i18n'
-import { jobBadge } from '@/lib/jobUtils'
+import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
 import { wsClient } from '@/services/websocket'
 import type { Agent, AgentStatus, Job, ApiResponse } from '@/types'
 import AgentSheet from '@/components/agents/AgentSheet.vue'
@@ -495,7 +495,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                                     {{ (job as any).policy_name || job.policy_id }}
                                 </TableCell>
                                 <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
+                                    <JobRunStatus :job="job" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     <TimeAgo :value="(job as any).started_at" />

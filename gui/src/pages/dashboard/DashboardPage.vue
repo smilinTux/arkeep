@@ -29,10 +29,11 @@ import {
     componentToString,
     type ChartConfig,
 } from '@/components/ui/chart'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { jobTypeLabel } from '@/lib/jobUtils'
 import { formatBytes, formatElapsed, formatShortDate } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
-import StatusBadge from '@/components/shared/StatusBadge.vue'
+import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
+import { useNow } from '@/composables/useNow'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -77,6 +78,8 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
+// Ticks the duration of running jobs.
+const now = useNow()
 
 // ---------------------------------------------------------------------------
 // Chart configuration — colours come from the design-system CSS variables.
@@ -437,13 +440,13 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                                 </TableCell>
                                 <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                                 <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
+                                    <JobRunStatus :job="job" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     <TimeAgo :value="job.started_at" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground font-mono">
-                                    {{ formatElapsed(job.started_at, job.ended_at) }}
+                                    {{ formatElapsed(job.started_at, job.ended_at, now) }}
                                 </TableCell>
                             </TableRow>
                         </template>

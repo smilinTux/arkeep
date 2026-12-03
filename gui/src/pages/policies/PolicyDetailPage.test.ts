@@ -6,6 +6,11 @@ import { api } from '@/services/api'
 import type { Policy, User } from '@/types'
 import PolicyDetailPage from './PolicyDetailPage.vue'
 
+// The job rows follow live progress on the shared socket: keep it closed.
+vi.mock('@/services/websocket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/websocket')>()),
+  wsClient: { subscribe: () => () => {}, onReconnect: () => () => {} },
+}))
 vi.mock('@/services/api', () => ({
   api: vi.fn(),
   apiErrorMessage: (_e: unknown, fallback: string) => fallback,

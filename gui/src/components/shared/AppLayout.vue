@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppSidebar from "@/components/shared/AppSidebar.vue"
 import NotificationBell from "@/components/shared/NotificationBell.vue"
+import RunningJobsIndicator from "@/components/jobs/RunningJobsIndicator.vue"
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -81,8 +82,9 @@ const breadcrumbs = computed<Crumb[]>(() => {
                         </template>
                     </BreadcrumbList>
                 </Breadcrumb>
-                <div v-if="auth.isAdmin" class="ml-auto">
-                    <NotificationBell />
+                <div class="ml-auto flex items-center gap-1">
+                    <RunningJobsIndicator />
+                    <NotificationBell v-if="auth.isAdmin" />
                 </div>
             </header>
             <div id="main-content" class="flex-1 overflow-y-auto">

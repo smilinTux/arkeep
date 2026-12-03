@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest'
+import {
+    averageRate,
+    createRateMeter,
+    currentDestinationId,
+    progressFromEvent,
+    secondsLeft,
+    splitPath,
+    wholePercent,
+} from './jobProgress'
+import type { JobDestination } from '@/types'
+
+describe('progressFromEvent', () => {
+    const now = new Date('2026-12-03T02:53:04Z')
+
+    it('keeps the figures, the estimate and the destination of a backup event', () => {
+        expect(progressFromEvent({
+            message_type: 'status', percent_done: 0.58, files_new: 0, files_done: 123, total_files: 127,
+            bytes_done: 2436, total_bytes: 4200, seconds_elapsed: 3, seconds_remaining: 41,
+            destination_id: 'd-1', source: 'pg', current_files: ['/a'],
+        }, now)).toEqual({
+            destination_id: 'd-1', source: 'pg', percent_done: 0.58, bytes_done: 2436, total_bytes: 4200,
+            files_done: 123, total_files: 127, seconds_elapsed: 3, seconds_remaining: 41,
+            updated_at: '2026-12-03T02:53:04.000Z',
+        })
+    })
+
+    it('turns a check phase count into a share of the phase', () => {
+        const p = progressFromEvent({ message_type: 'check_status', phase: 'data', done: 3, total: 12, unit: 'packs' }, now)
+        expect(p.phase).toBe('data')
+        expect(p.percent_done).toBeCloseTo(0.25)
+        expect(progressFromEvent({ message_type: 'check_status', phase: 'structure', done: 0, total: 0, unit: '' }, now).percent_done).toBe(0)
+    })
+})
+
+describe('averageRate and secondsLeft', () => {
+    it('averages the bytes over the time restic measured', () => {
+        expect(averageRate({ bytes_done: 4_000, seconds_elapsed: 4 })).toBe(1_000)
+        expect(averageRate({ bytes_done: 4_000, seconds_elapsed: 0 })).toBeNull()
+    })
+
+    it("prefers restic's estimate, then the bytes left at the rate", () => {
+        expect(secondsLeft({ seconds_remaining: 41, bytes_done: 0, total_bytes: 100 }, 1)).toBe(41)
+        expect(secondsLeft({ bytes_done: 600, total_bytes: 1_000 }, 100)).toBe(4)
+        expect(secondsLeft({ bytes_done: 600, total_bytes: 1_000 }, null)).toBeNull()
+        expect(secondsLeft({ bytes_done: 1_000, total_bytes: 1_000 }, 100)).toBeNull()
+    })
+})
+
+describe('createRateMeter', () => {
+    it('measures the rate from successive byte counts', () => {
+        const meter = createRateMeter()
+        expect(meter.push(0, 0)).toBeNull()
+        expect(meter.push(1_000_000, 1_000)).toBe(1_000_000)
+        // A sample too close to the last one is not counted.
+        expect(meter.push(9_000_000, 1_100)).toBe(1_000_000)
+        // A slower second moves the average part of the way.
+        const r = meter.push(1_500_000, 2_000)!
+        expect(r).toBeLessThan(1_000_000)
+        expect(r).toBeGreaterThan(500_000)
+    })
+
+    it('starts over when the count goes down (the next destination)', () => {
+        const meter = createRateMeter()
+        meter.push(0, 0)
+        meter.push(5_000, 1_000)
+        expect(meter.push(10, 2_000)).toBeNull()
+        expect(meter.push(2_010, 3_000)).toBe(2_000)
+    })
+})
+
+describe('currentDestinationId', () => {
+    const dest = (id: string, status: string) => ({ destination_id: id, status }) as JobDestination
+
+    it('takes the destination the progress names', () => {
+        expect(currentDestinationId({ destinations: [dest('a', 'pending'), dest('b', 'pending')] }, { destination_id: 'b' })).toBe('b')
+    })
+
+    it('moves on once the destination it names has its result', () => {
+        expect(currentDestinationId({ destinations: [dest('a', 'succeeded'), dest('b', 'pending')] }, { destination_id: 'a' })).toBe('b')
+    })
+
+    it('falls back to the first destination without a result', () => {
+        expect(currentDestinationId({ destinations: [dest('a', 'succeeded'), dest('b', 'pending')] }, null)).toBe('b')
+        expect(currentDestinationId({ destinations: [dest('a', 'succeeded')] }, {})).toBeNull()
+        expect(currentDestinationId({}, null)).toBeNull()
+    })
+})
+
+describe('wholePercent', () => {
+    it.each([[57.99999999, 58], [99.6, 99], [100, 100], [0, 0]])('%s shows as %s', (p, want) => {
+        expect(wholePercent(p)).toBe(want)
+    })
+})
+
+describe('splitPath', () => {
+    it.each([
+        ['/srv/photos/clip-4.mov', '/srv/photos/', 'clip-4.mov'],
+        ['C:\\Users\\ana\\notes.txt', 'C:\\Users\\ana\\', 'notes.txt'],
+        ['pg-dump', '', 'pg-dump'],
+        ['/srv/photos/', '', '/srv/photos/'],
+    ])('%s', (path, dir, name) => {
+        expect(splitPath(path)).toEqual({ dir, name })
+    })
+})

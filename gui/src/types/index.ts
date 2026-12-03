@@ -285,7 +285,7 @@ export interface PolicyRecentJob {
 
 // ─── Job ──────────────────────────────────────────────────────────────────────
 
-interface JobDestination {
+export interface JobDestination {
   id: string
   destination_id: string
   destination_name: string  // denormalized via JOIN in the API layer
@@ -355,6 +355,32 @@ export interface Job {
   // admin who started it, '' for scheduled jobs.
   params?: RepairParams | null
   requested_by?: string
+  // progress: the last progress the agent reported, on running jobs only
+  // (absent until the first report, and after a server restart until the next).
+  progress?: JobProgress
+}
+
+// JobProgress is how far a running job is, from the last restic event of its
+// agent: progress on a running Job, and the payload of the job.progress
+// messages the server publishes on the changes topic (at most once a second
+// per job). percent_done is a 0 to 1 fraction: of the bytes for a backup, of
+// the items of the current phase for a check.
+export interface JobProgress {
+  destination_id?: string
+  source?: string // command source being run, absent for the regular sources
+  percent_done: number
+  bytes_done: number
+  total_bytes: number
+  files_done: number
+  total_files: number
+  seconds_elapsed: number
+  seconds_remaining?: number // absent while restic has no estimate
+  phase?: CheckProgressEvent['phase'] // integrity checks only
+  updated_at: string
+}
+
+export interface JobProgressPayload extends JobProgress {
+  job_id: string
 }
 
 // ─── Repository repair (ADR 0026) ─────────────────────────────────────────────
@@ -658,6 +684,17 @@ export interface ResticProgressEvent {
   snapshot_id?: string
   total_bytes_processed?: number
   data_added?: number
+  // Status events only: restic's own timing and estimate, the files it is
+  // reading now, and how many it could not read so far.
+  seconds_elapsed?: number
+  seconds_remaining?: number
+  current_files?: string[]
+  error_count?: number
+  // Added by the agent: the destination being written, and the command
+  // source being run (absent for the regular sources). Older agents send
+  // neither.
+  destination_id?: string
+  source?: string
 }
 
 // CheckProgressEvent is sent by the agent during an integrity check (#550) and

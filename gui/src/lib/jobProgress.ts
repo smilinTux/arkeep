@@ -1,0 +1,127 @@
+/**
+ * Live progress of running jobs: turns the figures restic reports into what
+ * the GUI shows (share done, transfer rate, time left, the file being read,
+ * the destination being written).
+ *
+ * Two sources feed it. The job page follows the job's own log stream
+ * (job:<id>), which carries every restic event. Lists follow the job.progress
+ * messages of the changes topic (useJobProgress), at most one per second per
+ * job, and the progress the API returns on running jobs.
+ */
+
+import type { CheckProgressEvent, Job, JobProgress, ResticProgressEvent } from '@/types'
+
+/** The phases of restic check, in the order it runs them (#550). */
+export const CHECK_PHASES = ['index', 'packs', 'structure', 'data'] as const
+
+/**
+ * The JobProgress of a restic or check event, as lists receive it from the
+ * server, so the job page and the lists read progress the same way.
+ */
+export function progressFromEvent(ev: ResticProgressEvent | CheckProgressEvent, now: Date = new Date()): JobProgress {
+    if (ev.message_type === 'check_status') {
+        return {
+            phase: ev.phase,
+            percent_done: ev.total > 0 ? Math.min(ev.done / ev.total, 1) : 0,
+            bytes_done: 0,
+            total_bytes: 0,
+            files_done: 0,
+            total_files: 0,
+            seconds_elapsed: 0,
+            updated_at: now.toISOString(),
+        }
+    }
+    return {
+        destination_id: ev.destination_id,
+        source: ev.source,
+        percent_done: ev.percent_done ?? 0,
+        bytes_done: ev.bytes_done ?? 0,
+        total_bytes: ev.total_bytes ?? 0,
+        files_done: ev.files_done ?? 0,
+        total_files: ev.total_files ?? 0,
+        seconds_elapsed: ev.seconds_elapsed ?? 0,
+        seconds_remaining: ev.seconds_remaining,
+        updated_at: now.toISOString(),
+    }
+}
+
+/** The average transfer rate so far, in bytes per second; null before restic has timed anything. */
+export function averageRate(p: Pick<JobProgress, 'bytes_done' | 'seconds_elapsed'>): number | null {
+    if (!p.seconds_elapsed || p.seconds_elapsed <= 0 || !Number.isFinite(p.bytes_done)) return null
+    return p.bytes_done / p.seconds_elapsed
+}
+
+/**
+ * Seconds left: restic's own estimate when it has one, otherwise the bytes
+ * left at rate. null when neither is known (restic still scanning, or no
+ * rate yet).
+ */
+export function secondsLeft(
+    p: Pick<JobProgress, 'seconds_remaining' | 'bytes_done' | 'total_bytes'>,
+    rate: number | null = null,
+): number | null {
+    if (p.seconds_remaining && p.seconds_remaining > 0) return p.seconds_remaining
+    if (rate && rate > 0 && p.total_bytes > p.bytes_done) return (p.total_bytes - p.bytes_done) / rate
+    return null
+}
+
+/**
+ * A meter of the current transfer rate, from successive byte counts: an
+ * exponentially weighted average, so a short stall or burst moves it without
+ * making it jump. Samples closer than minIntervalMs to the last one counted
+ * are ignored (restic reports several times a second), and a byte count that
+ * goes down (the next destination starts from zero) starts it over.
+ */
+export function createRateMeter({ timeConstantMs = 5_000, minIntervalMs = 900 } = {}) {
+    let last: { bytes: number; at: number } | null = null
+    let rate: number | null = null
+    return {
+        /** Adds the byte count read at time at (ms) and returns the current rate in bytes per second, or null while unknown. */
+        push(bytes: number, at: number): number | null {
+            if (!last || bytes < last.bytes) {
+                last = { bytes, at }
+                rate = null
+                return rate
+            }
+            const dt = at - last.at
+            if (dt < minIntervalMs) return rate
+            const instant = ((bytes - last.bytes) / dt) * 1_000
+            const weight = 1 - Math.exp(-dt / timeConstantMs)
+            rate = rate === null ? instant : rate + weight * (instant - rate)
+            last = { bytes, at }
+            return rate
+        },
+        reset() {
+            last = null
+            rate = null
+        },
+    }
+}
+
+/**
+ * The destination a running backup is writing to: the one its last progress
+ * names, or (for an agent that does not name it, or once that one has its
+ * result) the first destination without a result yet: destinations are
+ * written one after the other, in order.
+ */
+export function currentDestinationId(job: Pick<Job, 'destinations'>, progress?: { destination_id?: string } | null): string | null {
+    const open = job.destinations?.filter((d) => d.status === 'pending' || d.status === 'running') ?? []
+    // The progress may still name a destination whose result just arrived.
+    const named = open.find((d) => d.destination_id === progress?.destination_id)
+    return (named ?? open[0])?.destination_id ?? null
+}
+
+/**
+ * A percentage as the whole number shown: rounded down, so 100% only shows
+ * once done, after a tolerance for floating point (0.58 * 100 is 57.99...).
+ */
+export function wholePercent(percent: number): number {
+    return Math.floor(percent + 1e-6)
+}
+
+/** A file path split into its folder (with the trailing separator) and its name, to show the name in full and truncate the folder. */
+export function splitPath(path: string): { dir: string; name: string } {
+    const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+    if (i < 0 || i === path.length - 1) return { dir: '', name: path }
+    return { dir: path.slice(0, i + 1), name: path.slice(i + 1) }
+}

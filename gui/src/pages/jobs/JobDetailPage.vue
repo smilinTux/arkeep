@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, shallowRef, computed, onMounted } from 'vue'
+import { useIntervalFn } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -11,10 +12,8 @@ import {
     TableRow,
 } from '@/components/ui/table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Progress } from '@/components/ui/progress'
 import {
     ArrowLeft,
     FileText,
@@ -30,11 +29,13 @@ import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
-import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
-import { jobBadge, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
-import { formatDateTime, formatElapsed, formatBytes, formatTime } from '@/lib/format'
+import type { ApiResponse, Job, JobLog, JobProgress, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
+import { jobBadge } from '@/lib/jobUtils'
+import { createRateMeter, progressFromEvent } from '@/lib/jobProgress'
+import { formatDateTime, formatElapsed, formatBytes } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
-import StatusDot from '@/components/shared/StatusDot.vue'
+import JobProgressPanel from '@/components/jobs/JobProgressPanel.vue'
+import JobLogTail from '@/components/jobs/JobLogTail.vue'
 import { formatParams } from '@/lib/repair'
 
 // ---------------------------------------------------------------------------
@@ -56,30 +57,23 @@ const logs = ref<JobLog[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-const progressData = ref<ResticProgressEvent | CheckProgressEvent | null>(null)
+// progress is the last progress of the job (from the API on load, then from
+// each restic event of its log stream); lastEvent the event itself, for what
+// only the live stream carries (the files being read, the check counts).
+const progress = ref<JobProgress | null>(null)
+const lastEvent = ref<ResticProgressEvent | CheckProgressEvent | null>(null)
+const rate = ref<number | null>(null)
+const rateMeter = createRateMeter()
 const cancelling = ref(false)
-const PROGRESS_KEY = `arkeep:job-progress:${jobId}`
+
+// A clock for the elapsed time of a running job, ticking every second.
+const now = shallowRef(Date.now())
+useIntervalFn(() => { now.value = Date.now() }, 1_000)
 
 // Terminal job states. Once the job reaches one of these, an in-flight fetch
 // started while it was still running must not revert it back to a live state.
 const TERMINAL: JobStatus[] = ['succeeded', 'failed', 'cancelled', 'interrupted']
 const terminalSeen = ref(false)
-
-// ---------------------------------------------------------------------------
-// Helpers — jobBadge/formatDate/formatDuration/formatBytes imported from
-//            @/lib/jobUtils
-// ---------------------------------------------------------------------------
-
-// logLevelVariant maps a log level to a Badge variant for visual distinction.
-function logLevelVariant(level: string): 'secondary' | 'failing' | 'warning' {
-    switch (level) {
-        case 'error': return 'failing'
-        case 'warn': return 'warning'
-        case 'info':
-        default: return 'secondary'
-    }
-}
-
 
 // isRunning is true while the job has not yet reached a terminal state.
 // Used to decide whether to subscribe to live WebSocket updates.
@@ -94,7 +88,6 @@ const isRunning = computed(() =>
 async function fetchJob() {
     loading.value = true
     error.value = null
-    progressData.value = null
     try {
         const res = await api<ApiResponse<Job>>(`/api/v1/jobs/${jobId}`)
         // Guard against a stale response: if a terminal WS status already
@@ -104,12 +97,10 @@ async function fetchJob() {
         if (TERMINAL.includes(res.data.status)) terminalSeen.value = true
         job.value = res.data
 
-        // Restore cached progress so the bar is visible immediately on reload.
-        if (isRunning.value) {
-            try {
-                const cached = sessionStorage.getItem(PROGRESS_KEY)
-                if (cached) progressData.value = JSON.parse(cached)
-            } catch { /* ignore */ }
+        // The server keeps the last progress of a running job: show it until
+        // the next live event, so a reload does not start from nothing.
+        if (res.data.progress && !progress.value) {
+            progress.value = res.data.progress
         }
 
         // Fetch logs separately. For finished jobs this is the only source of
@@ -153,22 +144,25 @@ function isResticJson(msg: string): boolean {
     try { return !!JSON.parse(msg)?.message_type } catch { return false }
 }
 
-// replacesProgress reports whether progress should replace the progress shown.
-// A check starts each phase from zero, so its events always do; a backup's
-// percent_done only moves forward.
-function replacesProgress(progress: ResticProgressEvent | CheckProgressEvent): boolean {
-    const shown = progressData.value
-    if (progress.message_type === 'check_status' || !shown || shown.message_type === 'check_status') return true
-    return progress.percent_done >= shown.percent_done
+// replacesProgress reports whether ev should replace the progress shown. A
+// check starts each phase from zero, and each destination (or command source)
+// of a backup starts its own count, so those always do; within one, a
+// backup's percent_done only moves forward (events may arrive out of order
+// after a reconnect).
+function replacesProgress(ev: ResticProgressEvent | CheckProgressEvent): boolean {
+    const shown = progress.value
+    if (ev.message_type === 'check_status' || !shown || shown.phase) return true
+    if ((ev.destination_id ?? '') !== (shown.destination_id ?? '') || (ev.source ?? '') !== (shown.source ?? '')) return true
+    return ev.percent_done >= shown.percent_done
 }
 
-// tryParseProgress returns a ResticProgressEvent only for status/summary types,
-// which carry meaningful percent_done/bytes data for the progress bar, and the
-// CheckProgressEvent of an integrity check.
+// tryParseProgress returns the ResticProgressEvent of a backup's status
+// event, and the CheckProgressEvent of an integrity check. A summary only
+// ends a destination: its result arrives with the job's next refresh.
 function tryParseProgress(msg: string): ResticProgressEvent | CheckProgressEvent | null {
     try {
         const parsed = JSON.parse(msg)
-        if (parsed.message_type === 'status' || parsed.message_type === 'summary') {
+        if (parsed.message_type === 'status') {
             return parsed as ResticProgressEvent
         }
         if (parsed.message_type === 'check_status') {
@@ -204,10 +198,15 @@ useWebSocket<JobLogPayload>(`job:${jobId}`, (msg) => {
     if (msg.type === 'job.log' && msg.payload) {
         const p = msg.payload
         if (isResticJson(p.message)) {
-            const progress = tryParseProgress(p.message)
-            if (progress && replacesProgress(progress)) {
-                progressData.value = progress
-                sessionStorage.setItem(PROGRESS_KEY, JSON.stringify(progress))
+            const ev = tryParseProgress(p.message)
+            if (ev && replacesProgress(ev)) {
+                const next = progressFromEvent(ev)
+                if (next.destination_id !== progress.value?.destination_id || next.source !== progress.value?.source) {
+                    rateMeter.reset()
+                }
+                progress.value = next
+                lastEvent.value = ev
+                rate.value = ev.message_type === 'status' ? rateMeter.push(ev.bytes_done, Date.now()) : null
             }
         } else {
             logs.value.push({
@@ -238,7 +237,6 @@ useWebSocket<JobLogPayload>(`job:${jobId}`, (msg) => {
         // fetchLogs() here would wipe live WS log entries with an empty result.
         if (TERMINAL.includes(p.status as JobStatus)) {
             terminalSeen.value = true
-            sessionStorage.removeItem(PROGRESS_KEY)
             refreshJobMeta()
         }
     }
@@ -255,6 +253,15 @@ onMounted(fetchJob)
 // the metadata, like the terminal job.status handler above: the logs stay as
 // they arrived live.
 useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () => refreshJobMeta())
+
+// What only the live stream tells: the files restic reads now, how many it
+// could not read, and the item counts of a check phase.
+const currentFiles = computed(() => (lastEvent.value?.message_type === 'status' ? lastEvent.value.current_files ?? [] : []))
+const errorCount = computed(() => (lastEvent.value?.message_type === 'status' ? lastEvent.value.error_count ?? 0 : 0))
+const checkCounts = computed(() => {
+    const ev = lastEvent.value
+    return ev?.message_type === 'check_status' ? { done: ev.done, total: ev.total, unit: ev.unit } : null
+})
 </script>
 
 <template>
@@ -332,7 +339,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                 <Skeleton v-if="loading" class="h-5 w-1/2" />
                 <div v-else class="flex items-center gap-2 text-sm font-medium font-mono">
                     <CalendarClock class="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>{{ formatElapsed(job?.started_at, job?.ended_at) }}</span>
+                    <span>{{ formatElapsed(job?.started_at, job?.ended_at, now) }}</span>
                 </div>
             </div>
 
@@ -365,8 +372,12 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
             <AlertDescription>{{ job.error || t('jobDetail.cancelledMessage') }}</AlertDescription>
         </Alert>
 
+        <!-- ── Progress (while the job runs: destinations in the order written) ── -->
+        <JobProgressPanel v-if="!loading && job && isRunning" :job="job" :progress="progress"
+            :current-files="currentFiles" :error-count="errorCount" :check-counts="checkCounts" :rate="rate" />
+
         <!-- ── Destinations ────────────────────────────────────────────────── -->
-        <div v-if="job?.type !== 'restore'" class="flex flex-col gap-3">
+        <div v-else-if="job?.type !== 'restore'" class="flex flex-col gap-3">
             <p class="text-sm font-medium">{{ t('jobDetail.destinations') }}</p>
             <div class="border rounded-md overflow-x-auto">
                 <Table>
@@ -499,82 +510,8 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
             </div>
         </div>
 
-        <!-- ── Progress (shown during execution) ─────────────────────────── -->
-        <div v-if="!loading && isRunning" class="flex flex-col gap-3">
-            <div class="flex items-center justify-between">
-                <p class="text-sm font-medium">{{ t('jobDetail.progress') }}</p>
-                <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <StatusDot status="running" decorative />
-                    {{ t('jobDetail.live') }}
-                </div>
-            </div>
-            <template v-if="progressData?.message_type === 'check_status'">
-                <div class="flex items-center justify-between text-sm">
-                    <span class="font-medium">{{ checkPhaseLabel(progressData.phase) }}</span>
-                    <span v-if="progressData.total > 0" class="text-muted-foreground text-xs tabular-nums">
-                        {{ Math.round(checkPercent(progressData.done, progressData.total)) }}%
-                        - {{ progressData.done }} / {{ progressData.total }} {{ progressData.unit }}
-                    </span>
-                    <span v-else-if="progressData.done > 0" class="text-muted-foreground text-xs tabular-nums">
-                        {{ progressData.done }} {{ progressData.unit }}
-                    </span>
-                </div>
-                <Progress v-if="progressData.total > 0" :model-value="checkPercent(progressData.done, progressData.total)" />
-            </template>
-            <template v-else-if="progressData">
-                <div class="flex items-center justify-between text-sm">
-                    <span class="font-medium tabular-nums">{{ Math.round(progressPercent(progressData.percent_done)) }}%</span>
-                    <span class="text-muted-foreground text-xs tabular-nums">
-                        {{ formatBytes(progressData.bytes_done) }} / {{ formatBytes(progressData.total_bytes) }}
-                        &mdash; {{ t('jobDetail.filesCount', { done: progressData.files_done, total: progressData.total_files }) }}
-                    </span>
-                </div>
-                <Progress :model-value="progressPercent(progressData.percent_done)" />
-            </template>
-            <p v-else class="text-sm text-muted-foreground">{{ t('jobDetail.preparing') }}</p>
-        </div>
-
-        <!-- ── Logs ───────────────────────────────────────────────────────── -->
-        <div class="flex flex-col gap-3">
-            <p class="text-sm font-medium">{{ t('jobDetail.logs') }}</p>
-
-            <!-- Loading skeleton -->
-            <template v-if="loading">
-                <div class="flex flex-col gap-2">
-                    <Skeleton v-for="n in 4" :key="n" class="h-5 w-full" />
-                </div>
-            </template>
-
-            <!-- Placeholder while job is running -->
-            <div v-else-if="isRunning"
-                class="border rounded-md p-8 text-center text-sm text-muted-foreground">
-                {{ t('jobDetail.logsPending') }}
-            </div>
-
-            <!-- Log list after completion -->
-            <template v-else>
-                <div v-if="logs.length > 0"
-                    class="border rounded-md bg-muted/30 font-mono text-xs overflow-y-auto max-h-[50vh] min-h-32 p-3 flex flex-col gap-1">
-                    <div v-for="log in logs" :key="log.id" class="flex items-start gap-2">
-                        <span class="text-muted-foreground shrink-0 pt-px">
-                            {{ formatTime(log.timestamp, { seconds: true }) }}
-                        </span>
-                        <Badge :variant="logLevelVariant(log.level)" class="text-[10px] px-1 py-0 h-4 shrink-0">
-                            {{ log.level.toUpperCase() }}
-                        </Badge>
-                        <span class="break-all leading-relaxed" :class="{
-                            'text-destructive': log.level === 'error',
-                            'text-status-warning': log.level === 'warn',
-                        }">
-                            {{ log.message }}
-                        </span>
-                    </div>
-                </div>
-                <div v-else class="border rounded-md p-8 text-center text-sm text-muted-foreground">
-                    {{ t('jobDetail.noLogs') }}
-                </div>
-            </template>
-        </div>
+        <!-- ── Log (live while the job runs) ───────────────────────────────── -->
+        <JobLogTail :logs="logs" :live="isRunning" :loading="loading" />
 
     </div>
 </template>

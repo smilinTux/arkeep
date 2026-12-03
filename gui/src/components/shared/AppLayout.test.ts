@@ -6,14 +6,15 @@ import type { User } from '@/types'
 import AppLayout from './AppLayout.vue'
 
 // mountAs mounts the layout for a signed-in user of the given role, with the
-// sidebar and the bell stubbed (they load data of their own).
+// sidebar, the bell and the running jobs indicator stubbed (they load data of
+// their own).
 async function mountAs(role: 'admin' | 'user') {
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role } as User
   const { wrapper } = await mountPage(AppLayout, {
     pinia,
-    stubs: { AppSidebar: true, NotificationBell: true, SidebarProvider: false },
+    stubs: { AppSidebar: true, NotificationBell: true, RunningJobsIndicator: true, SidebarProvider: false },
   })
   return wrapper
 }
@@ -27,5 +28,12 @@ describe('AppLayout', () => {
   it('hides it from the read-only user role, who never gets in-app notifications', async () => {
     const wrapper = await mountAs('user')
     expect(wrapper.findComponent({ name: 'NotificationBell' }).exists()).toBe(false)
+  })
+
+  it('shows the running jobs to every role', async () => {
+    for (const role of ['admin', 'user'] as const) {
+      const wrapper = await mountAs(role)
+      expect(wrapper.findComponent({ name: 'RunningJobsIndicator' }).exists()).toBe(true)
+    }
   })
 })

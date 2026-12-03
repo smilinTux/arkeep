@@ -27,10 +27,11 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { jobTypeLabel } from '@/lib/jobUtils'
 import { formatElapsed } from '@/lib/format'
-import StatusBadge from '@/components/shared/StatusBadge.vue'
+import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import { useNow } from '@/composables/useNow'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -55,6 +56,8 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 
 const pageSize = 50
+// Ticks the duration of running jobs.
+const now = useNow()
 
 // Initialise filters and page from the URL query string so that state is
 // preserved when the user navigates back from a job detail page.
@@ -125,6 +128,12 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
         if (!quiet) loading.value = false
     }
 }
+
+// Follow a link to this page with another status filter (the running jobs
+// indicator's "View all running jobs") while it is already open.
+watch(() => route.query.status, (status) => {
+    statusFilter.value = (status as JobStatus | undefined) || 'all'
+})
 
 // Re-fetch when filters change; reset to page 1.
 watch([statusFilter, typeFilter], () => {
@@ -261,13 +270,13 @@ useLiveRefresh('jobs', fetchJobs)
                             </TableCell>
                             <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                             <TableCell>
-                                <StatusBadge v-bind="jobBadge(job.status)" />
+                                <JobRunStatus :job="job" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
                                 <TimeAgo :value="job.started_at" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground font-mono">
-                                {{ formatElapsed(job.started_at, job.ended_at) }}
+                                {{ formatElapsed(job.started_at, job.ended_at, now) }}
                             </TableCell>
                         </TableRow>
                     </template>

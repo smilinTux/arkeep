@@ -7,6 +7,11 @@ const { api, live } = vi.hoisted(() => ({
   api: vi.fn(),
   live: { refresh: null as null | ((o: { quiet?: boolean }) => unknown) },
 }))
+// The job rows follow live progress on the shared socket: keep it closed.
+vi.mock('@/services/websocket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/websocket')>()),
+  wsClient: { subscribe: () => () => {}, onReconnect: () => () => {} },
+}))
 vi.mock('@/services/api', () => ({
   api,
   apiErrorMessage: (_e: unknown, fallback: string) => fallback,
