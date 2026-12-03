@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -32,7 +33,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Camera, Info, Loader2, MoreHorizontal, RefreshCcw, RotateCcw, Trash2 } from '@lucide/vue'
+import { Camera, Info, Layers, List, Loader2, MoreHorizontal, RefreshCcw, RotateCcw, SearchX, Trash2, X } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
@@ -41,7 +42,17 @@ import type { ApiResponse, Destination, PaginatedResponse, Snapshot, SyncDestina
 import { summariseSync } from '@/lib/syncSummary'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotDetailsSheet from '@/components/snapshots/SnapshotDetailsSheet.vue'
-import { EMPTY_VALUE, formatBytes } from '@/lib/format'
+import SnapshotGroupRow from '@/components/snapshots/SnapshotGroupRow.vue'
+import { EMPTY_VALUE, formatBytes, formatCount } from '@/lib/format'
+import {
+    groupByPolicy,
+    NO_POLICY,
+    timelineStart,
+    TIMELINE_DAYS,
+    type SnapshotGroup,
+    type SnapshotGroupsResponse,
+} from '@/lib/snapshotGroups'
+import { cn } from '@/lib/utils'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // ---------------------------------------------------------------------------
@@ -53,27 +64,51 @@ interface SnapshotListResponse {
     total: number
 }
 
+/** grouped: by policy and host (the default); list: one row per snapshot. */
+type SnapshotView = 'grouped' | 'list'
+
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
 
 const authStore = useAuthStore()
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+
+const view = ref<SnapshotView>(route.query.view === 'list' ? 'list' : 'grouped')
 
 const snapshots = ref<Snapshot[]>([])
 const total = ref(0)
 const loading = ref(true)
 const error = ref<string | null>(null)
 
+// Groups
+const groups = ref<SnapshotGroup[]>([])
+const timelineFrom = ref<Date>(timelineStart(TIMELINE_DAYS))
+const policyGroups = computed(() => groupByPolicy(groups.value))
+const groupedTotal = computed(() => groups.value.reduce((sum, g) => sum + g.count, 0))
+const groupedHosts = computed(() => new Set(groups.value.map((g) => g.hostname)).size)
+const groupedSize = computed(() => groups.value.reduce((sum, g) => sum + g.size_bytes, 0))
+// Changes on every reload so open groups reload their snapshots too.
+const refreshKey = ref(0)
+
 // Pagination
-const page = ref(1)
+const page = ref(Number(route.query.page) || 1)
 const pageSize = 50
 const offset = computed(() => (page.value - 1) * pageSize)
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 
-// Filters — empty string means "no filter"
-const policyFilter = ref('')
-const destinationFilter = ref('')
+// Filters: an empty string means "no filter". policy_id is a policy, or
+// NO_POLICY for imported snapshots of no policy.
+const policyFilter = ref((route.query.policy_id as string) || '')
+const destinationFilter = ref((route.query.destination_id as string) || '')
+const hostFilter = ref((route.query.hostname as string) || '')
+const hasFilters = computed(() => !!(policyFilter.value || destinationFilter.value || hostFilter.value))
+
+// Names of the policy and destination picked in the URL, so their pickers
+// show a name rather than an empty field.
+const labels = ref({ policy: '', destination: '' })
 
 // Details sheet
 const detailsSheetOpen = ref(false)
@@ -96,13 +131,57 @@ const deleteLoading = ref(false)
 // Helpers
 // ---------------------------------------------------------------------------
 
-
-
-
-
 function abbreviate(id: string | undefined): string {
-    if (!id) return '—'
+    if (!id) return EMPTY_VALUE
     return id.slice(0, 8)
+}
+
+function filterParams(): URLSearchParams {
+    const params = new URLSearchParams()
+    if (policyFilter.value) params.set('policy_id', policyFilter.value)
+    if (destinationFilter.value) params.set('destination_id', destinationFilter.value)
+    if (hostFilter.value) params.set('hostname', hostFilter.value)
+    return params
+}
+
+// ---------------------------------------------------------------------------
+// URL: the view, the filters and the page are in the query string
+// ---------------------------------------------------------------------------
+
+function urlQuery(): Record<string, string> {
+    const query: Record<string, string> = Object.fromEntries(filterParams())
+    if (view.value === 'list') {
+        query.view = 'list'
+        if (page.value > 1) query.page = String(page.value)
+    }
+    return query
+}
+
+function readQuery(q: LocationQuery) {
+    view.value = q.view === 'list' ? 'list' : 'grouped'
+    policyFilter.value = (q.policy_id as string) || ''
+    destinationFilter.value = (q.destination_id as string) || ''
+    hostFilter.value = (q.hostname as string) || ''
+    page.value = Number(q.page) || 1
+}
+
+function stateKey(): string {
+    return JSON.stringify([view.value, policyFilter.value, destinationFilter.value, hostFilter.value])
+}
+
+async function loadLabel(kind: 'policy' | 'destination', id: string) {
+    if (!id || id === NO_POLICY) return
+    try {
+        const res = await api<ApiResponse<{ name: string }>>(`/api/v1/${kind === 'policy' ? 'policies' : 'destinations'}/${id}`)
+        labels.value = { ...labels.value, [kind]: res.data.name }
+    } catch {
+        // The picker shows its placeholder; the filter still applies.
+    }
+}
+
+function loadLabels() {
+    void loadLabel('policy', policyFilter.value)
+    void loadLabel('destination', destinationFilter.value)
 }
 
 // ---------------------------------------------------------------------------
@@ -120,9 +199,9 @@ async function fetchSnapshots({ quiet = false }: FetchOptions = {}) {
         error.value = null
     }
     try {
-        const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset.value) })
-        if (policyFilter.value) params.set('policy_id', policyFilter.value)
-        if (destinationFilter.value) params.set('destination_id', destinationFilter.value)
+        const params = filterParams()
+        params.set('limit', String(pageSize))
+        params.set('offset', String(offset.value))
 
         const res = await api<ApiResponse<SnapshotListResponse>>(`/api/v1/snapshots?${params}`)
         if (!request.show()) return
@@ -137,18 +216,77 @@ async function fetchSnapshots({ quiet = false }: FetchOptions = {}) {
     }
 }
 
+async function fetchGroups({ quiet = false }: FetchOptions = {}) {
+    const request = beginRequest()
+    if (!quiet) {
+        loading.value = true
+        error.value = null
+    }
+    try {
+        const params = filterParams()
+        params.set('timeline_from', timelineStart(TIMELINE_DAYS).toISOString())
+        params.set('timeline_days', String(TIMELINE_DAYS))
+        const res = await api<ApiResponse<SnapshotGroupsResponse>>(`/api/v1/snapshots/groups?${params}`)
+        if (!request.show()) return
+        groups.value = res.data.items
+        timelineFrom.value = new Date(res.data.timeline_from)
+        refreshKey.value++
+        error.value = null
+    } catch (e: any) {
+        if (request.stale) return
+        error.value = apiErrorMessage(e, t('snapshots.loadFailed'))
+    } finally {
+        if (!quiet) loading.value = false
+    }
+}
+
+// refresh reloads the view shown and keeps the URL in step with it.
+function refresh(options: FetchOptions = {}) {
+    router.replace({ query: urlQuery() })
+    return view.value === 'list' ? fetchSnapshots(options) : fetchGroups(options)
+}
+
 async function goToPage(p: number) {
     if (p < 1 || p > totalPages.value) return
     page.value = p
-    await fetchSnapshots()
+    await refresh()
 }
 
-async function applyFilters() {
-    page.value = 1
-    await fetchSnapshots()
+// A change of view or filter starts again at page 1. A link to another
+// filtered list while this page is open (the same route, so the page is not
+// mounted again) sets the view, filters and page it carries.
+let pageFromLink: number | null = null
+watch([view, policyFilter, destinationFilter, hostFilter], () => {
+    page.value = pageFromLink ?? 1
+    pageFromLink = null
+    void refresh()
+})
+
+watch(() => route.query, (q) => {
+    const wanted = new URLSearchParams(q as Record<string, string>).toString()
+    if (wanted === new URLSearchParams(urlQuery()).toString()) return
+    const before = stateKey()
+    readQuery(q)
+    loadLabels()
+    if (stateKey() === before) void refresh()
+    else pageFromLink = page.value
+})
+
+function onPolicyPicked(id: string) {
+    policyFilter.value = id
+    labels.value = { ...labels.value, policy: '' }
 }
 
-watch([policyFilter, destinationFilter], applyFilters)
+function onDestinationPicked(id: string) {
+    destinationFilter.value = id
+    labels.value = { ...labels.value, destination: '' }
+}
+
+function clearFilters() {
+    policyFilter.value = ''
+    destinationFilter.value = ''
+    hostFilter.value = ''
+}
 
 // ---------------------------------------------------------------------------
 // Details
@@ -185,10 +323,10 @@ async function confirmDelete() {
         await api(`/api/v1/snapshots/${deletedId}`, { method: 'DELETE' })
         deleteDialogOpen.value = false
         snapshotToDelete.value = null
-        if (snapshots.value.length === 1 && page.value > 1) {
+        if (view.value === 'list' && snapshots.value.length === 1 && page.value > 1) {
             page.value--
         }
-        await fetchSnapshots()
+        await refresh({ quiet: view.value === 'grouped' })
     } catch (e: any) {
         error.value = apiErrorMessage(e, t('snapshots.deleteFailed'))
     } finally {
@@ -246,7 +384,7 @@ async function syncSnapshots() {
                     errors: failures.join('; '),
                 })
         }
-        await fetchSnapshots()
+        await refresh()
     } catch (e: any) {
         error.value = apiErrorMessage(e, t('snapshots.syncFailed'))
     } finally {
@@ -254,10 +392,13 @@ async function syncSnapshots() {
     }
 }
 
-onMounted(fetchSnapshots)
+onMounted(() => {
+    void refresh()
+    loadLabels()
+})
 
 // Refresh in place when a snapshot changes on the server.
-useLiveRefresh('snapshots', fetchSnapshots)
+useLiveRefresh('snapshots', refresh)
 </script>
 
 <template>
@@ -279,7 +420,7 @@ useLiveRefresh('snapshots', fetchSnapshots)
                     <RefreshCcw v-else class="w-4 h-4 mr-1.5" />
                     {{ destinationFilter ? t('snapshots.syncDestination') : t('snapshots.syncAll') }}
                 </Button>
-                <RefreshButton live :loading="loading" :refresh="fetchSnapshots" />
+                <RefreshButton live :loading="loading" :refresh="refresh" />
             </div>
         </div>
 
@@ -292,30 +433,150 @@ useLiveRefresh('snapshots', fetchSnapshots)
         </Alert>
 
         <!-- Filter bar -->
-        <div class="flex items-center gap-3">
-            <AsyncCombobox
-                endpoint="/api/v1/policies"
-                :model-value="policyFilter"
-                :placeholder="t('snapshots.allPolicies')"
-                allow-clear
-                class="w-44"
-                @update:model-value="policyFilter = $event"
-            />
-            <AsyncCombobox
-                endpoint="/api/v1/destinations"
-                :model-value="destinationFilter"
-                :placeholder="t('snapshots.allDestinations')"
-                allow-clear
-                class="w-48"
-                @update:model-value="destinationFilter = $event"
-            />
-            <span v-if="!loading" class="text-sm text-muted-foreground">
-                {{ t('snapshots.count', total, { named: { n: total } }) }}
-            </span>
+        <div class="flex flex-col gap-3">
+            <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                <div class="grid grid-cols-2 gap-2 sm:flex sm:gap-3">
+                    <AsyncCombobox
+                        endpoint="/api/v1/policies"
+                        :model-value="policyFilter === NO_POLICY ? '' : policyFilter"
+                        :initial-label="labels.policy"
+                        :placeholder="t('snapshots.allPolicies')"
+                        allow-clear
+                        class="w-full sm:w-44"
+                        @update:model-value="onPolicyPicked"
+                    />
+                    <AsyncCombobox
+                        endpoint="/api/v1/destinations"
+                        :model-value="destinationFilter"
+                        :initial-label="labels.destination"
+                        :placeholder="t('snapshots.allDestinations')"
+                        allow-clear
+                        class="w-full sm:w-48"
+                        @update:model-value="onDestinationPicked"
+                    />
+                </div>
+                <span v-if="!loading && (view === 'list' || groups.length > 0)" class="text-sm text-muted-foreground" data-testid="snapshots-summary">
+                    <template v-if="view === 'list'">{{ t('snapshots.count', total, { named: { n: formatCount(total) } }) }}</template>
+                    <template v-else>
+                        {{ t('snapshots.count', groupedTotal, { named: { n: formatCount(groupedTotal) } }) }}
+                        <span aria-hidden="true">&middot;</span>
+                        {{ t('snapshotGroups.hosts', groupedHosts, { named: { n: formatCount(groupedHosts) } }) }}
+                        <span aria-hidden="true">&middot;</span>
+                        {{ t('snapshotGroups.added', { size: formatBytes(groupedSize) }) }}
+                    </template>
+                </span>
+                <div role="group" :aria-label="t('snapshotGroups.viewLabel')"
+                    class="inline-flex self-start rounded-lg border bg-muted/50 p-0.5 sm:ml-auto sm:self-auto">
+                    <Button v-for="v in ([
+                        { id: 'grouped', icon: Layers, label: t('snapshotGroups.viewGrouped') },
+                        { id: 'list', icon: List, label: t('snapshotGroups.viewList') },
+                    ] as const)" :key="v.id" variant="ghost" size="sm" :aria-pressed="view === v.id"
+                        :data-testid="`view-${v.id}`"
+                        :class="cn('h-7 rounded-md px-2.5 text-muted-foreground hover:bg-transparent hover:text-foreground',
+                            view === v.id && 'bg-background text-foreground shadow-xs hover:bg-background dark:bg-input/40 dark:hover:bg-input/40')"
+                        @click="view = v.id">
+                        <component :is="v.icon" class="size-4" aria-hidden="true" />
+                        {{ v.label }}
+                    </Button>
+                </div>
+            </div>
+
+            <!-- Filters a picker cannot show: a host, and snapshots of no policy -->
+            <div v-if="hostFilter || policyFilter === NO_POLICY" class="flex flex-wrap items-center gap-2">
+                <Badge v-if="policyFilter === NO_POLICY" variant="secondary" class="h-7 gap-1 pr-1 pl-2.5 text-xs font-normal">
+                    {{ t('snapshotGroups.noPolicy') }}
+                    <button type="button" class="rounded-sm p-0.5 hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        :aria-label="t('snapshotGroups.removeFilter', { name: t('snapshotGroups.noPolicy') })"
+                        data-testid="clear-no-policy" @click="policyFilter = ''">
+                        <X class="size-3.5" aria-hidden="true" />
+                    </button>
+                </Badge>
+                <Badge v-if="hostFilter" variant="secondary" class="h-7 gap-1 pr-1 pl-2.5 text-xs font-normal">
+                    {{ t('snapshotGroups.hostFilter', { host: hostFilter }) }}
+                    <button type="button" class="rounded-sm p-0.5 hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        :aria-label="t('snapshotGroups.removeFilter', { name: hostFilter })"
+                        data-testid="clear-host" @click="hostFilter = ''">
+                        <X class="size-3.5" aria-hidden="true" />
+                    </button>
+                </Badge>
+            </div>
+        </div>
+
+        <!-- Grouped by policy and host -->
+        <div v-if="view === 'grouped'" class="flex flex-col gap-4" data-testid="snapshot-groups">
+            <template v-if="loading">
+                <div v-for="n in 2" :key="n" class="overflow-hidden rounded-lg border bg-card">
+                    <div class="border-b bg-muted/30 px-4 py-3"><Skeleton class="h-4 w-40" /></div>
+                    <div v-for="m in 2" :key="m" class="flex items-center gap-4 px-4 py-4">
+                        <Skeleton class="size-8 rounded-md" />
+                        <Skeleton class="h-4 w-32" />
+                        <Skeleton class="ml-auto hidden h-6 w-40 md:block" />
+                        <Skeleton class="h-4 w-16" />
+                    </div>
+                </div>
+            </template>
+
+            <div v-else-if="groups.length === 0"
+                class="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-6 py-16 text-center">
+                <div class="rounded-full bg-muted p-4">
+                    <component :is="hasFilters ? SearchX : Camera" class="size-10 text-muted-foreground" aria-hidden="true" />
+                </div>
+                <div>
+                    <p class="font-medium">{{ hasFilters ? t('snapshotGroups.noMatch') : t('snapshots.empty') }}</p>
+                    <p class="mt-1 text-sm text-muted-foreground">
+                        {{ hasFilters ? t('snapshotGroups.noMatchDetail') : t('snapshots.emptyDetail') }}
+                    </p>
+                </div>
+                <Button v-if="hasFilters" variant="outline" size="sm" @click="clearFilters">
+                    {{ t('snapshotGroups.clearFilters') }}
+                </Button>
+            </div>
+
+            <template v-else>
+                <!-- One set of column names for every card; the rows carry them for screen readers -->
+                <div aria-hidden="true"
+                    class="-mb-2 hidden grid-cols-[1rem_minmax(0,1fr)_minmax(9rem,14rem)_5.5rem_5.5rem_7.5rem] gap-x-5 px-[calc(1rem+1px)] text-xs font-medium text-muted-foreground md:grid">
+                    <span />
+                    <span>{{ t('snapshotList.colHost') }}</span>
+                    <span>{{ t('snapshotGroups.colTimeline', { days: TIMELINE_DAYS }) }}</span>
+                    <span class="text-right">{{ t('snapshotGroups.colCount') }}</span>
+                    <span class="text-right">{{ t('snapshots.colAdded') }}</span>
+                    <span class="text-right">{{ t('snapshotGroups.colLast') }}</span>
+                </div>
+                <section v-for="p in policyGroups" :key="p.key" :aria-labelledby="`snapshot-policy-${p.key}`"
+                    class="overflow-hidden rounded-lg border bg-card shadow-xs" data-testid="snapshot-policy-group">
+                    <header class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/40 px-4 py-2.5 dark:bg-muted/20">
+                        <h2 :id="`snapshot-policy-${p.key}`" class="flex min-w-0 items-center gap-2 text-sm font-semibold">
+                            <RouterLink v-if="p.policyId && !p.policyDeleted" :to="{ name: 'policy-detail', params: { id: p.policyId } }"
+                                class="truncate underline-offset-4 hover:underline">
+                                {{ p.policyName }}
+                            </RouterLink>
+                            <span v-else-if="p.policyId" class="truncate">{{ p.policyName || t('snapshotGroups.deletedPolicy') }}</span>
+                            <span v-else class="truncate">{{ t('snapshotGroups.noPolicy') }}</span>
+                            <Badge v-if="p.policyDeleted" variant="outline" class="font-normal">{{ t('snapshots.deleted') }}</Badge>
+                        </h2>
+                        <p class="text-xs text-muted-foreground sm:ml-auto">
+                            {{ t('snapshotGroups.hosts', p.hosts.length, { named: { n: formatCount(p.hosts.length) } }) }}
+                            <span aria-hidden="true">&middot;</span>
+                            {{ t('snapshots.count', p.count, { named: { n: formatCount(p.count) } }) }}
+                            <span aria-hidden="true">&middot;</span>
+                            {{ formatBytes(p.sizeBytes) }}
+                        </p>
+                        <p v-if="!p.policyId" class="w-full text-xs text-muted-foreground">{{ t('snapshotGroups.noPolicyHelp') }}</p>
+                    </header>
+                    <ul class="divide-y">
+                        <li v-for="g in p.hosts" :key="g.hostname">
+                            <SnapshotGroupRow :group="g" :timeline-from="timelineFrom" :destination-id="destinationFilter || undefined"
+                                :is-admin="authStore.isAdmin" :refresh-key="refreshKey"
+                                @details="openDetailsSheet" @restore="openRestoreSheet" @delete="openDeleteDialog" />
+                        </li>
+                    </ul>
+                </section>
+            </template>
         </div>
 
         <!-- Table -->
-        <div class="border rounded-md overflow-x-auto">
+        <div v-else class="border rounded-md overflow-x-auto">
             <Table>
                 <TableHeader>
                     <TableRow>
@@ -362,7 +623,10 @@ useLiveRefresh('snapshots', fetchSnapshots)
                     <!-- Data rows -->
                     <template v-else>
                         <TableRow v-for="snapshot in snapshots" :key="snapshot.id">
-                            <TableCell class="font-medium">{{ snapshot.policy_name }}</TableCell>
+                            <TableCell>
+                                <div class="font-medium">{{ snapshot.policy_name || t('snapshotGroups.noPolicy') }}</div>
+                                <div v-if="snapshot.hostname || snapshot.agent_name" class="text-xs text-muted-foreground">{{ snapshot.hostname || snapshot.agent_name }}</div>
+                            </TableCell>
                             <TableCell class="text-muted-foreground">
                                 <div class="flex items-center gap-2">
                                     <span>{{ snapshot.destination_name }}</span>
@@ -433,7 +697,7 @@ useLiveRefresh('snapshots', fetchSnapshots)
         </div>
 
         <!-- Pagination -->
-        <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">
+        <div v-if="view === 'list' && !loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">
             <span>
                 {{ t('snapshots.showing', {
                     from: offset + 1,
