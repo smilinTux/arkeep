@@ -321,6 +321,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 
 			// Snapshots
 			r.Get("/snapshots", snapshotHandler.List)
+			r.Get("/snapshots/groups", snapshotHandler.Groups)
 			r.Get("/snapshots/{id}", snapshotHandler.GetByID)
 			r.With(RequireRole("admin")).Delete("/snapshots/{id}", snapshotHandler.Delete)
 			r.With(RequireRole("admin")).Post("/snapshots/{id}/restore", snapshotHandler.Restore)

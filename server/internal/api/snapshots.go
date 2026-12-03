@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -240,45 +242,136 @@ func snapshotWithNamesToResponse(s repositories.SnapshotWithNames) snapshotRespo
 func (h *SnapshotHandler) List(w http.ResponseWriter, r *http.Request) {
 	opts := paginationOpts(r)
 
-	if policyID := r.URL.Query().Get("policy_id"); policyID != "" {
-		id, err := parseUUIDString(policyID)
-		if err != nil {
-			ErrBadRequest(w, "invalid policy_id: must be a valid UUID")
-			return
-		}
-		snapshots, total, err := h.repo.ListByPolicy(r.Context(), id, opts)
-		if err != nil {
-			h.logger.Error("failed to list snapshots by policy", zap.Error(err))
-			ErrInternal(w)
-			return
-		}
-		h.writeSnapshotList(w, snapshots, total)
+	filter, msg := parseSnapshotFilter(r)
+	if msg != "" {
+		ErrBadRequest(w, msg)
 		return
 	}
-
-	if destinationID := r.URL.Query().Get("destination_id"); destinationID != "" {
-		id, err := parseUUIDString(destinationID)
-		if err != nil {
-			ErrBadRequest(w, "invalid destination_id: must be a valid UUID")
-			return
-		}
-		snapshots, total, err := h.repo.ListByDestination(r.Context(), id, opts)
-		if err != nil {
-			h.logger.Error("failed to list snapshots by destination", zap.Error(err))
-			ErrInternal(w)
-			return
-		}
-		h.writeSnapshotList(w, snapshots, total)
-		return
-	}
-
-	snapshots, total, err := h.repo.List(r.Context(), opts)
+	snapshots, total, err := h.repo.ListFiltered(r.Context(), filter, opts)
 	if err != nil {
 		h.logger.Error("failed to list snapshots", zap.Error(err))
 		ErrInternal(w)
 		return
 	}
 	h.writeSnapshotList(w, snapshots, total)
+}
+
+// parseSnapshotFilter reads the snapshot list filters from the query string:
+// policy_id (a UUID, or "none" for imported snapshots of no policy),
+// destination_id and hostname (the host restic recorded or, for a snapshot
+// a backup job recorded, the host of the policy's agent). It returns the
+// message of a bad request when a parameter is invalid.
+func parseSnapshotFilter(r *http.Request) (repositories.SnapshotFilter, string) {
+	var filter repositories.SnapshotFilter
+	q := r.URL.Query()
+	if v := q.Get("policy_id"); v == "none" {
+		filter.NoPolicy = true
+	} else if v != "" {
+		id, err := parseUUIDString(v)
+		if err != nil {
+			return filter, "invalid policy_id: must be a valid UUID or none"
+		}
+		filter.PolicyID = &id
+	}
+	if v := q.Get("destination_id"); v != "" {
+		id, err := parseUUIDString(v)
+		if err != nil {
+			return filter, "invalid destination_id: must be a valid UUID"
+		}
+		filter.DestinationID = &id
+	}
+	if q.Has("hostname") {
+		host := q.Get("hostname")
+		filter.Hostname = &host
+	}
+	return filter, ""
+}
+
+// The timeline of the snapshot groups covers timeline_days days, 30 unless
+// asked otherwise and never more than maxSnapshotTimelineDays.
+const (
+	defaultSnapshotTimelineDays = 30
+	maxSnapshotTimelineDays     = 90
+)
+
+// snapshotGroupResponse is the snapshots of one policy on one host.
+type snapshotGroupResponse struct {
+	// PolicyID is null for imported snapshots of no policy.
+	PolicyID      *string `json:"policy_id"`
+	PolicyName    string  `json:"policy_name"`
+	PolicyDeleted bool    `json:"policy_deleted"`
+	Hostname      string  `json:"hostname"`
+	Count         int64   `json:"count"`
+	SizeBytes     int64   `json:"size_bytes"`
+	FirstAt       string  `json:"first_at"`
+	LastAt        string  `json:"last_at"`
+	// Timeline counts the group's snapshots per day from timeline_from,
+	// oldest first.
+	Timeline []int64 `json:"timeline"`
+}
+
+type listSnapshotGroupsResponse struct {
+	Items        []snapshotGroupResponse `json:"items"`
+	TimelineFrom string                  `json:"timeline_from"`
+	TimelineDays int                     `json:"timeline_days"`
+}
+
+// Groups handles GET /api/v1/snapshots/groups. It takes the filters of List
+// and returns the matching snapshots grouped by policy and host: how many,
+// what they added to their repositories, the first and last, and how many
+// per day over timeline_days days from timeline_from (RFC 3339; by default
+// the last 30 days up to now). A client passes its local midnight as
+// timeline_from to get its own calendar days.
+func (h *SnapshotHandler) Groups(w http.ResponseWriter, r *http.Request) {
+	filter, msg := parseSnapshotFilter(r)
+	if msg != "" {
+		ErrBadRequest(w, msg)
+		return
+	}
+	days := defaultSnapshotTimelineDays
+	if v := r.URL.Query().Get("timeline_days"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxSnapshotTimelineDays {
+			ErrBadRequest(w, fmt.Sprintf("invalid timeline_days: must be a whole number between 1 and %d", maxSnapshotTimelineDays))
+			return
+		}
+		days = n
+	}
+	from := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	if v := r.URL.Query().Get("timeline_from"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			ErrBadRequest(w, "invalid timeline_from: must be an RFC 3339 time")
+			return
+		}
+		from = t
+	}
+
+	groups, err := h.repo.ListGroups(r.Context(), filter, from, days)
+	if err != nil {
+		h.logger.Error("failed to list snapshot groups", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	items := make([]snapshotGroupResponse, len(groups))
+	for i, g := range groups {
+		item := snapshotGroupResponse{
+			PolicyName:    g.PolicyName,
+			PolicyDeleted: g.PolicyDeleted,
+			Hostname:      g.Hostname,
+			Count:         g.Count,
+			SizeBytes:     g.SizeBytes,
+			FirstAt:       g.FirstAt.UTC().Format(time.RFC3339),
+			LastAt:        g.LastAt.UTC().Format(time.RFC3339),
+			Timeline:      g.Timeline,
+		}
+		if g.PolicyID != nil {
+			id := g.PolicyID.String()
+			item.PolicyID = &id
+		}
+		items[i] = item
+	}
+	Ok(w, listSnapshotGroupsResponse{Items: items, TimelineFrom: from.UTC().Format(time.RFC3339), TimelineDays: days})
 }
 
 // GetByID handles GET /api/v1/snapshots/{id}.

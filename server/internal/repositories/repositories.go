@@ -506,6 +506,38 @@ type SnapshotRepository interface {
 	List(ctx context.Context, opts ListOptions) ([]SnapshotWithNames, int64, error)
 	ListByPolicy(ctx context.Context, policyID uuid.UUID, opts ListOptions) ([]SnapshotWithNames, int64, error)
 	ListByDestination(ctx context.Context, destinationID uuid.UUID, opts ListOptions) ([]SnapshotWithNames, int64, error)
+	// ListFiltered returns a page of the snapshots matching every set field
+	// of filter, newest first.
+	ListFiltered(ctx context.Context, filter SnapshotFilter, opts ListOptions) ([]SnapshotWithNames, int64, error)
+	// ListGroups returns the snapshots matching filter grouped by policy and
+	// host, with how many there are per day from timelineFrom on.
+	ListGroups(ctx context.Context, filter SnapshotFilter, timelineFrom time.Time, timelineDays int) ([]SnapshotGroup, error)
+}
+
+// SnapshotFilter restricts the snapshots listed. Zero values mean "no filter"
+// for that field.
+type SnapshotFilter struct {
+	PolicyID      *uuid.UUID // snapshots made by this policy
+	NoPolicy      bool       // snapshots of no policy (imported from an existing repository)
+	DestinationID *uuid.UUID // snapshots stored in this destination
+	Hostname      *string    // snapshots of this host (restic's hostname, else the policy agent's)
+}
+
+// SnapshotGroup is the snapshots of one policy on one host.
+type SnapshotGroup struct {
+	PolicyID   *uuid.UUID
+	PolicyName string
+	// PolicyDeleted is true for a group whose policy was deleted; a group of
+	// no policy (imported snapshots) has a nil PolicyID instead.
+	PolicyDeleted bool
+	Hostname      string
+	Count         int64
+	SizeBytes     int64 // what the snapshots added to their repositories
+	FirstAt       time.Time
+	LastAt        time.Time
+	// Timeline counts the snapshots of each 24 hour period from the
+	// timeline start, oldest first.
+	Timeline []int64
 }
 
 // -----------------------------------------------------------------------------

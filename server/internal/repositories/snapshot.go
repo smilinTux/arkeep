@@ -246,3 +246,154 @@ func (r *gormSnapshotRepository) DeleteStaleByDestination(
 	}
 	return result.RowsAffected, nil
 }
+
+// snapshotHostExpr is the host a snapshot was taken on: the hostname restic
+// recorded, or, for a record a backup job wrote (which has no hostname), the
+// host of the policy's agent. Queries using it join policies and agents (see
+// joinPolicyAgent).
+const snapshotHostExpr = "COALESCE(NULLIF(snapshots.hostname, ''), NULLIF(agents.hostname, ''), agents.name, '')"
+
+// joinPolicyAgent joins the policy of each snapshot and the agent of that
+// policy, for snapshotHostExpr.
+func joinPolicyAgent(q *gorm.DB) *gorm.DB {
+	return q.Joins("LEFT JOIN policies ON policies.id = snapshots.policy_id").
+		Joins("LEFT JOIN agents ON agents.id = policies.agent_id")
+}
+
+// applySnapshotFilter adds a WHERE clause on the snapshots table for every set
+// field of filter. A hostname filter needs the joins of joinPolicyAgent.
+func applySnapshotFilter(q *gorm.DB, filter SnapshotFilter) *gorm.DB {
+	if filter.PolicyID != nil {
+		q = q.Where("snapshots.policy_id = ?", *filter.PolicyID)
+	}
+	if filter.NoPolicy {
+		q = q.Where("snapshots.policy_id IS NULL")
+	}
+	if filter.DestinationID != nil {
+		q = q.Where("snapshots.destination_id = ?", *filter.DestinationID)
+	}
+	if filter.Hostname != nil {
+		q = q.Where(snapshotHostExpr+" = ?", *filter.Hostname)
+	}
+	return q
+}
+
+// ListFiltered returns a page of the snapshots matching filter, newest first.
+func (r *gormSnapshotRepository) ListFiltered(ctx context.Context, filter SnapshotFilter, opts ListOptions) ([]SnapshotWithNames, int64, error) {
+	var total int64
+	if err := applySnapshotFilter(joinPolicyAgent(r.db.WithContext(ctx).Model(&db.Snapshot{})), filter).
+		Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("snapshots: list filtered count: %w", err)
+	}
+
+	var rows []SnapshotWithNames
+	if err := applySnapshotFilter(r.listWithNamesQuery(ctx), filter).
+		Limit(opts.Limit).
+		Offset(opts.Offset).
+		Scan(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("snapshots: list filtered: %w", err)
+	}
+	return rows, total, nil
+}
+
+// ListGroups groups the snapshots matching filter by policy and host, the
+// group with the newest snapshot first. Each group counts its snapshots per
+// 24 hour period over timelineDays periods from timelineFrom.
+func (r *gormSnapshotRepository) ListGroups(ctx context.Context, filter SnapshotFilter, timelineFrom time.Time, timelineDays int) ([]SnapshotGroup, error) {
+	type groupRow struct {
+		PolicyID      *uuid.UUID
+		PolicyName    string
+		PolicyDeleted bool
+		Hostname      string
+		Count         int64
+		SizeBytes     int64
+		FirstAt       string
+		LastAt        string
+	}
+	var rows []groupRow
+	if err := applySnapshotFilter(r.db.WithContext(ctx).Table("snapshots"), filter).
+		Select(`snapshots.policy_id AS policy_id,
+			COALESCE(MAX(policies.name), '') AS policy_name,
+			CASE WHEN snapshots.policy_id IS NOT NULL AND COUNT(policies.id) = 0 THEN 1
+			     WHEN MAX(policies.deleted_at) IS NOT NULL THEN 1 ELSE 0 END AS policy_deleted,
+			` + snapshotHostExpr + ` AS hostname,
+			COUNT(*) AS count,
+			COALESCE(SUM(snapshots.size_bytes), 0) AS size_bytes,
+			MIN(snapshots.snapshot_at) AS first_at,
+			MAX(snapshots.snapshot_at) AS last_at`).
+		Joins("LEFT JOIN policies ON policies.id = snapshots.policy_id").
+		Joins("LEFT JOIN agents ON agents.id = policies.agent_id").
+		Group("snapshots.policy_id, " + snapshotHostExpr).
+		Order("last_at DESC, hostname").
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("snapshots: list groups: %w", err)
+	}
+
+	groups := make([]SnapshotGroup, len(rows))
+	index := make(map[string]int, len(rows))
+	for i, row := range rows {
+		first, err := parseDBTime(row.FirstAt)
+		if err != nil {
+			return nil, fmt.Errorf("snapshots: list groups: first_at: %w", err)
+		}
+		last, err := parseDBTime(row.LastAt)
+		if err != nil {
+			return nil, fmt.Errorf("snapshots: list groups: last_at: %w", err)
+		}
+		groups[i] = SnapshotGroup{
+			PolicyID: row.PolicyID, PolicyName: row.PolicyName, PolicyDeleted: row.PolicyDeleted,
+			Hostname: row.Hostname, Count: row.Count, SizeBytes: row.SizeBytes,
+			FirstAt: first, LastAt: last, Timeline: make([]int64, timelineDays),
+		}
+		index[groupKey(row.PolicyID, row.Hostname)] = i
+	}
+	if timelineDays == 0 || len(groups) == 0 {
+		return groups, nil
+	}
+
+	// The timeline reads only the snapshot times inside its window.
+	var points []struct {
+		PolicyID   *uuid.UUID
+		Hostname   string
+		SnapshotAt time.Time
+	}
+	end := timelineFrom.Add(time.Duration(timelineDays) * 24 * time.Hour)
+	if err := applySnapshotFilter(joinPolicyAgent(r.db.WithContext(ctx).Model(&db.Snapshot{})), filter).
+		Select("snapshots.policy_id, "+snapshotHostExpr+" AS hostname, snapshots.snapshot_at").
+		Where("snapshots.snapshot_at >= ? AND snapshots.snapshot_at < ?", timelineFrom.UTC(), end.UTC()).
+		Scan(&points).Error; err != nil {
+		return nil, fmt.Errorf("snapshots: list groups timeline: %w", err)
+	}
+	for _, p := range points {
+		i, ok := index[groupKey(p.PolicyID, p.Hostname)]
+		day := int(p.SnapshotAt.Sub(timelineFrom) / (24 * time.Hour))
+		if ok && day >= 0 && day < timelineDays {
+			groups[i].Timeline[day]++
+		}
+	}
+	return groups, nil
+}
+
+func groupKey(policyID *uuid.UUID, hostname string) string {
+	if policyID == nil {
+		return "|" + hostname
+	}
+	return policyID.String() + "|" + hostname
+}
+
+// parseDBTime reads a time aggregated by MIN or MAX, which drivers return as
+// text (SQLite) or as a time (Postgres, formatted by the scan into a string).
+func parseDBTime(v string) (time.Time, error) {
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999999 -0700 MST", // time.Time.String, written by the pure Go SQLite driver
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02T15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999",
+	} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("unrecognised time %q", v)
+}
