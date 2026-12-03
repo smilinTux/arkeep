@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"go.uber.org/zap"
 
@@ -86,22 +88,7 @@ func (h *DashboardHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobActivity := make([]dayJobActivityResponse, len(stats.JobActivity))
-	for i, d := range stats.JobActivity {
-		jobActivity[i] = dayJobActivityResponse{
-			Date:      d.Date,
-			Succeeded: d.Succeeded,
-			Failed:    d.Failed,
-		}
-	}
-
-	sizeActivity := make([]daySizeActivityResponse, len(stats.SizeActivity))
-	for i, d := range stats.SizeActivity {
-		sizeActivity[i] = daySizeActivityResponse{
-			Date:      d.Date,
-			SizeBytes: d.SizeBytes,
-		}
-	}
+	jobActivity, sizeActivity := activityResponses(stats.JobActivity, stats.SizeActivity)
 
 	Ok(w, dashboardResponse{
 		AgentsTotal:        stats.AgentsTotal,
@@ -118,4 +105,59 @@ func (h *DashboardHandler) Get(w http.ResponseWriter, r *http.Request) {
 		JobActivity:        jobActivity,
 		SizeActivity:       sizeActivity,
 	})
+}
+
+// activityResponse is the payload of GET /api/v1/dashboard/activity.
+type activityResponse struct {
+	Days         int                       `json:"days"`
+	JobActivity  []dayJobActivityResponse  `json:"job_activity"`  // index 0 = oldest, last = today
+	SizeActivity []daySizeActivityResponse `json:"size_activity"` // same days as job_activity
+}
+
+// Activity handles GET /api/v1/dashboard/activity?days=N: job outcomes and
+// bytes added per UTC day over the last N days (default 7, at most
+// repositories.MaxActivityDays), for the dashboard charts and their range
+// toggle. It is read-only and open to every signed-in user, like the
+// dashboard itself.
+func (h *DashboardHandler) Activity(w http.ResponseWriter, r *http.Request) {
+	days := repositories.DefaultActivityDays
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > repositories.MaxActivityDays {
+			ErrBadRequest(w, fmt.Sprintf("days must be a whole number from 1 to %d", repositories.MaxActivityDays))
+			return
+		}
+		days = n
+	}
+
+	activity, err := h.repo.GetActivity(r.Context(), days)
+	if err != nil {
+		h.logger.Error("failed to compute dashboard activity", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	jobActivity, sizeActivity := activityResponses(activity.Jobs, activity.Size)
+	Ok(w, activityResponse{Days: days, JobActivity: jobActivity, SizeActivity: sizeActivity})
+}
+
+// activityResponses converts the repository's per-day rows to their JSON shape.
+func activityResponses(jobs []repositories.DayJobActivity, size []repositories.DaySizeActivity) ([]dayJobActivityResponse, []daySizeActivityResponse) {
+	jobActivity := make([]dayJobActivityResponse, len(jobs))
+	for i, d := range jobs {
+		jobActivity[i] = dayJobActivityResponse{
+			Date:      d.Date,
+			Succeeded: d.Succeeded,
+			Failed:    d.Failed,
+		}
+	}
+
+	sizeActivity := make([]daySizeActivityResponse, len(size))
+	for i, d := range size {
+		sizeActivity[i] = daySizeActivityResponse{
+			Date:      d.Date,
+			SizeBytes: d.SizeBytes,
+		}
+	}
+	return jobActivity, sizeActivity
 }

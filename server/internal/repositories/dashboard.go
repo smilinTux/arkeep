@@ -57,6 +57,24 @@ type DaySizeActivity struct {
 // All queries are read-only and do not modify any data.
 type DashboardRepository interface {
 	GetStats(ctx context.Context) (*DashboardStats, error)
+	// GetActivity returns the job outcomes and the bytes added per UTC day
+	// over the last days days, today included. days must be between 1 and
+	// MaxActivityDays.
+	GetActivity(ctx context.Context, days int) (*DashboardActivity, error)
+}
+
+// DefaultActivityDays is the window of the activity arrays in GetStats.
+const DefaultActivityDays = 7
+
+// MaxActivityDays bounds the window GetActivity accepts: the dashboard
+// charts offer up to 30 days and compare them with the period before.
+const MaxActivityDays = 90
+
+// DashboardActivity holds one entry per UTC calendar day, index 0 = oldest,
+// the last entry = today.
+type DashboardActivity struct {
+	Jobs []DayJobActivity
+	Size []DaySizeActivity
 }
 
 // gormDashboardRepository is the GORM implementation of DashboardRepository.
@@ -164,17 +182,41 @@ func (r *gormDashboardRepository) GetStats(ctx context.Context) (*DashboardStats
 		return nil, fmt.Errorf("dashboard: checks failed: %w", err)
 	}
 
-	// ── Job activity — last 7 days ────────────────────────────────────────────
-	// Returns one row per (date, status) combination. Days with no jobs are
-	// absent from the result and filled with zeros in the handler.
+	// ── Activity, last 7 days ─────────────────────────────────────────────────
+
+	activity, err := r.GetActivity(ctx, DefaultActivityDays)
+	if err != nil {
+		return nil, err
+	}
+	stats.JobActivity = activity.Jobs
+	stats.SizeActivity = activity.Size
+
+	return stats, nil
+}
+
+// GetActivity counts finished jobs by outcome and sums the bytes added by
+// successful runs, per UTC calendar day over the last days days.
+func (r *gormDashboardRepository) GetActivity(ctx context.Context, days int) (*DashboardActivity, error) {
+	if days < 1 || days > MaxActivityDays {
+		return nil, fmt.Errorf("dashboard: activity window of %d days is outside 1 to %d", days, MaxActivityDays)
+	}
+	d := r.db.WithContext(ctx)
+
+	// One clock for the window and the day labels, so a request that runs
+	// across midnight cannot shift one against the other.
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	start := today.AddDate(0, 0, -(days - 1))
+	dayAt := func(i int) string { return start.AddDate(0, 0, i).Format("2006-01-02") }
+
+	// ── Jobs ─────────────────────────────────────────────────────────────────
+	// One row per (date, status) combination. Days with no jobs are absent
+	// from the result and filled with zeros below.
 
 	type jobActivityRow struct {
 		Date   string
 		Status string
 		Count  int64
 	}
-
-	weekStart := time.Now().UTC().AddDate(0, 0, -6).Truncate(24 * time.Hour)
 
 	dateExpr := r.dateColExpr("created_at")
 	var jobRows []jobActivityRow
@@ -187,11 +229,10 @@ func (r *gormDashboardRepository) GetStats(ctx context.Context) (*DashboardStats
 		  AND status IN ('succeeded', 'failed')
 		GROUP BY %s, status
 		ORDER BY date ASC
-	`, dateExpr, dateExpr), weekStart).Scan(&jobRows).Error; err != nil {
+	`, dateExpr, dateExpr), start).Scan(&jobRows).Error; err != nil {
 		return nil, fmt.Errorf("dashboard: job activity: %w", err)
 	}
 
-	// Build a map for quick lookup, then materialise the 7-day slice.
 	type dayCounts struct{ succeeded, failed int64 }
 	jobMap := make(map[string]dayCounts)
 	for _, row := range jobRows {
@@ -204,25 +245,23 @@ func (r *gormDashboardRepository) GetStats(ctx context.Context) (*DashboardStats
 		jobMap[row.Date] = c
 	}
 
-	stats.JobActivity = make([]DayJobActivity, 7)
-	for i := 0; i < 7; i++ {
-		t := time.Now().UTC().AddDate(0, 0, -(6 - i))
-		day := t.Format("2006-01-02")
+	activity := &DashboardActivity{
+		Jobs: make([]DayJobActivity, days),
+		Size: make([]DaySizeActivity, days),
+	}
+	for i := 0; i < days; i++ {
+		day := dayAt(i)
 		c := jobMap[day]
-		stats.JobActivity[i] = DayJobActivity{
-			Date:      day,
-			Succeeded: c.succeeded,
-			Failed:    c.failed,
-		}
+		activity.Jobs[i] = DayJobActivity{Date: day, Succeeded: c.succeeded, Failed: c.failed}
 	}
 
-	// ── Size activity — last 7 days ───────────────────────────────────────────
+	// ── Bytes added ──────────────────────────────────────────────────────────
 	// Sums the bytes each successful backup run added to its destination.
 	//
 	// Sourced from job_destinations rather than snapshots: this is a daily
 	// ingest figure, and job_destinations rows survive retention. Snapshot
 	// records are evicted once the backup engine prunes them, which would make
-	// past days shrink retroactively — and it would undercount, because a run
+	// past days shrink retroactively, and it would undercount, because a run
 	// whose snapshot has since been pruned still ingested those bytes on the day
 	// it happened.
 
@@ -240,7 +279,7 @@ func (r *gormDashboardRepository) GetStats(ctx context.Context) (*DashboardStats
 		WHERE status = 'succeeded' AND ended_at >= ?
 		GROUP BY %s
 		ORDER BY date ASC
-	`, destDateExpr, destDateExpr), weekStart).Scan(&sizeRows).Error; err != nil {
+	`, destDateExpr, destDateExpr), start).Scan(&sizeRows).Error; err != nil {
 		return nil, fmt.Errorf("dashboard: size activity: %w", err)
 	}
 
@@ -248,16 +287,10 @@ func (r *gormDashboardRepository) GetStats(ctx context.Context) (*DashboardStats
 	for _, row := range sizeRows {
 		sizeMap[row.Date] = row.SizeBytes
 	}
-
-	stats.SizeActivity = make([]DaySizeActivity, 7)
-	for i := 0; i < 7; i++ {
-		t := time.Now().UTC().AddDate(0, 0, -(6 - i))
-		day := t.Format("2006-01-02")
-		stats.SizeActivity[i] = DaySizeActivity{
-			Date:      day,
-			SizeBytes: sizeMap[day],
-		}
+	for i := 0; i < days; i++ {
+		day := dayAt(i)
+		activity.Size[i] = DaySizeActivity{Date: day, SizeBytes: sizeMap[day]}
 	}
 
-	return stats, nil
+	return activity, nil
 }

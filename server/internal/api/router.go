@@ -256,6 +256,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.Use(Authenticate(cfg.AuthService, cfg.APITokenValidator))
 
 			r.Get("/dashboard", dashboardHandler.Get)
+			r.Get("/dashboard/activity", dashboardHandler.Activity)
 			r.Get("/version", versionHandler.Get)
 
 			r.Get("/users/me", userHandler.GetMe)
