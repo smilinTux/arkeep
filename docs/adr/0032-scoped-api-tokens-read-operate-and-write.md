@@ -48,7 +48,8 @@ Instead:
     role whatever the owner's role.
   - **`operate`**: also the requests that start or stop work on what is
     already configured: run a policy, run a destination's retention sweep or
-    check, sync a destination's snapshots, cancel a job. It changes no
+    check, sync a destination's snapshots, cancel a job, and preview a
+    repository-wide retention scope (a dry run, ADR 0031). It changes no
     configuration. Its requests carry the owner's role.
   - **`write`**: also every other request the owner's role allows, except the
     routes below that take a session only. Its requests carry the owner's
@@ -74,7 +75,8 @@ Instead:
   redirect a reset link, and so outlive its own revocation.
 - **A destination's credentials take a session only too.** A `write` token
   may create and update destinations, but a create or update that carries
-  credentials (non-blank values in `credentials`) is refused with 403
+  credentials (non-blank values in `credentials` or `maintenance_credentials`,
+  or `remove_maintenance_credentials`, ADR 0030) is refused with 403
   `api_token_forbidden`. Blank credentials keep the stored ones, so a token
   can still rename a destination, change its schedules or turn it off. A token
   that could set credentials could send the backups to storage someone else

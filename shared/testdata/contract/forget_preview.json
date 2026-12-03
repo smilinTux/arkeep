@@ -11,7 +11,12 @@
     "daily": 7,
     "weekly": 4,
     "monthly": 6,
-    "yearly": 1
+    "yearly": 1,
+    "within": "30d",
+    "within_daily": "1y",
+    "keep_tags": [
+      "keep"
+    ]
   },
   "repository": {
     "group_by": "host,paths",

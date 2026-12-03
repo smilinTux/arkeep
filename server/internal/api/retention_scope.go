@@ -13,6 +13,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/destutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 	"github.com/arkeep-io/arkeep/shared/retention"
 )
@@ -36,7 +37,9 @@ type forgetPreviewPayload struct {
 }
 
 // retentionKeepPayload is a destination's keep-* values, as the retention
-// sweep payload carries them.
+// sweep payload carries them: the keep counts and, inline and omitted when
+// unset, the keep-within and keep-tag rules. Without them the preview would
+// list snapshots the sweep keeps.
 type retentionKeepPayload struct {
 	Last    int `json:"last"`
 	Hourly  int `json:"hourly"`
@@ -44,6 +47,7 @@ type retentionKeepPayload struct {
 	Weekly  int `json:"weekly"`
 	Monthly int `json:"monthly"`
 	Yearly  int `json:"yearly"`
+	retention.Options
 }
 
 // retentionScopeRequest is the body of the preview and of the switch.
@@ -166,7 +170,13 @@ func (h *DestinationHandler) loadRetentionDestination(w http.ResponseWriter, r *
 		ErrBadRequest(w, "retention cannot run on an append-only destination")
 		return nil, nil
 	}
-	if err := validateRetentionKeep(true, dest.RetentionLast, dest.RetentionHourly, dest.RetentionDaily,
+	options, err := destutil.RetentionOptions(dest)
+	if err != nil {
+		ErrBadRequest(w, "fix the destination's keep rules first: "+err.Error())
+		return nil, nil
+	}
+	// A keep-within rule keeps snapshots on its own, like a keep count.
+	if err := validateRetentionKeep(!options.HasWithin(), dest.RetentionLast, dest.RetentionHourly, dest.RetentionDaily,
 		dest.RetentionWeekly, dest.RetentionMonthly, dest.RetentionYearly); err != nil {
 		ErrBadRequest(w, "save the destination's keep rules first: "+err.Error())
 		return nil, nil
@@ -196,7 +206,9 @@ func (h *DestinationHandler) loadRetentionDestination(w http.ResponseWriter, r *
 // /api/v1/destinations/{id}/retention-scope/preview (admin only). It runs
 // `restic forget --dry-run --no-lock` on the destination's maintenance agent
 // with the requested repository-wide settings and the destination's saved
-// keep rules, and returns what would be kept and removed. Nothing is changed.
+// keep rules (counts, keep-within and keep-tag), and returns what would be
+// kept and removed. Nothing is changed. Like the sweep it previews, it uses
+// the destination's maintenance credentials when it has them (ADR 0030).
 func (h *DestinationHandler) PreviewRetentionScope(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(w, r, "id")
 	if !ok {
@@ -227,12 +239,28 @@ func (h *DestinationHandler) PreviewRetentionScope(w http.ResponseWriter, r *htt
 		ErrBadRequest(w, "the repository password of the destination is unknown")
 		return
 	}
+	// An agent older than the keep-within and keep-tag rules would ignore
+	// them and preview more removals than the sweep makes; the sweep itself
+	// refuses to run on it.
+	if err := retentionscheduler.CheckRetentionOptions(ctx, h.agentRepo, dest, agent.ID); err != nil {
+		if errors.Is(err, retentionscheduler.ErrRetentionOptionsUnsupported) {
+			ErrConflict(w, err.Error())
+			return
+		}
+		h.logger.Error("failed to check the retention options of the maintenance agent", zap.String("id", id.String()), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	options, _ := destutil.RetentionOptions(dest) // checked by loadRetentionDestination
 
+	// The sweep forgets with the maintenance credentials: so does its
+	// preview, which also proves they can read the repository.
+	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	payload := forgetPreviewPayload{
 		Type:         dest.Type,
-		RepoURL:      destutil.BuildRepoURL(dest),
+		RepoURL:      destutil.BuildRepoURL(maintDest),
 		RepoPassword: password,
-		Env:          destutil.BuildEnv(dest),
+		Env:          destutil.BuildEnv(maintDest),
 		Retention: retentionKeepPayload{
 			Last:    dest.RetentionLast,
 			Hourly:  dest.RetentionHourly,
@@ -240,6 +268,7 @@ func (h *DestinationHandler) PreviewRetentionScope(w http.ResponseWriter, r *htt
 			Weekly:  dest.RetentionWeekly,
 			Monthly: dest.RetentionMonthly,
 			Yearly:  dest.RetentionYearly,
+			Options: options,
 		},
 		Repository: sweep,
 	}

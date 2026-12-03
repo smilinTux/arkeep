@@ -107,6 +107,7 @@ var operateRoutes = []string{
 	"POST /api/v1/destinations/{id}/trigger-check",
 	"POST /api/v1/destinations/{id}/sync",
 	"POST /api/v1/jobs/{id}/cancel",
+	"POST /api/v1/destinations/{id}/retention-scope/preview",
 }
 
 // sessionOnly reports whether a route manages accounts or credentials, and

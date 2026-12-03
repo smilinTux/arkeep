@@ -38,6 +38,8 @@ var apiTokenOperateRoutes = map[string]bool{
 	"POST /api/v1/destinations/{id}/trigger-check":     true,
 	"POST /api/v1/destinations/{id}/sync":              true,
 	"POST /api/v1/jobs/{id}/cancel":                    true,
+	// A dry run on the maintenance agent: it changes nothing.
+	"POST /api/v1/destinations/{id}/retention-scope/preview": true,
 }
 
 // requiredAPITokenScope returns the scope a request made with an API token

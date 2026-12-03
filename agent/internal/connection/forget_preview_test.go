@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/arkeep-io/arkeep/agent/internal/restic"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 // TestForgetPreviewPayloadContract decodes the golden payload the server test
@@ -27,7 +28,9 @@ func TestForgetPreviewPayloadContract(t *testing.T) {
 	if p.Type == "" || p.RepoURL == "" || p.RepoPassword == "" || len(p.Env) == 0 {
 		t.Errorf("destination not decoded: %+v", p)
 	}
-	if got := p.Retention.policy(); !reflect.DeepEqual(got, restic.RetentionPolicy{Last: 1, Hourly: 2, Daily: 7, Weekly: 4, Monthly: 6, Yearly: 1}) {
+	want := restic.RetentionPolicy{Last: 1, Hourly: 2, Daily: 7, Weekly: 4, Monthly: 6, Yearly: 1,
+		Options: retention.Options{Within: "30d", WithinDaily: "1y", KeepTags: []string{"keep"}}}
+	if got := p.Retention.policy(); !reflect.DeepEqual(got, want) {
 		t.Errorf("keep rules = %+v", got)
 	}
 	if err := p.Repository.Validate(); err != nil || len(p.Repository.Hosts) == 0 || len(p.Repository.Tags) == 0 {

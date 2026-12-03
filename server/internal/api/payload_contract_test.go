@@ -59,7 +59,8 @@ func TestPayloadContract(t *testing.T) {
 		RepoURL:      "s3:https://s3.example.com/bucket/repo",
 		RepoPassword: "repo-secret",
 		Env:          map[string]string{"AWS_ACCESS_KEY_ID": "key"},
-		Retention:    retentionKeepPayload{Last: 1, Hourly: 2, Daily: 7, Weekly: 4, Monthly: 6, Yearly: 1},
+		Retention: retentionKeepPayload{Last: 1, Hourly: 2, Daily: 7, Weekly: 4, Monthly: 6, Yearly: 1,
+			Options: retention.Options{Within: "30d", WithinDaily: "1y", KeepTags: []string{"keep"}}},
 		Repository: retention.RepositorySweep{
 			GroupBy: retention.GroupByHostPaths,
 			Hosts:   []string{"helios"},

@@ -32,7 +32,8 @@ type forgetPreviewPayload struct {
 	Repository   retention.RepositorySweep `json:"repository"`
 }
 
-// forgetPreviewKeep is the destination's keep-* values.
+// forgetPreviewKeep is the destination's keep-* values: the keep counts and
+// the keep-within and keep-tag rules, as the retention sweep applies them.
 type forgetPreviewKeep struct {
 	Last    int `json:"last"`
 	Hourly  int `json:"hourly"`
@@ -40,10 +41,12 @@ type forgetPreviewKeep struct {
 	Weekly  int `json:"weekly"`
 	Monthly int `json:"monthly"`
 	Yearly  int `json:"yearly"`
+	retention.Options
 }
 
 func (k forgetPreviewKeep) policy() restic.RetentionPolicy {
-	return restic.RetentionPolicy{Last: k.Last, Hourly: k.Hourly, Daily: k.Daily, Weekly: k.Weekly, Monthly: k.Monthly, Yearly: k.Yearly}
+	return restic.RetentionPolicy{Last: k.Last, Hourly: k.Hourly, Daily: k.Daily, Weekly: k.Weekly, Monthly: k.Monthly, Yearly: k.Yearly,
+		Options: k.Options}
 }
 
 // handleForgetPreviewRequest runs restic forget --dry-run for the

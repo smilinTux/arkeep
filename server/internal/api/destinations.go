@@ -546,7 +546,7 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if refuseTokenCredentialChange(w, r, hasNonEmptyCredential(req.Credentials)) {
+	if refuseTokenCredentialChange(w, r, hasNonEmptyCredential(req.Credentials) || hasNonEmptyCredential(req.MaintenanceCredentials)) {
 		return
 	}
 
@@ -871,7 +871,11 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Blank credentials keep the stored ones and change nothing.
-	if refuseTokenCredentialChange(w, r, req.Credentials != nil && hasNonEmptyCredential(*req.Credentials)) {
+	// Removing the maintenance credentials changes which credentials delete
+	// (ADR 0030), so it takes a session as setting them does.
+	if refuseTokenCredentialChange(w, r, req.Credentials != nil && hasNonEmptyCredential(*req.Credentials) ||
+		req.MaintenanceCredentials != nil && hasNonEmptyCredential(*req.MaintenanceCredentials) ||
+		req.RemoveMaintenanceCredentials) {
 		return
 	}
 
