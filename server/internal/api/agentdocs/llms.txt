@@ -127,7 +127,7 @@ curl -s -X POST "$ARKEEP/api/v1/policies" -H "Authorization: Bearer $SESSION" \
        "destinations":[{"destination_id":"<destination id>","priority":1}]}'
 ```
 
-Answers 201 with the policy in `data`. `sources` is a JSON array of paths, or of objects `{"type":"directory","path":"..."}`, `{"type":"docker-volume","path":"<volume name>"}`. `repo_password` encrypts the restic repository: every policy that writes to the same destination must use the same password, and it cannot be read back, so store it safely. Retention is not a policy field: it belongs to the destination (previous recipe) and applies to each policy's snapshots there separately.
+Answers 201 with the policy in `data`. `priority` orders the destinations, 1 first. `sources` is a JSON array of paths, or of objects `{"type":"directory","path":"..."}`, `{"type":"docker-volume","path":"<volume name>"}`. `repo_password` encrypts the restic repository: every policy that writes to the same destination must use the same password, and it cannot be read back, so store it safely. Retention is not a policy field: it belongs to the destination (previous recipe) and applies to each policy's snapshots there separately.
 
 ### Trigger a backup and poll the job
 
@@ -147,10 +147,10 @@ curl -s "$ARKEEP/api/v1/jobs/<job id>" -H "Authorization: Bearer $TOKEN"
 
 ```json
 {"data":{"id":"0193...","policy_id":"...","type":"backup","status":"succeeded","error":"","started_at":"...","ended_at":"...",
- "destinations":[{"destination_id":"...","destination_name":"local-backups","status":"succeeded","snapshot_id":"a1b2c3d4","size_bytes":1048576,"error":""}]}}
+ "destinations":[{"destination_id":"...","destination_name":"local-backups","status":"succeeded","snapshot_id":"103318a0...","size_bytes":1757,"error":""}]}}
 ```
 
-Poll every few seconds; `GET /api/v1/jobs/<job id>/logs` explains a failure. A 409 on trigger means the policy is disabled or a run is already queued.
+Poll every few seconds; `GET /api/v1/jobs/<job id>/logs` explains a failure. `snapshot_id` is the restic snapshot ID (`restic_snapshot_id` in the snapshot list). A 409 on trigger means the policy is disabled or a run is already queued.
 
 ### List snapshots
 
