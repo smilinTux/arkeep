@@ -48,6 +48,7 @@ import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import { scheduleLabel } from '@/lib/cron'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import DestinationRepairSection from '@/components/destinations/DestinationRepairSection.vue'
+import DestinationProbeSection from '@/components/destinations/DestinationProbeSection.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -492,6 +493,10 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 {{ t('destinationDetail.noMaintenanceAgent') }}
             </p>
         </div>
+
+        <!-- ── Test destination ──────────────────────────────────────────── -->
+        <DestinationProbeSection v-if="!loading && destination && authStore.isAdmin"
+            :destination="destination" @changed="refreshDestination" />
 
         <!-- ── Maintenance & repair (ADR 0026) ─────────────────────────────── -->
         <DestinationRepairSection v-if="!loading && destination && authStore.isAdmin"
