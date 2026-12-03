@@ -517,9 +517,10 @@ const en = {
       day: '{day}: {succeeded} succeeded, {partial} partial, {failed} failed',
       dayNone: '{day}: no backups',
       reason: {
-        destinationFailing: '{name} failing for {span}',
+        destinationFailing: 'Destination {name} failing for {span}',
         destinationsFailing: '{n} destinations failing for {span}',
         lastFailed: 'Last backup failed',
+        lastPartial: 'Last backup saved on some destinations only',
         noBackupFor: 'No good backup for {span}',
         noBackupYet: 'No good backup yet',
         running: 'Backing up now',

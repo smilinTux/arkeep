@@ -501,9 +501,10 @@ const zhCN: MessageSchema = {
       day: '{day}：{succeeded} 次成功，{partial} 次部分成功，{failed} 次失败',
       dayNone: '{day}：无备份',
       reason: {
-        destinationFailing: '{name} 已失败 {span}',
+        destinationFailing: '目标 {name} 已失败 {span}',
         destinationsFailing: '{n} 个目标已失败 {span}',
         lastFailed: '最近一次备份失败',
+        lastPartial: '最近一次备份仅保存到部分目标',
         noBackupFor: '{span}没有成功的备份',
         noBackupYet: '还没有成功的备份',
         running: '正在备份',

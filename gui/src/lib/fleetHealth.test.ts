@@ -77,10 +77,13 @@ describe('reasons', () => {
       health: 'warning',
       failing_destinations: [{ destination_id: 'd', name: 'Offsite S3', since: hoursAgo(12 * 24 + 2), runs: 12 }],
     })
-    expect(policyReason(p, NOW)).toBe('Offsite S3 failing for 12 days')
+    expect(policyReason(p, NOW)).toBe('Destination Offsite S3 failing for 12 days')
     expect(policyReason({ ...p, failing_destinations: [p.failing_destinations[0]!, { ...p.failing_destinations[0]!, name: 'NAS' }] }, NOW))
       .toBe('2 destinations failing for 12 days')
     expect(policyReason({ ...p, health: 'failing', failing_destinations: [] }, NOW)).toBe('Last backup failed')
+    // A partial success is not called a failure.
+    expect(policyReason({ ...p, health: 'warning', failing_destinations: [] }, NOW))
+      .toBe('Last backup saved on some destinations only')
   })
 
   it('says how long a stale policy has gone without a good backup', () => {
