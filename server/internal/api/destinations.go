@@ -546,6 +546,9 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if refuseTokenCredentialChange(w, r, hasNonEmptyCredential(req.Credentials)) {
+		return
+	}
 
 	if req.Name == "" {
 		ErrBadRequest(w, "name is required")
@@ -865,6 +868,10 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	var req updateDestinationRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// Blank credentials keep the stored ones and change nothing.
+	if refuseTokenCredentialChange(w, r, req.Credentials != nil && hasNonEmptyCredential(*req.Credentials)) {
 		return
 	}
 
