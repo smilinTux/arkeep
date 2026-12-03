@@ -292,6 +292,9 @@ type ProgressEvent struct {
 	SecondsRemaining uint64   `json:"seconds_remaining,omitempty"`
 	ErrorCount       uint64   `json:"error_count,omitempty"`
 	CurrentFiles     []string `json:"current_files,omitempty"`
+	// UploadEstimate is set by the wrapper, not restic, on the status events
+	// of a backup that runs with an upload limit (see UploadEstimate).
+	UploadEstimate *UploadEstimate `json:"upload_estimate,omitempty"`
 
 	// Summary-only fields — only present when MessageType == "summary".
 	// SnapshotID is the full SHA256 ID of the snapshot created by this backup run.
@@ -447,6 +450,7 @@ func (w *Wrapper) Backup(ctx context.Context, dest Destination, opts BackupOptio
 		w.logger.Warn("one-file-system is not supported by restic on Windows, backing up without it")
 	}
 	args := buildBackupArgs(opts, runtime.GOOS)
+	args, onProgress = w.estimateUpload(dest, args, onProgress)
 
 	var result BackupResult
 	if err := w.runWithProgress(ctx, dest, args, summaryInterceptor(&result, onProgress)); err != nil {
@@ -456,6 +460,19 @@ func (w *Wrapper) Backup(ctx context.Context, dest Destination, opts BackupOptio
 		return nil, backupError(dest, err)
 	}
 	return &result, nil
+}
+
+// estimateUpload prepares a backup to dest for an upload estimate when it
+// runs with an upload limit: restic is asked for its verbose events, and
+// onProgress gets the status events with an UploadEstimate (see
+// withUploadEstimate). Without a limit args and onProgress are returned
+// unchanged, and restic is not asked for an event per file.
+func (w *Wrapper) estimateUpload(dest Destination, args []string, onProgress ProgressFunc) ([]string, ProgressFunc) {
+	limit := w.limitsFor(dest).UploadKiB
+	if limit <= 0 {
+		return args, onProgress
+	}
+	return withVerbose(args), withUploadEstimate(limit, onProgress)
 }
 
 // summaryInterceptor wraps onProgress to intercept the restic summary event
@@ -555,6 +572,7 @@ func (w *Wrapper) BackupFromCommand(ctx context.Context, dest Destination, opts 
 		}
 	}
 	args := buildStdinBackupArgs(opts, hidden, runtime.GOOS)
+	args, onProgress = w.estimateUpload(dest, args, onProgress)
 
 	var result BackupResult
 	if err := w.runWithProgress(ctx, dest, args, summaryInterceptor(&result, onProgress)); err != nil {

@@ -129,3 +129,26 @@ func TestBackupE2E_ProgressNamesTheDestination(t *testing.T) {
 		t.Errorf("summaries for %v, want one per destination in order", summaries)
 	}
 }
+
+// TestProgressLogger_UploadEstimate checks that the upload estimate the
+// wrapper adds to a throttled backup reaches the job log.
+func TestProgressLogger_UploadEstimate(t *testing.T) {
+	sink := &recordingSink{}
+	ev := restic.ProgressEvent{MessageType: "status", PercentDone: 1, UploadEstimate: &restic.UploadEstimate{
+		LimitBytesPerSecond: 1048576, TotalBytes: 30000000, BytesDone: 10485760, SecondsRemaining: 19,
+	}}
+	_ = progressLogger(sink, "job-1", "dest-1", "")(ev)
+	var got struct {
+		UploadEstimate map[string]float64 `json:"upload_estimate"`
+	}
+	if err := json.Unmarshal([]byte(sink.logs[0]), &got); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]float64{
+		"limit_bytes_per_second": 1048576, "total_bytes": 30000000, "bytes_done": 10485760, "seconds_remaining": 19,
+	} {
+		if got.UploadEstimate[key] != want {
+			t.Errorf("upload_estimate.%s = %v, want %v in %s", key, got.UploadEstimate[key], want, sink.logs[0])
+		}
+	}
+}
