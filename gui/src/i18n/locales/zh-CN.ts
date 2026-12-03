@@ -869,6 +869,12 @@ const zhCN: MessageSchema = {
     colHost: '主机',
     showMore: '显示更多（{shown} / {total}）',
   },
+  formSections: {
+    nav: '表单分区',
+    hasErrors: '（有错误）',
+    errorTitle: '部分字段需要处理',
+    errorHint: '修正后即可保存。跳转到：',
+  },
   policySheet: {
     editTitle: '编辑策略',
     cloneTitle: '复制策略',

@@ -886,6 +886,12 @@ const en = {
     colHost: 'Host',
     showMore: 'Show more ({shown} of {total})',
   },
+  formSections: {
+    nav: 'Form sections',
+    hasErrors: '(has errors)',
+    errorTitle: 'Some fields need attention',
+    errorHint: 'Fix them to save. Jump to:',
+  },
   policySheet: {
     editTitle: 'Edit Policy',
     cloneTitle: 'Clone Policy',
