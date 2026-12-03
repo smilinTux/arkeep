@@ -85,6 +85,10 @@ type snapshotResponse struct {
 	Hostname             string `json:"hostname"`
 	IsImported           bool   `json:"is_imported"`
 	CreatedAt            string `json:"created_at"`
+	// Paths are the absolute paths the snapshot was taken of, in the form
+	// restic stores them (see snapshotPaths), so the snapshot browser can open
+	// at what was backed up instead of at the filesystem root.
+	Paths []string `json:"paths"`
 	// Summary is null when the restic summary of the snapshot is unknown (see
 	// db.SnapshotSummary).
 	Summary *snapshotSummaryResponse `json:"summary"`
@@ -228,6 +232,7 @@ func snapshotWithNamesToResponse(s repositories.SnapshotWithNames) snapshotRespo
 		Hostname:             s.Hostname,
 		IsImported:           s.IsImported,
 		CreatedAt:            s.SnapshotAt.UTC().Format(time.RFC3339),
+		Paths:                snapshotPaths(s.Sources),
 		Summary:              newSnapshotSummaryResponse(&s.Snapshot),
 	}
 }

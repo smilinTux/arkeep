@@ -497,6 +497,7 @@ function onOpenChange(value: boolean) {
                                     v-model="selectedPaths"
                                     :entries="browseEntries"
                                     :load-children="loadChildren"
+                                    compact
                                     class="max-h-64 overflow-y-auto rounded border"
                                 />
                             </div>

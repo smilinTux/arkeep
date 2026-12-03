@@ -1,13 +1,26 @@
 <script setup lang="ts">
+/**
+ * SnapshotFileTree lists a snapshot one directory level at a time, as a
+ * WAI-ARIA tree (reka-ui Tree): arrow keys move and open folders, Space
+ * selects, Enter opens a folder or selects a file, typing jumps to a name.
+ * Folders come first, names sort naturally (file-2 before file-10), and a
+ * filter narrows what is loaded without fetching anything.
+ *
+ * Selecting a folder records only its own path: restic restore --include and
+ * the ZIP download take a folder whole, so its contents need not be listed.
+ */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight, ChevronDown, Download, Folder, FolderOpen, File, Loader2 } from '@lucide/vue'
-import { formatBytes } from '@/lib/format'
+import { TreeItem, TreeRoot } from 'reka-ui'
+import { ChevronRight, Download, File, Folder, FolderInput, FolderOpen, LoaderCircle } from '@lucide/vue'
+import { formatBytes, formatDateTime } from '@/lib/format'
+import { baseName, isBelow, isPathSelected, nameMatches, sortEntries } from '@/lib/snapshotTree'
+import { cn } from '@/lib/utils'
 import type { SnapshotFileEntry } from '@/types'
 import { apiErrorMessage } from '@/services/api'
 
 const props = withDefaults(defineProps<{
-  // entries are the root-level children of the snapshot (its top directories).
+  // entries are the children of the folder the tree starts at.
   entries: SnapshotFileEntry[]
   modelValue: string[]
   // loadChildren fetches the direct children of a directory on demand. The tree
@@ -17,193 +30,285 @@ const props = withDefaults(defineProps<{
   selectable?: boolean
   // downloadable shows a download button on every row, emitting download.
   downloadable?: boolean
-}>(), { selectable: true, downloadable: false })
+  // openable shows an "open folder" button on folders, emitting open, so the
+  // page can make that folder the top of the tree.
+  openable?: boolean
+  // filter hides loaded entries whose name does not contain it (folders stay
+  // when something inside them matches).
+  filter?: string
+  // compact drops the modified column, for narrow containers such as a sheet.
+  compact?: boolean
+  // label names the tree for screen readers.
+  label?: string
+}>(), { selectable: true, downloadable: false, openable: false, filter: '', compact: false, label: undefined })
 
 const emit = defineEmits<{
   'update:modelValue': [value: string[]]
   download: [entry: SnapshotFileEntry]
+  open: [entry: SnapshotFileEntry]
 }>()
 
 const { t } = useI18n()
 
 // Lazy-loading state, keyed by directory path.
 const childrenByPath = ref(new Map<string, SnapshotFileEntry[]>())
-const expanded = ref(new Set<string>())
+const expanded = ref<string[]>([])
 const loading = ref(new Set<string>())
 const errors = ref(new Map<string, string>())
 
-// Reset all internal state whenever a fresh root listing is loaded.
+// Reset all internal state whenever a fresh listing is loaded.
 watch(() => props.entries, () => {
   childrenByPath.value = new Map()
-  expanded.value = new Set()
+  expanded.value = []
   loading.value = new Set()
   errors.value = new Map()
 })
 
-function name(path: string): string {
-  return path.split('/').pop() || path
-}
-
-function sortEntries(entries: SnapshotFileEntry[]): SnapshotFileEntry[] {
-  return [...entries].sort((a, b) => {
-    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1
-    return name(a.path).localeCompare(name(b.path))
-  })
-}
-
-interface Row {
-  entry: SnapshotFileEntry
-  depth: number
-}
-
-// rows flattens the currently-expanded tree into ordered display rows. Depth is
-// the walk level (not the path length) so deeply-rooted sources aren't
-// over-indented.
-const rows = computed<Row[]>(() => {
-  const out: Row[] = []
-  const walk = (entries: SnapshotFileEntry[], depth: number) => {
-    for (const entry of sortEntries(entries)) {
-      out.push({ entry, depth })
-      if (entry.type === 'dir' && expanded.value.has(entry.path)) {
-        const children = childrenByPath.value.get(entry.path)
-        if (children) walk(children, depth + 1)
+// visible holds the paths that pass the filter: a match, or a folder with a
+// match somewhere among its loaded descendants. Null when nothing is filtered.
+const visible = computed<Set<string> | null>(() => {
+  if (!props.filter.trim()) return null
+  const keep = new Set<string>()
+  const walk = (entries: SnapshotFileEntry[]): boolean => {
+    let any = false
+    for (const e of entries) {
+      const inside = e.type === 'dir' && walk(childrenByPath.value.get(e.path) ?? [])
+      if (inside || nameMatches(e.path, props.filter)) {
+        keep.add(e.path)
+        any = true
       }
     }
+    return any
   }
-  walk(props.entries, 0)
-  return out
+  walk(props.entries)
+  return keep
 })
 
-async function toggleDir(entry: SnapshotFileEntry) {
-  const path = entry.path
-  if (expanded.value.has(path)) {
-    expanded.value.delete(path)
-    expanded.value = new Set(expanded.value)
+function shown(entries: SnapshotFileEntry[]): SnapshotFileEntry[] {
+  const keep = visible.value
+  return sortEntries(keep ? entries.filter(e => keep.has(e.path)) : entries)
+}
+
+// Sorted, filtered children per loaded folder, built once per change so the
+// tree does not sort on every render.
+const childrenShown = computed(() => {
+  const out = new Map<string, SnapshotFileEntry[]>()
+  for (const [path, children] of childrenByPath.value) out.set(path, shown(children))
+  return out
+})
+const rootItems = computed(() => shown(props.entries))
+
+const NO_CHILDREN: SnapshotFileEntry[] = []
+// A folder always reports children (an empty list until loaded), so the tree
+// marks it expandable and lets it open; a file has none.
+function getChildren(entry: SnapshotFileEntry): SnapshotFileEntry[] | undefined {
+  return entry.type === 'dir' ? (childrenShown.value.get(entry.path) ?? NO_CHILDREN) : undefined
+}
+
+async function load(path: string) {
+  if (childrenByPath.value.has(path) || loading.value.has(path)) return
+  loading.value = new Set(loading.value).add(path)
+  const nextErrors = new Map(errors.value)
+  nextErrors.delete(path)
+  errors.value = nextErrors
+  try {
+    const children = await props.loadChildren(path)
+    childrenByPath.value = new Map(childrenByPath.value).set(path, children)
+  } catch (e: any) {
+    errors.value = new Map(errors.value).set(path, apiErrorMessage(e, t('fileTree.loadDirFailed')))
+    // Close it again so opening it retries.
+    expanded.value = expanded.value.filter(p => p !== path)
+  } finally {
+    const next = new Set(loading.value)
+    next.delete(path)
+    loading.value = next
+  }
+}
+
+// --- Events from the tree ------------------------------------------------------
+
+interface TreeEvent { detail: { originalEvent: Event; isExpanded: boolean }; preventDefault: () => void }
+
+// onToggle runs before the tree opens or closes a folder (click, arrow keys):
+// opening a folder for the first time loads it.
+function onToggle(ev: TreeEvent, entry: SnapshotFileEntry) {
+  if (entry.type === 'dir' && !ev.detail.isExpanded) load(entry.path)
+}
+
+// onSelect replaces the tree's own selection with ours (a folder selects what
+// is inside it). A click selects a file and only opens a folder; Space
+// selects either; Enter opens a folder or selects a file.
+function onSelect(ev: TreeEvent, entry: SnapshotFileEntry) {
+  ev.preventDefault()
+  const orig = ev.detail.originalEvent
+  const key = orig instanceof KeyboardEvent ? orig.key : null
+  if (entry.type === 'dir' && key === 'Enter') {
+    toggleExpanded(entry)
     return
   }
+  if (entry.type === 'dir' && key === null) return
+  if (props.selectable) toggleSelected(entry)
+}
 
-  expanded.value.add(path)
-  expanded.value = new Set(expanded.value)
-
-  // Fetch children the first time the directory is expanded.
-  if (!childrenByPath.value.has(path) && !loading.value.has(path)) {
-    loading.value.add(path)
-    loading.value = new Set(loading.value)
-    errors.value.delete(path)
-    errors.value = new Map(errors.value)
-    try {
-      const children = await props.loadChildren(path)
-      childrenByPath.value.set(path, children)
-      childrenByPath.value = new Map(childrenByPath.value)
-    } catch (e: any) {
-      errors.value.set(path, apiErrorMessage(e, t('fileTree.loadDirFailed')))
-      errors.value = new Map(errors.value)
-      // Collapse again so the chevron offers a retry.
-      expanded.value.delete(path)
-      expanded.value = new Set(expanded.value)
-    } finally {
-      loading.value.delete(path)
-      loading.value = new Set(loading.value)
-    }
+function toggleExpanded(entry: SnapshotFileEntry) {
+  if (expanded.value.includes(entry.path)) {
+    expanded.value = expanded.value.filter(p => p !== entry.path)
+  } else {
+    expanded.value = [...expanded.value, entry.path]
+    load(entry.path)
   }
 }
 
 // --- Selection ---------------------------------------------------------------
-// Selecting a directory records only its own path: restic restore --include
-// restores a directory recursively, so descendants need not be enumerated.
 
 function ancestorSelected(path: string): boolean {
-  return props.modelValue.some(p => path.startsWith(p + '/'))
+  return props.modelValue.some(p => isBelow(path, p))
 }
 
 function isChecked(path: string): boolean {
-  return props.modelValue.includes(path) || ancestorSelected(path)
+  return isPathSelected(path, props.modelValue)
 }
 
 function isIndeterminate(entry: SnapshotFileEntry): boolean {
   if (entry.type !== 'dir' || isChecked(entry.path)) return false
-  const prefix = entry.path + '/'
-  return props.modelValue.some(p => p.startsWith(prefix))
+  return props.modelValue.some(p => isBelow(p, entry.path))
 }
 
-function toggle(entry: SnapshotFileEntry) {
+function toggleSelected(entry: SnapshotFileEntry) {
   const path = entry.path
   // A node whose ancestor is selected is locked; change the ancestor instead.
   if (ancestorSelected(path)) return
-
-  const prefix = path + '/'
   if (props.modelValue.includes(path)) {
-    emit('update:modelValue', props.modelValue.filter(p => p !== path && !p.startsWith(prefix)))
+    emit('update:modelValue', props.modelValue.filter(p => p !== path && !isBelow(p, path)))
   } else {
     // Drop now-redundant descendant selections, then add this path.
-    const next = props.modelValue.filter(p => !p.startsWith(prefix))
-    next.push(path)
-    emit('update:modelValue', [...new Set(next)])
+    emit('update:modelValue', [...props.modelValue.filter(p => !isBelow(p, path)), path])
   }
 }
+
+// The tree's model mirrors ours, so every checked row reports aria-selected.
+const selectedItems = computed(() => {
+  if (props.modelValue.length === 0) return []
+  const out: SnapshotFileEntry[] = []
+  const walk = (entries: SnapshotFileEntry[]) => {
+    for (const e of entries) {
+      if (isChecked(e.path)) out.push(e)
+      if (e.type === 'dir') walk(childrenByPath.value.get(e.path) ?? [])
+    }
+  }
+  walk(props.entries)
+  return out
+})
+
+function getKey(entry: SnapshotFileEntry): string {
+  return entry.path
+}
+
+const actionClass = 'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-visible:opacity-100 transition-opacity'
 </script>
 
 <template>
-  <div class="font-mono text-xs">
-    <div
-      v-for="{ entry, depth } in rows"
-      :key="entry.path"
-      class="flex items-center gap-1 py-0.5 px-1 hover:bg-muted/50 select-none"
-      :style="{ paddingLeft: `${8 + depth * 16}px` }"
-    >
-      <!-- dir chevron / loading spinner -->
-      <Loader2 v-if="entry.type === 'dir' && loading.has(entry.path)" class="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-      <button
-        v-else-if="entry.type === 'dir'"
-        type="button"
-        class="shrink-0 p-0 text-muted-foreground"
-        @click.stop="toggleDir(entry)"
-      >
-        <ChevronDown v-if="expanded.has(entry.path)" class="h-3.5 w-3.5" />
-        <ChevronRight v-else class="h-3.5 w-3.5" />
-      </button>
-      <span v-else class="w-3.5 shrink-0" />
-
-      <!-- checkbox -->
-      <input
-        v-if="selectable"
-        type="checkbox"
-        :checked="isChecked(entry.path)"
-        :indeterminate="isIndeterminate(entry)"
-        :disabled="ancestorSelected(entry.path)"
-        class="h-3.5 w-3.5 shrink-0 accent-primary cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-        @change="toggle(entry)"
-      />
-
-      <!-- icon -->
-      <FolderOpen v-if="entry.type === 'dir' && expanded.has(entry.path)" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      <Folder v-else-if="entry.type === 'dir'" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      <File v-else class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-
-      <!-- name -->
-      <span class="truncate cursor-pointer"
-        @click="entry.type === 'dir' ? toggleDir(entry) : selectable && toggle(entry)">
-        {{ name(entry.path) }}
-      </span>
-
-      <!-- per-directory load error -->
-      <span v-if="errors.has(entry.path)" class="ml-2 text-destructive truncate">
-        {{ errors.get(entry.path) }}
-      </span>
-
-      <span v-if="entry.type === 'file'" class="ml-auto shrink-0 pl-2 text-muted-foreground">
-        {{ formatBytes(entry.size) }}
-      </span>
-      <button
-        v-if="downloadable"
-        type="button"
-        :class="['shrink-0 p-0.5 text-muted-foreground hover:text-foreground', entry.type === 'dir' && 'ml-auto']"
-        :aria-label="entry.type === 'dir' ? t('fileTree.downloadAsZipAria', { name: name(entry.path) }) : t('fileTree.downloadAria', { name: name(entry.path) })"
-        :title="entry.type === 'dir' ? t('fileTree.downloadAsZip') : t('fileTree.download')"
-        @click.stop="emit('download', entry)"
-      >
-        <Download class="h-3.5 w-3.5" />
-      </button>
+  <div class="text-sm">
+    <!-- Column titles: visual only, the tree items carry the same text. -->
+    <div aria-hidden="true"
+      class="sticky top-0 z-10 flex h-9 items-center gap-2 border-b sm:gap-3 bg-card/95 px-3 text-xs font-medium text-muted-foreground backdrop-blur supports-[backdrop-filter]:bg-card/80">
+      <span class="min-w-0 flex-1" :class="selectable ? 'pl-12' : 'pl-6'">{{ t('fileTree.colName') }}</span>
+      <span class="w-16 text-right sm:w-20">{{ t('fileTree.colSize') }}</span>
+      <span v-if="!compact" class="hidden w-44 md:block">{{ t('fileTree.colModified') }}</span>
+      <span v-if="downloadable || openable" class="hidden sm:block" :class="openable && downloadable ? 'w-15' : 'w-7'" />
     </div>
+
+    <p v-if="visible && rootItems.length === 0" class="px-3 py-8 text-center text-muted-foreground">
+      {{ t('fileTree.noMatch', { filter: filter.trim() }) }}
+    </p>
+    <TreeRoot
+      v-else
+      v-slot="{ flattenItems }"
+      v-model:expanded="expanded"
+      :items="rootItems"
+      :get-key="getKey"
+      :get-children="getChildren"
+      :model-value="selectedItems"
+      multiple
+      class="py-1"
+      :aria-label="label ?? t('fileTree.label')"
+    >
+      <TreeItem
+        v-for="item in flattenItems"
+        :key="item._id"
+        v-slot="{ isExpanded }"
+        v-bind="item.bind"
+        :class="cn(
+          'group flex min-h-9 cursor-default items-center gap-2 px-3 outline-none select-none sm:gap-3',
+          'hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+          // Only rows chosen directly are tinted; their contents are selected
+          // too (aria-selected) but stay plain so the choice reads clearly.
+          modelValue.includes(item.value.path) && 'bg-accent/70 hover:bg-accent focus-visible:bg-accent',
+        )"
+        :title="item.value.path"
+        @select="onSelect($event as unknown as TreeEvent, item.value)"
+        @toggle="onToggle($event as unknown as TreeEvent, item.value)"
+      >
+        <div class="flex min-w-0 flex-1 items-center gap-2"
+          :style="{ paddingLeft: `calc(${item.level - 1} * 1.15rem)` }">
+          <!-- Open/closed indicator, or a spinner while the folder loads -->
+          <span class="flex size-4 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">
+            <LoaderCircle v-if="loading.has(item.value.path)" class="size-4 motion-safe:animate-spin" />
+            <ChevronRight v-else-if="item.value.type === 'dir'"
+              :class="['size-4 motion-safe:transition-transform', isExpanded && 'rotate-90']" />
+          </span>
+
+          <!-- Selection: a 24 px target around the box. Screen readers and the
+               keyboard use the row itself (Space), which reports aria-selected. -->
+          <label v-if="selectable" class="-m-1 flex size-6 shrink-0 cursor-pointer items-center justify-center"
+            aria-hidden="true" @click.stop>
+            <input type="checkbox" tabindex="-1" :checked="isChecked(item.value.path)"
+              :indeterminate="isIndeterminate(item.value)" :disabled="ancestorSelected(item.value.path)"
+              class="size-4 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-60 dark:scheme-dark"
+              @change="toggleSelected(item.value)" />
+          </label>
+
+          <FolderOpen v-if="item.value.type === 'dir' && isExpanded" aria-hidden="true"
+            class="size-4 shrink-0 fill-muted text-muted-foreground" />
+          <Folder v-else-if="item.value.type === 'dir'" aria-hidden="true"
+            class="size-4 shrink-0 fill-muted text-muted-foreground" />
+          <File v-else aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
+
+          <span class="truncate" :class="item.value.type === 'dir' && 'font-medium'">{{ baseName(item.value.path) }}</span>
+
+          <span v-if="errors.has(item.value.path)" class="truncate text-xs text-status-failing">
+            {{ errors.get(item.value.path) }}
+          </span>
+          <span v-else-if="isExpanded && childrenByPath.get(item.value.path)?.length === 0"
+            class="shrink-0 text-xs text-muted-foreground">{{ t('fileTree.emptyFolder') }}</span>
+        </div>
+
+        <span class="w-16 shrink-0 text-right text-muted-foreground tabular-nums sm:w-20">
+          <template v-if="item.value.type === 'file'">{{ formatBytes(item.value.size) }}</template>
+        </span>
+        <span v-if="!compact" class="hidden w-44 shrink-0 text-muted-foreground tabular-nums md:block">
+          {{ item.value.mtime ? formatDateTime(item.value.mtime) : '' }}
+        </span>
+
+        <!-- Hidden on phones: rows stay readable there, and the selection
+             bar downloads what is selected. -->
+        <span v-if="downloadable || openable" class="hidden shrink-0 items-center justify-end gap-1 sm:flex"
+          :class="openable && downloadable ? 'w-15' : 'w-7'">
+          <!-- Pointer shortcuts: the selection bar offers the same actions
+               from the keyboard, so these stay out of the tab order. -->
+          <button v-if="openable && item.value.type === 'dir'" type="button" tabindex="-1" :class="actionClass"
+            :aria-label="t('fileTree.openAria', { name: baseName(item.value.path) })" :title="t('fileTree.open')"
+            @click.stop="emit('open', item.value)">
+            <FolderInput class="size-4" aria-hidden="true" />
+          </button>
+          <button v-if="downloadable" type="button" tabindex="-1" :class="actionClass"
+            :aria-label="item.value.type === 'dir' ? t('fileTree.downloadAsZipAria', { name: baseName(item.value.path) }) : t('fileTree.downloadAria', { name: baseName(item.value.path) })"
+            :title="item.value.type === 'dir' ? t('fileTree.downloadAsZip') : t('fileTree.download')"
+            @click.stop="emit('download', item.value)">
+            <Download class="size-4" aria-hidden="true" />
+          </button>
+        </span>
+      </TreeItem>
+    </TreeRoot>
   </div>
 </template>

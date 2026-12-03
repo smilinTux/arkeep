@@ -429,6 +429,9 @@ export interface Snapshot {
   hostname: string
   is_imported: boolean
   created_at: string
+  // paths are the absolute paths the snapshot was taken of, as restic lists
+  // them (Windows drives as /C/...). Empty when unknown.
+  paths: string[]
   // summary is null when the restic summary of the snapshot is unknown: the
   // record predates it and no snapshot sync has filled it in yet, or the
   // snapshot was made by restic < 0.17.
