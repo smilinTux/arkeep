@@ -1409,6 +1409,8 @@ const en = {
       okReason: 'The latest backup reached every destination of this policy.',
       failed: 'Last run failed',
       failedReason: 'The latest backup failed. Open it under Activity to see which destination and why.',
+      partial: 'Last run partly succeeded',
+      partialReason: 'The latest backup was saved on some destinations and failed on others ({summary}). Open it under Activity to see which and why.',
       running: 'Running',
       runningReason: 'A backup of this policy is running now.',
       other: 'Last run did not finish',

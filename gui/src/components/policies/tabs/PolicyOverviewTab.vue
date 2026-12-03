@@ -16,6 +16,7 @@ import JobRunList from '@/components/shared/JobRunList.vue'
 import { scheduleLabel } from '@/lib/cron'
 import { formatCount } from '@/lib/format'
 import { jobStatus, type Status } from '@/lib/status'
+import { destinationFailureSummary, isPartial } from '@/lib/jobUtils'
 import type { Job, Policy } from '@/types'
 import { parseSources, type PolicyTab } from './tabs'
 
@@ -41,6 +42,14 @@ const health = computed((): { status: Status; label: string; reason: string } =>
     }
     const last = props.jobs[0]
     if (!last) return { status: 'idle', label: t('policyTabs.health.neverRun'), reason: t('policyTabs.health.neverRunReason') }
+    // A partial success saved a copy: it is not a failure.
+    if (isPartial(last)) {
+        return {
+            status: jobStatus(last.status, true),
+            label: t('policyTabs.health.partial'),
+            reason: t('policyTabs.health.partialReason', { summary: destinationFailureSummary(last) || t('status.partial') }),
+        }
+    }
     const status = jobStatus(last.status)
     const key = status === 'healthy' ? 'ok' : status === 'failing' ? 'failed' : status === 'running' ? 'running' : 'other'
     return { status, label: t(`policyTabs.health.${key}`), reason: t(`policyTabs.health.${key}Reason`) }

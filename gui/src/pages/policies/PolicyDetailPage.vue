@@ -27,6 +27,7 @@ import {
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import PageTabsList from '@/components/shared/PageTabsList.vue'
 import { EMPTY_VALUE } from '@/lib/format'
+import { isPartial } from '@/lib/jobUtils'
 import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
 import PolicySpaceSection from '@/components/space/PolicySpaceSection.vue'
 import ScopedSnapshotList from '@/components/snapshots/ScopedSnapshotList.vue'
@@ -201,14 +202,22 @@ function onSaved() {
 // Helpers
 // ---------------------------------------------------------------------------
 
+// The Activity tab's mark: the latest run failed, partly succeeded or runs.
+function activityStatus(last: Job | undefined): Pick<PageTab, 'status' | 'statusLabel'> {
+    if (!last) return { status: null }
+    if (isPartial(last)) return { status: 'warning', statusLabel: t('policyTabs.health.partial') }
+    if (last.status === 'failed') return { status: 'failing', statusLabel: t('policyTabs.health.failed') }
+    if (last.status === 'running') return { status: 'running', statusLabel: t('policyTabs.health.running') }
+    return { status: null }
+}
+
 const tabs = computed<PageTab[]>(() => [
     { value: 'overview', label: t('policyTabs.tabs.overview'), icon: LayoutDashboard },
     { value: 'snapshots', label: t('policyTabs.tabs.snapshots'), icon: Archive, count: snapshotTotal.value },
     { value: 'settings', label: t('policyTabs.tabs.settings'), icon: Settings2 },
     {
         value: 'activity', label: t('policyTabs.tabs.activity'), icon: ListChecks,
-        status: jobs.value[0]?.status === 'failed' ? 'failing' : jobs.value[0]?.status === 'running' ? 'running' : null,
-        statusLabel: jobs.value[0]?.status === 'failed' ? t('policyTabs.health.failed') : t('policyTabs.health.running'),
+        ...activityStatus(jobs.value[0]),
     },
 ])
 
