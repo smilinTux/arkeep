@@ -1229,6 +1229,7 @@ const zhCN: MessageSchema = {
     to: '到',
     swap: '交换“从”和“到”',
     option: '{date} · {id}',
+    importedFrom: '从 {host} 导入',
     pick: '选择快照',
     reverse: '“从”比“到”更新：之后删除的文件显示为新增，新文件显示为删除。',
     comparing: '正在比较快照。代理需要从存储库读取两个快照，可能需要一点时间。',

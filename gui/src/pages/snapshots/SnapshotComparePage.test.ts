@@ -23,6 +23,7 @@ const snap = (id: string, restic: string, at: string) => ({
 const t1 = snap('t1', '2236003eaaaa', '2026-12-03T09:00:00Z')
 const b1 = snap('b1', 'da7180b0aaaa', '2026-12-01T09:00:00Z')
 const b0 = snap('b0', '4de4a4e9aaaa', '2026-11-27T09:00:00Z')
+const p1 = { ...snap('p1', '0a7c9a4eaaaa', '2026-12-02T09:00:00Z'), policy_name: 'Photo library' } as Snapshot
 
 const answer = (base: Snapshot, target: Snapshot): SnapshotDiffResponse => ({
   base: { id: base.id, restic_snapshot_id: base.restic_snapshot_id, created_at: base.created_at },
@@ -45,7 +46,7 @@ interface Setup {
 }
 
 async function mountCompare({ path = '/snapshots/t1/compare', diff }: Setup = {}) {
-  const all = [t1, b1, b0]
+  const all = [t1, p1, b1, b0]
   vi.mocked(api).mockImplementation(async (url: string) => {
     if (url.startsWith('/api/v1/agents/')) return { data: { id: 'a1', name: 'nas-01', status: 'online' } }
     if (url.startsWith('/api/v1/snapshots?')) return { data: { items: all, total: all.length } }
@@ -92,6 +93,14 @@ describe('SnapshotComparePage', () => {
     expect(wrapper.find('[data-testid="compare-to"]').text()).toContain('2236003e')
     expect(wrapper.findAll('li[data-kind]')).toHaveLength(2)
     expect(wrapper.text()).toContain('Documents')
+  })
+
+  it('groups the snapshots to pick by policy, the compared series first', async () => {
+    const { wrapper } = await mountCompare()
+
+    const from = wrapper.find('[data-testid="compare-from"]').element.closest('div')!
+    const labels = [...from.querySelectorAll('[data-slot="select-label"]')].map((l) => l.textContent?.trim())
+    expect(labels).toEqual(['Documents', 'Photo library'])
   })
 
   it('compares with the base in the address', async () => {

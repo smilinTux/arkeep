@@ -95,7 +95,7 @@ function deltaText(c: DiffChange): string {
                         <span class="truncate">{{ t(`snapshotDiff.kinds.${k}`) }}</span>
                     </dt>
                     <dd class="mt-0.5 text-xl font-semibold leading-tight tabular-nums sm:text-2xl">{{ formatCount(countOf(diff.counts, k)) }}</dd>
-                    <dd class="truncate text-xs text-muted-foreground tabular-nums" :title="subline(k)">{{ subline(k) || '\u00a0' }}</dd>
+                    <dd class="text-xs text-pretty text-muted-foreground tabular-nums">{{ subline(k) || '\u00a0' }}</dd>
                 </div>
             </dl>
             <div v-if="total > 0" class="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-muted" role="img" :aria-label="barLabel">
@@ -143,7 +143,8 @@ function deltaText(c: DiffChange): string {
                         <p class="truncate text-sm" :class="c.kind === 'removed' && 'text-muted-foreground line-through decoration-status-failing/60'">
                             <span class="sr-only">{{ t(`snapshotDiff.kinds.${c.kind}`) }}: </span>{{ baseName(c.path) }}
                         </p>
-                        <p class="truncate text-xs text-muted-foreground">{{ parentDir(c.path) }}</p>
+                        <!-- Long folders lose their start, not the folder the file is in. -->
+                        <p class="truncate text-left text-xs text-muted-foreground [direction:rtl]"><span dir="ltr">{{ parentDir(c.path) }}</span></p>
                     </div>
                     <div class="shrink-0 text-right text-xs tabular-nums">
                         <p v-if="c.kind === 'modified' && c.size_before !== undefined && c.size_after !== undefined">

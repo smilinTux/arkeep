@@ -13,7 +13,7 @@ import { ArrowLeft, ArrowLeftRight, ArrowUpDown, GitCompareArrows, Info, Refresh
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import FileVersions from '@/components/snapshots/FileVersions.vue'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
@@ -57,17 +57,27 @@ const diffError = ref<string | null>(null)
 // picked: there is nothing to compare it with by default.
 const first = ref(false)
 
-// options lists the snapshots to pick from, with the two compared ones even
-// when they are older than the listed ones.
-const options = computed(() => {
-    const list: SnapshotRef[] = [...siblings.value]
+// groups lists the snapshots to pick from by policy (by host for imported
+// snapshots), newest first, To's own series first. The compared pair is
+// always there, even when it is older than the listed snapshots.
+const groups = computed(() => {
+    const list: (SnapshotRef & Partial<Snapshot>)[] = [...siblings.value]
     for (const r of [result.value?.base, result.value?.target]) {
         if (r && !list.some((s) => s.id === r.id)) list.push(r)
     }
-    return list
-        .map((s) => ({ id: s.id, created_at: s.created_at, label: optionLabel(s) }))
-        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    const own = target.value ? seriesName(target.value) : ''
+    const byName = new Map<string, { name: string; items: { id: string; label: string }[] }>()
+    for (const s of [...list].sort((a, b) => b.created_at.localeCompare(a.created_at))) {
+        const name = s.destination_id ? seriesName(s) : own
+        if (!byName.has(name)) byName.set(name, { name, items: [] })
+        byName.get(name)!.items.push({ id: s.id, label: optionLabel(s) })
+    }
+    return [...byName.values()].sort((a, b) => Number(b.name === own) - Number(a.name === own))
 })
+
+function seriesName(s: Partial<Snapshot>): string {
+    return s.policy_name || t('snapshotCompare.importedFrom', { host: s.hostname ?? '' })
+}
 
 function optionLabel(s: SnapshotRef): string {
     return t('snapshotCompare.option', { date: formatDateTime(s.created_at), id: s.restic_snapshot_id.slice(0, 8) })
@@ -273,7 +283,7 @@ watch(() => route.fullPath, (path) => {
         <template v-else-if="!loading && target">
             <!-- ── The pair and the agent ───────────────────────────────── -->
             <section class="flex flex-col gap-4 rounded-lg border bg-card p-4 shadow-xs" :aria-label="t('snapshotCompare.pickLabel')">
-                <div class="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-3">
+                <div class="grid grid-cols-1 items-end gap-1 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:gap-3">
                     <div class="flex min-w-0 flex-col gap-1.5">
                         <label id="compare-from" class="text-sm font-medium">{{ t('snapshotCompare.from') }}</label>
                         <Select :model-value="baseId" @update:model-value="pickBase">
@@ -281,11 +291,14 @@ watch(() => route.fullPath, (path) => {
                                 <SelectValue :placeholder="t('snapshotCompare.pick')" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem v-for="o in options" :key="o.id" :value="o.id" class="tabular-nums">{{ o.label }}</SelectItem>
+                                <SelectGroup v-for="g in groups" :key="g.name">
+                                    <SelectLabel v-if="groups.length > 1">{{ g.name }}</SelectLabel>
+                                    <SelectItem v-for="o in g.items" :key="o.id" :value="o.id" class="tabular-nums">{{ o.label }}</SelectItem>
+                                </SelectGroup>
                             </SelectContent>
                         </Select>
                     </div>
-                    <Button variant="ghost" size="icon" class="justify-self-center" :disabled="!baseId || comparing"
+                    <Button variant="ghost" size="icon" class="-mb-2 justify-self-center sm:mb-0" :disabled="!baseId || comparing"
                         :aria-label="t('snapshotCompare.swap')" :title="t('snapshotCompare.swap')" @click="swap">
                         <ArrowUpDown class="size-4 sm:hidden" aria-hidden="true" />
                         <ArrowLeftRight class="hidden size-4 sm:block" aria-hidden="true" />
@@ -297,7 +310,10 @@ watch(() => route.fullPath, (path) => {
                                 <SelectValue :placeholder="t('snapshotCompare.pick')" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem v-for="o in options" :key="o.id" :value="o.id" class="tabular-nums">{{ o.label }}</SelectItem>
+                                <SelectGroup v-for="g in groups" :key="g.name">
+                                    <SelectLabel v-if="groups.length > 1">{{ g.name }}</SelectLabel>
+                                    <SelectItem v-for="o in g.items" :key="o.id" :value="o.id" class="tabular-nums">{{ o.label }}</SelectItem>
+                                </SelectGroup>
                             </SelectContent>
                         </Select>
                     </div>

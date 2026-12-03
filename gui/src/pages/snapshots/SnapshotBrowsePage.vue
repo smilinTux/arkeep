@@ -298,11 +298,12 @@ watch(() => route.params.id, (id, old) => {
                 </div>
             </div>
 
-            <div v-if="!loading && snapshot && authStore.isAdmin && !snapshot.destination_deleted" class="flex items-center gap-2">
-                <Button variant="outline" size="sm" :aria-label="t('snapshotBrowse.compareAria')"
+            <div v-if="!loading && snapshot && authStore.isAdmin && !snapshot.destination_deleted" class="flex flex-wrap items-center gap-2">
+                <!-- On phones Compare keeps only its icon. -->
+                <Button variant="outline" size="sm" :aria-label="t('snapshotBrowse.compareAria')" :title="t('snapshotBrowse.compareAria')"
                     @click="router.push({ name: 'snapshot-compare', params: { id: snapshot.id } })">
-                    <GitCompareArrows class="w-4 h-4 mr-1.5" aria-hidden="true" />
-                    {{ t('snapshotBrowse.compare') }}
+                    <GitCompareArrows class="w-4 h-4 sm:mr-1.5" aria-hidden="true" />
+                    <span class="hidden sm:inline">{{ t('snapshotBrowse.compare') }}</span>
                 </Button>
                 <Button variant="outline" size="sm" :disabled="!agentId || browsing" @click="download(null)">
                     <Download class="w-4 h-4 mr-1.5" aria-hidden="true" />

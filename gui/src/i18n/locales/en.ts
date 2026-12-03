@@ -1265,6 +1265,7 @@ const en = {
     to: 'To',
     swap: 'Swap From and To',
     option: '{date} · {id}',
+    importedFrom: 'Imported from {host}',
     pick: 'Pick a snapshot',
     reverse: 'From is newer than To: files deleted since show as added, and new files as removed.',
     comparing: 'Comparing the snapshots. The agent reads both from the repository, which can take a moment.',
