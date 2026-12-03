@@ -422,7 +422,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             </div>
         </div>
         <Tabs v-else-if="destination" v-model="tab" class="gap-6">
-            <PageTabsList :tabs="tabs" :label="t('destinationTabs.label')" />
+            <PageTabsList :tabs="tabs" :label="t('destinationTabs.label')" :active="tab" />
 
             <TabsContent value="overview">
                 <DestinationOverviewTab :destination="destination" :jobs="jobs" :jobs-loading="jobsLoading"

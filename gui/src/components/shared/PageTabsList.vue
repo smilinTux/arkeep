@@ -6,23 +6,38 @@
  * tab). On a phone the bar scrolls sideways instead of wrapping. Use it inside
  * a Tabs whose model is useTabQuery, so the open tab is in the URL.
  */
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { formatCount } from '@/lib/format'
 import type { Status } from '@/lib/status'
 import type { PageTab } from '@/lib/pageTabs'
 
-defineProps<{
+const props = defineProps<{
     tabs: PageTab[]
     /** Accessible name of the tab bar ("Destination sections"). */
     label: string
+    /** The open tab: kept in view when the bar scrolls (a phone opened on ?tab=activity). */
+    active?: string
 }>()
+
+const bar = ref<HTMLElement | null>(null)
+
+function revealActive() {
+    nextTick(() => {
+        const el = bar.value?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
+        el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    })
+}
+
+onMounted(revealActive)
+watch(() => props.active, revealActive)
 
 const SHOWN: Status[] = ['failing', 'warning', 'stale', 'running']
 </script>
 
 <template>
-    <div class="relative -mx-1 border-b">
+    <div ref="bar" class="relative -mx-1 border-b">
         <TabsList :aria-label="label"
             class="h-auto w-full justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <TabsTrigger v-for="tab in tabs" :key="tab.value" :value="tab.value" :data-testid="`tab-${tab.value}`"

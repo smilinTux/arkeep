@@ -47,7 +47,7 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
 
 <template>
     <SectionCard :title="t('agentTabs.policies.title')" :description="t('agentTabs.policies.description')"
-        body-class="gap-0 px-0 pb-2 pt-2">
+        body-class="gap-0 px-0 sm:px-0 pb-2 pt-2">
         <div v-if="loading" class="flex flex-col gap-2 px-5 pb-2">
             <Skeleton v-for="n in 2" :key="n" class="h-12 w-full" />
         </div>

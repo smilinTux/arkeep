@@ -59,7 +59,7 @@ function sourceTypeLabel(type: string): string {
         <SectionCard data-testid="policy-summary">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <StatusBadge :status="health.status" :label="health.label" class="text-sm px-2.5 py-1 [&>svg]:size-4" />
-                <p class="min-w-0 flex-1 text-sm text-muted-foreground">{{ health.reason }}</p>
+                <p class="min-w-0 basis-full text-sm text-muted-foreground sm:basis-0 sm:flex-1">{{ health.reason }}</p>
             </div>
             <dl class="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <div class="rounded-lg bg-muted/50 p-4">

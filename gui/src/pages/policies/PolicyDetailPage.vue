@@ -280,7 +280,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             </div>
         </div>
         <Tabs v-else-if="policy" v-model="tab" class="gap-6">
-            <PageTabsList :tabs="tabs" :label="t('policyTabs.label')" />
+            <PageTabsList :tabs="tabs" :label="t('policyTabs.label')" :active="tab" />
 
             <TabsContent value="overview">
                 <PolicyOverviewTab :policy="policy" :jobs="jobs" :jobs-loading="jobsLoading"

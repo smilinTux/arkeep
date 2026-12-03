@@ -51,7 +51,7 @@ const retentionState = computed(() => {
         <SectionCard data-testid="overview-summary">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <StatusBadge :status="health.status" :label="health.label" class="text-sm px-2.5 py-1 [&>svg]:size-4" />
-                <p class="min-w-0 flex-1 text-sm text-muted-foreground">{{ health.reason }}</p>
+                <p class="min-w-0 basis-full text-sm text-muted-foreground sm:basis-0 sm:flex-1">{{ health.reason }}</p>
                 <Button v-if="health.tab !== 'overview'" variant="ghost" size="sm" class="-mr-2"
                     @click="emit('navigate', health.tab)">
                     {{ t('destinationTabs.overview.goTo', { tab: t(`destinationTabs.tabs.${health.tab}`) }) }}

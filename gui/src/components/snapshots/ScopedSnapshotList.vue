@@ -108,7 +108,7 @@ useLiveRefresh('snapshots', fetchSnapshots)
 <template>
     <SectionCard :title="t('snapshotList.title')"
         :description="loading ? undefined : t(`snapshotList.description.${scope}`, total, { named: { n: formatCount(total) } })"
-        body-class="px-0 pb-0 pt-3 gap-0">
+        body-class="px-0 sm:px-0 pb-0 pt-3 gap-0">
         <template #actions>
             <Button variant="ghost" size="sm" as-child class="-mr-2">
                 <RouterLink :to="{ name: 'snapshots', query: listQuery }">

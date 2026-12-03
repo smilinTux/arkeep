@@ -365,7 +365,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
             </div>
         </div>
         <Tabs v-else-if="mergedAgent" v-model="tab" class="gap-6">
-            <PageTabsList :tabs="tabs" :label="t('agentTabs.label')" />
+            <PageTabsList :tabs="tabs" :label="t('agentTabs.label')" :active="tab" />
 
             <TabsContent value="overview" class="flex flex-col gap-6">
                 <SectionCard>

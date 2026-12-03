@@ -35,7 +35,7 @@ const router = useRouter()
 </script>
 
 <template>
-    <SectionCard :title="t('jobsCard.title')" body-class="px-0 pb-0 pt-3 gap-0">
+    <SectionCard :title="t('jobsCard.title')" body-class="px-0 sm:px-0 pb-0 pt-3 gap-0">
         <template #actions>
             <Button variant="ghost" size="icon" class="size-8" :disabled="loading"
                 :aria-label="t('common.refresh')" @click="emit('refresh')">

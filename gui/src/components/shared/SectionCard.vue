@@ -18,7 +18,7 @@ const props = defineProps<{
 
 <template>
     <section :class="cn('flex flex-col rounded-xl border bg-card text-card-foreground shadow-xs', props.class)">
-        <header v-if="title || $slots.actions" class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-5 pt-4">
+        <header v-if="title || $slots.actions" class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 pt-4 sm:px-5">
             <div class="min-w-0">
                 <h2 v-if="title" class="text-base font-semibold">{{ title }}</h2>
                 <p v-if="description" class="mt-0.5 text-sm text-muted-foreground">{{ description }}</p>
@@ -27,7 +27,7 @@ const props = defineProps<{
                 <slot name="actions" />
             </div>
         </header>
-        <div :class="cn('flex flex-col gap-4 px-5 py-4', props.bodyClass)">
+        <div :class="cn('flex flex-col gap-4 px-4 py-4 sm:px-5', props.bodyClass)">
             <slot />
         </div>
     </section>
