@@ -106,13 +106,13 @@ func TestBuildCmd_Limits(t *testing.T) {
 			name:     "rclone destination",
 			defaults: Limits{UploadKiB: 512},
 			dest:     Destination{Type: DestRclone, RepoURL: "rclone:remote:backups"},
-			want:     []string{"-o", "rclone.program=/fake/rclone", "--limit-upload", "512"},
+			want:     []string{"-o", rcloneProgramOption("/fake/rclone"), "--limit-upload", "512"},
 		},
 		{
 			name:     "sftp destination, routed through rclone",
 			defaults: Limits{DownloadKiB: 1024},
 			dest:     Destination{Type: DestSFTP, RepoURL: "rclone:arkeepsftp:/srv/backups"},
-			want:     []string{"-o", "rclone.program=/fake/rclone", "--limit-download", "1024"},
+			want:     []string{"-o", rcloneProgramOption("/fake/rclone"), "--limit-download", "1024"},
 		},
 	}
 
