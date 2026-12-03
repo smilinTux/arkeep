@@ -113,3 +113,71 @@ func TestDashboardHandler_Activity(t *testing.T) {
 		assertStatus(t, resp, http.StatusUnauthorized)
 	})
 }
+
+func TestDashboardHandler_Health(t *testing.T) {
+	type health struct {
+		GeneratedAt string `json:"generated_at"`
+		Days        int    `json:"days"`
+		Machines    []struct {
+			AgentID       string  `json:"agent_id"`
+			Name          string  `json:"name"`
+			Health        string  `json:"health"`
+			LastSuccessAt *string `json:"last_success_at"`
+			Days          []struct {
+				Date    string `json:"date"`
+				Failed  int64  `json:"failed"`
+				Partial int64  `json:"partial"`
+			} `json:"days"`
+			Policies []struct {
+				PolicyID            string `json:"policy_id"`
+				Health              string `json:"health"`
+				StaleAfterHours     int    `json:"stale_after_hours"`
+				FailingDestinations []any  `json:"failing_destinations"`
+				LastJob             *struct {
+					ID      string `json:"id"`
+					Status  string `json:"status"`
+					Partial bool   `json:"partial"`
+				} `json:"last_job"`
+			} `json:"policies"`
+		} `json:"machines"`
+	}
+
+	t.Run("judges each machine, readable by the user role", func(t *testing.T) {
+		e := newTestEnv(t)
+		job := createDBJobWith(t, e.deps, "backup", "failed")
+		resp := e.get(t, "/api/v1/dashboard/health", e.userToken(t))
+		assertStatus(t, resp, http.StatusOK)
+		var data health
+		decodeData(t, resp, &data)
+
+		if data.Days != 14 || data.GeneratedAt == "" {
+			t.Errorf("days %d, generated_at %q; want 14 and a time", data.Days, data.GeneratedAt)
+		}
+		if len(data.Machines) != 1 {
+			t.Fatalf("got %d machines, want 1", len(data.Machines))
+		}
+		m := data.Machines[0]
+		if m.AgentID != job.AgentID.String() || m.Health != "failing" || m.LastSuccessAt != nil || len(m.Days) != 14 {
+			t.Errorf("machine = %+v, want agent %s failing, never succeeded, 14 days", m, job.AgentID)
+		}
+		if len(m.Policies) != 1 {
+			t.Fatalf("got %d policies, want 1", len(m.Policies))
+		}
+		p := m.Policies[0]
+		if p.PolicyID != job.PolicyID.String() || p.Health != "failing" || p.StaleAfterHours != 48 {
+			t.Errorf("policy = %+v, want %s failing with a 48 h limit", p, job.PolicyID)
+		}
+		if p.LastJob == nil || p.LastJob.ID != job.ID.String() || p.LastJob.Status != "failed" || p.LastJob.Partial {
+			t.Errorf("last job = %+v, want %s failed", p.LastJob, job.ID)
+		}
+		if p.FailingDestinations == nil {
+			t.Error("failing_destinations is null, want an empty list")
+		}
+	})
+
+	t.Run("returns 401 without token", func(t *testing.T) {
+		e := newTestEnv(t)
+		resp := e.get(t, "/api/v1/dashboard/health", "")
+		assertStatus(t, resp, http.StatusUnauthorized)
+	})
+}

@@ -257,6 +257,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 
 			r.Get("/dashboard", dashboardHandler.Get)
 			r.Get("/dashboard/activity", dashboardHandler.Activity)
+			r.Get("/dashboard/health", dashboardHandler.Health)
 			r.Get("/version", versionHandler.Get)
 
 			r.Get("/users/me", userHandler.GetMe)

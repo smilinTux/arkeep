@@ -64,6 +64,9 @@ type DashboardRepository interface {
 	// over the last days days, today included. days must be between 1 and
 	// MaxActivityDays.
 	GetActivity(ctx context.Context, days int) (*DashboardActivity, error)
+	// GetHealth judges every machine and its policies at now, worst first,
+	// evaluating schedules without CRON_TZ= in location (the scheduler's).
+	GetHealth(ctx context.Context, now time.Time, location *time.Location) (*FleetHealth, error)
 }
 
 // DefaultActivityDays is the window of the activity arrays in GetStats.

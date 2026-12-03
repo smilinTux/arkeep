@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -164,4 +165,128 @@ func activityResponses(jobs []repositories.DayJobActivity, size []repositories.D
 		}
 	}
 	return jobActivity, sizeActivity
+}
+
+// fleetHealthResponse is the payload of GET /api/v1/dashboard/health.
+type fleetHealthResponse struct {
+	GeneratedAt string                  `json:"generated_at"`
+	Days        int                     `json:"days"` // length of every machine's days
+	Machines    []machineHealthResponse `json:"machines"`
+}
+
+// machineHealthResponse is one agent: health is the worst of its enabled
+// policies ("failing", "stale", "warning", "running", "healthy", "idle").
+type machineHealthResponse struct {
+	AgentID       string                   `json:"agent_id"`
+	Name          string                   `json:"name"`
+	Online        bool                     `json:"online"`
+	LastSeenAt    *string                  `json:"last_seen_at"`
+	Health        string                   `json:"health"`
+	LastSuccessAt *string                  `json:"last_success_at"`
+	Days          []dayJobActivityResponse `json:"days"` // backups per UTC day, oldest first
+	Policies      []policyHealthResponse   `json:"policies"`
+}
+
+// policyHealthResponse is one policy, with the facts its health rests on.
+type policyHealthResponse struct {
+	PolicyID      string  `json:"policy_id"`
+	Name          string  `json:"name"`
+	Enabled       bool    `json:"enabled"`
+	Health        string  `json:"health"`
+	Running       bool    `json:"running"`
+	CreatedAt     string  `json:"created_at"`
+	LastSuccessAt *string `json:"last_success_at"`
+	// StaleAfterHours is how long it may go without a good backup, from its
+	// schedule; 0 when not watched.
+	StaleAfterHours     int                          `json:"stale_after_hours"`
+	LastJob             *healthJobResponse           `json:"last_job"`
+	FailingDestinations []failingDestinationResponse `json:"failing_destinations"`
+}
+
+type healthJobResponse struct {
+	ID      string  `json:"id"`
+	Status  string  `json:"status"`
+	Partial bool    `json:"partial"`
+	EndedAt *string `json:"ended_at"`
+}
+
+type failingDestinationResponse struct {
+	DestinationID string `json:"destination_id"`
+	Name          string `json:"name"`
+	Since         string `json:"since"` // end of the first failed run since its last success
+	Runs          int64  `json:"runs"`  // failed runs since then
+}
+
+// Health handles GET /api/v1/dashboard/health: per machine, whether its
+// backups are in good shape and why not, worst first, with HealthDays days
+// of outcomes for a sparkline. Read-only and open to every signed-in user,
+// like the rest of the dashboard.
+func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	health, err := h.repo.GetHealth(r.Context(), now, time.Local)
+	if err != nil {
+		h.logger.Error("failed to compute fleet health", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	resp := fleetHealthResponse{
+		GeneratedAt: now.Format(time.RFC3339),
+		Days:        repositories.HealthDays,
+		Machines:    make([]machineHealthResponse, len(health.Machines)),
+	}
+	for i, m := range health.Machines {
+		days, _ := activityResponses(m.Days, nil)
+		mr := machineHealthResponse{
+			AgentID:       m.AgentID.String(),
+			Name:          m.Name,
+			Online:        m.Online,
+			LastSeenAt:    rfc3339(m.LastSeenAt),
+			Health:        m.Health,
+			LastSuccessAt: rfc3339(m.LastSuccessAt),
+			Days:          days,
+			Policies:      make([]policyHealthResponse, len(m.Policies)),
+		}
+		for j, p := range m.Policies {
+			pr := policyHealthResponse{
+				PolicyID:            p.PolicyID.String(),
+				Name:                p.Name,
+				Enabled:             p.Enabled,
+				Health:              p.Health,
+				Running:             p.Running,
+				CreatedAt:           p.CreatedAt.UTC().Format(time.RFC3339),
+				LastSuccessAt:       rfc3339(p.LastSuccessAt),
+				StaleAfterHours:     int(p.StaleLimit / time.Hour),
+				FailingDestinations: make([]failingDestinationResponse, len(p.FailingDestinations)),
+			}
+			if p.LastJob != nil {
+				pr.LastJob = &healthJobResponse{
+					ID:      p.LastJob.ID.String(),
+					Status:  p.LastJob.Status,
+					Partial: p.LastJob.Partial,
+					EndedAt: rfc3339(p.LastJob.EndedAt),
+				}
+			}
+			for k, f := range p.FailingDestinations {
+				pr.FailingDestinations[k] = failingDestinationResponse{
+					DestinationID: f.DestinationID.String(),
+					Name:          f.Name,
+					Since:         f.Since.UTC().Format(time.RFC3339),
+					Runs:          f.Runs,
+				}
+			}
+			mr.Policies[j] = pr
+		}
+		resp.Machines[i] = mr
+	}
+	Ok(w, resp)
+}
+
+// rfc3339 formats an optional time in UTC, nil staying nil.
+func rfc3339(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
 }
