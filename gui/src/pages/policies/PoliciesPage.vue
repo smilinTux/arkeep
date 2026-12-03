@@ -4,14 +4,6 @@ import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
-import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
@@ -30,7 +22,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
     Plus,
     MoreHorizontal,
@@ -42,6 +33,7 @@ import {
 } from '@lucide/vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -53,9 +45,12 @@ import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { scheduleLabel } from '@/lib/cron'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
-import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
+import { toast } from '@/composables/useToast'
 
 interface PolicyListResponse {
     items: Policy[]
@@ -81,7 +76,19 @@ const offset = computed(() => (page.value - 1) * pageSize)
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 
 // Server-side column sort, kept in the URL; by name when unset (issue #320).
-const { sortKey, sortOrder, queryParams: sortParams, toggle: toggleSort } = useListSort('policies', { keys: ['name', 'agent', 'status'], key: 'name' })
+const listSort = useListSort('policies', { keys: ['name', 'agent', 'status'], key: 'name' })
+const sortParams = listSort.queryParams
+
+// On a phone: name and status on top, then agent, last run and the recent
+// runs; the schedule stays on the policy page.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'name', label: t('policies.colName'), sort: 'name', mobile: 'title', class: 'font-medium' },
+    { key: 'agent', label: t('policies.colAgent'), sort: 'agent', class: 'text-sm text-muted-foreground' },
+    { key: 'schedule', label: t('policies.colSchedule'), mobile: 'hidden' },
+    { key: 'lastRun', label: t('policies.colLastRun'), class: 'text-sm text-muted-foreground whitespace-nowrap' },
+    { key: 'recentRuns', label: t('policies.colRecentRuns'), from: 'lg' },
+    { key: 'status', label: t('policies.colStatus'), sort: 'status', sortFirst: 'desc', mobile: 'status' },
+])
 
 // Sheet
 const sheetOpen = ref(false)
@@ -198,9 +205,10 @@ async function triggerPolicy(policy: Policy) {
     triggeringId.value = policy.id
     try {
         const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/policies/${policy.id}/trigger`, { method: 'POST' })
+        toast.success(t('toast.backupStarted', { name: policy.name }))
         router.push({ name: 'job-detail', params: { id: res.data.job_id } })
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policies.triggerFailed', { name: policy.name }))
+        toast.error(e, t('policies.triggerFailed', { name: policy.name }))
     } finally {
         triggeringId.value = null
     }
@@ -220,6 +228,7 @@ async function confirmDelete() {
     deleteLoading.value = true
     try {
         await api(`/api/v1/policies/${policyToDelete.value.id}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: policyToDelete.value.name }))
         deleteDialogOpen.value = false
         policyToDelete.value = null
         if (policies.value.length === 1 && page.value > 1) {
@@ -227,7 +236,7 @@ async function confirmDelete() {
         }
         await fetchPolicies()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policies.deleteFailed'))
+        toast.error(e, t('policies.deleteFailed'))
     } finally {
         deleteLoading.value = false
     }
@@ -248,180 +257,114 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('policies.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('policies.subtitle') }}
-                </p>
-            </div>
-            <div class="flex items-center gap-2">
+        <PageHeader :title="t('policies.title')" :description="t('policies.subtitle')"
+            :actions="[{ key: 'new-policy', label: t('policies.newPolicy'), icon: Plus, kind: 'primary', hidden: !authStore.isAdmin, onSelect: openCreate }]">
+            <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchPolicies" />
-                <Button v-if="authStore.isAdmin" @click="openCreate">
-                    <Plus class="w-4 h-4" />
-                    {{ t('policies.newPolicy') }}
-                </Button>
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
 
-        <!-- Table -->
-        <div class="border rounded-md overflow-x-auto">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-                        <SortableTableHead :label="t('policies.colName')" :active="sortKey === 'name'" :order="sortOrder"
-                            @toggle="toggleSort('name')" />
-                        <SortableTableHead :label="t('policies.colAgent')" :active="sortKey === 'agent'" :order="sortOrder"
-                            @toggle="toggleSort('agent')" />
-                        <TableHead>{{ t('policies.colSchedule') }}</TableHead>
-                        <TableHead>{{ t('policies.colLastRun') }}</TableHead>
-                        <TableHead>{{ t('policies.colRecentRuns') }}</TableHead>
-                        <SortableTableHead :label="t('policies.colStatus')" :active="sortKey === 'status'" :order="sortOrder"
-                            @toggle="toggleSort('status', 'desc')" />
-                        <TableHead class="w-13" />
-                    </TableRow>
-                </TableHeader>
-
-                <TableBody>
-                    <!-- Loading skeletons -->
-                    <template v-if="loading">
-                        <TableRow v-for="n in 5" :key="n">
-                            <TableCell v-for="col in 7" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
+        <ResponsiveList :items="policies" :columns="columns" :loading="loading" :sort="listSort"
+            :label="t('policies.title')" :to="(policy) => `/policies/${policy.id}`"
+            :row-label="(policy) => t('policies.viewPolicy', { name: policy.name })">
+            <template #name="{ item: policy }">{{ policy.name }}</template>
+            <template #agent="{ item: policy }">{{ policy.agent_name }}</template>
+            <template #schedule="{ item: policy }">
+                <span class="font-mono text-xs text-muted-foreground" :title="policy.schedule">
+                    {{ scheduleLabel(policy.schedule) }}
+                </span>
+            </template>
+            <template #lastRun="{ item: policy }">
+                <TimeAgo :value="lastRunDate(policy)" :fallback="t('policies.never')" data-testid="last-run" />
+            </template>
+            <!-- Oldest to newest; each dot opens its job instead of the policy -->
+            <template #recentRuns="{ item: policy }">
+                <div class="flex items-center gap-1.5" role="list" :aria-label="t('policies.recentRuns')">
+                    <template v-for="(run, i) in runHistory(policy)" :key="run?.id ?? `empty-${i}`">
+                        <Tooltip v-if="run">
+                            <TooltipTrigger as-child>
+                                <RouterLink :to="{ name: 'job-detail', params: { id: run.id } }"
+                                    role="listitem"
+                                    data-testid="run-dot"
+                                    :data-status="run.status"
+                                    class="flex size-2.5 rounded-full transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                    :aria-label="`${statusLabel(run.status)} — ${formatDateTime(run.started_at ?? run.created_at)}`"
+                                    @click.stop
+                                    @keyup.enter.stop>
+                                    <StatusDot :status="jobStatus(run.status)" :pulse="run.status === 'running'"
+                                        decorative class="size-full" />
+                                </RouterLink>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                                {{ statusLabel(run.status) }} · {{ formatDateTime(run.started_at ?? run.created_at) }}
+                            </TooltipContent>
+                        </Tooltip>
+                        <span v-else role="listitem" :aria-label="t('policies.noRun')" data-testid="run-dot-empty"
+                            class="block size-2.5 rounded-full border border-dashed border-muted-foreground/40" />
                     </template>
-
-                    <!-- Empty state -->
-                    <template v-else-if="policies.length === 0">
-                        <TableRow>
-                            <TableCell colspan="7">
-                                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div class="p-4 rounded-full bg-muted">
-                                        <ShieldCheck class="w-10 h-10 text-muted-foreground" />
-                                    </div>
-                                    <div>
-                                        <p class="font-medium">{{ t('policies.empty') }}</p>
-                                        <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ t('policies.emptyDetail') }}
-                                        </p>
-                                    </div>
-                                    <Button v-if="authStore.isAdmin" size="sm" @click="openCreate">
-                                        <Plus class="w-4 h-4" />
-                                        {{ t('policies.newPolicy') }}
-                                    </Button>
+                </div>
+            </template>
+            <template #status="{ item: policy }">
+                <!-- Enabled is the normal state: only a disabled policy gets a badge -->
+                <StatusBadge v-if="!policy.enabled" status="idle" :label="t('common.disabled')" />
+            </template>
+            <!-- Every action changes or runs the policy: admins only -->
+            <template v-if="authStore.isAdmin" #actions="{ item: policy }">
+                <DropdownMenu>
+                    <DropdownMenuTrigger as-child>
+                        <Button variant="ghost" size="icon" class="w-8 h-8">
+                            <MoreHorizontal class="w-4 h-4" />
+                            <span class="sr-only">{{ t('policies.openActions') }}</span>
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <!-- The wrapper receives hover while the disabled item has pointer-events: none -->
+                        <Tooltip v-if="authStore.isAdmin" :disabled="policy.enabled">
+                            <TooltipTrigger as-child>
+                                <div>
+                                    <DropdownMenuItem
+                                        :disabled="!policy.enabled || triggeringId === policy.id"
+                                        @click="triggerPolicy(policy)">
+                                        <Play class="w-4 h-4 mr-2" />
+                                        {{ t('policies.runNow') }}
+                                    </DropdownMenuItem>
                                 </div>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Data rows -->
-                    <template v-else>
-                        <TableRow v-for="policy in policies" :key="policy.id"
-                            class="cursor-pointer hover:bg-muted/50"
-                            tabindex="0"
-                            role="link"
-                            :aria-label="t('policies.viewPolicy', { name: policy.name })"
-                            @click="router.push(`/policies/${policy.id}`)"
-                            @keyup.enter="router.push(`/policies/${policy.id}`)">
-                            <TableCell class="font-medium">{{ policy.name }}</TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                {{ policy.agent_name }}
-                            </TableCell>
-                            <TableCell>
-                                <span class="font-mono text-xs text-muted-foreground" :title="policy.schedule">
-                                    {{ scheduleLabel(policy.schedule) }}
-                                </span>
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap" data-testid="last-run">
-                                <TimeAgo :value="lastRunDate(policy)" :fallback="t('policies.never')" />
-                            </TableCell>
-                            <!-- Oldest to newest; each dot opens its job instead of the policy -->
-                            <TableCell>
-                                <div class="flex items-center gap-1.5" role="list" :aria-label="t('policies.recentRuns')">
-                                    <template v-for="(run, i) in runHistory(policy)" :key="run?.id ?? `empty-${i}`">
-                                        <Tooltip v-if="run">
-                                            <TooltipTrigger as-child>
-                                                <RouterLink :to="{ name: 'job-detail', params: { id: run.id } }"
-                                                    role="listitem"
-                                                    data-testid="run-dot"
-                                                    :data-status="run.status"
-                                                    class="flex size-2.5 rounded-full transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                                    :aria-label="`${statusLabel(run.status)} — ${formatDateTime(run.started_at ?? run.created_at)}`"
-                                                    @click.stop
-                                                    @keyup.enter.stop>
-                                                    <StatusDot :status="jobStatus(run.status)" :pulse="run.status === 'running'"
-                                                        decorative class="size-full" />
-                                                </RouterLink>
-                                            </TooltipTrigger>
-                                            <TooltipContent>
-                                                {{ statusLabel(run.status) }} · {{ formatDateTime(run.started_at ?? run.created_at) }}
-                                            </TooltipContent>
-                                        </Tooltip>
-                                        <span v-else role="listitem" :aria-label="t('policies.noRun')" data-testid="run-dot-empty"
-                                            class="block size-2.5 rounded-full border border-dashed border-muted-foreground/40" />
-                                    </template>
-                                </div>
-                            </TableCell>
-                            <TableCell>
-                                <!-- Enabled is the normal state: only a disabled policy gets a badge -->
-                                <StatusBadge v-if="!policy.enabled" status="idle" :label="t('common.disabled')" />
-                            </TableCell>
-
-                            <!-- Actions dropdown -->
-                            <TableCell @click.stop>
-                                <!-- Every action changes or runs the policy: admins only -->
-                                <DropdownMenu v-if="authStore.isAdmin">
-                                    <DropdownMenuTrigger as-child>
-                                        <Button variant="ghost" size="icon" class="w-8 h-8">
-                                            <MoreHorizontal class="w-4 h-4" />
-                                            <span class="sr-only">{{ t('policies.openActions') }}</span>
-                                        </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end">
-                                        <!-- The wrapper receives hover while the disabled item has pointer-events: none -->
-                                        <Tooltip v-if="authStore.isAdmin" :disabled="policy.enabled">
-                                            <TooltipTrigger as-child>
-                                                <div>
-                                                    <DropdownMenuItem
-                                                        :disabled="!policy.enabled || triggeringId === policy.id"
-                                                        @click="triggerPolicy(policy)">
-                                                        <Play class="w-4 h-4 mr-2" />
-                                                        {{ t('policies.runNow') }}
-                                                    </DropdownMenuItem>
-                                                </div>
-                                            </TooltipTrigger>
-                                            <TooltipContent side="left">{{ t('policies.enableToRun') }}</TooltipContent>
-                                        </Tooltip>
-                                        <DropdownMenuSeparator v-if="authStore.isAdmin" />
-                                        <DropdownMenuItem @click="openEditSheet(policy)">
-                                            <PencilLine class="w-4 h-4 mr-2" />
-                                            {{ t('common.edit') }}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem @click="openCloneSheet(policy)">
-                                            <Copy class="w-4 h-4 mr-2" />
-                                            {{ t('policies.duplicate') }}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator v-if="authStore.isAdmin" />
-                                        <DropdownMenuItem v-if="authStore.isAdmin"
-                                            class="text-destructive focus:text-destructive"
-                                            @click="openDeleteDialog(policy)">
-                                            <Trash2 class="w-4 h-4 mr-2" />
-                                            {{ t('common.delete') }}
-                                        </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-                </TableBody>
-            </Table>
-        </div>
+                            </TooltipTrigger>
+                            <TooltipContent side="left">{{ t('policies.enableToRun') }}</TooltipContent>
+                        </Tooltip>
+                        <DropdownMenuSeparator v-if="authStore.isAdmin" />
+                        <DropdownMenuItem @click="openEditSheet(policy)">
+                            <PencilLine class="w-4 h-4 mr-2" />
+                            {{ t('common.edit') }}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem @click="openCloneSheet(policy)">
+                            <Copy class="w-4 h-4 mr-2" />
+                            {{ t('policies.duplicate') }}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator v-if="authStore.isAdmin" />
+                        <DropdownMenuItem v-if="authStore.isAdmin"
+                            class="text-destructive focus:text-destructive"
+                            @click="openDeleteDialog(policy)">
+                            <Trash2 class="w-4 h-4 mr-2" />
+                            {{ t('common.delete') }}
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </template>
+            <template #empty>
+                <EmptyState :icon="ShieldCheck" :title="t('policies.empty')" :description="t('policies.emptyDetail')">
+                    <Button v-if="authStore.isAdmin" size="sm" @click="openCreate">
+                        <Plus class="w-4 h-4" />
+                        {{ t('policies.newPolicy') }}
+                    </Button>
+                </EmptyState>
+            </template>
+        </ResponsiveList>
 
         <!-- Pagination -->
         <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">

@@ -19,6 +19,7 @@ import { computed } from "vue"
 import { useRoute } from "vue-router"
 import { useI18n } from "vue-i18n"
 import { useAuthStore } from "@/stores/auth"
+import { pageTitleFor } from "@/composables/usePageTitle"
 
 type Crumb = {
     label: string
@@ -33,20 +34,23 @@ const auth = useAuthStore()
 
 
 const breadcrumbs = computed<Crumb[]>(() => {
-    return route.matched
-        .filter((r) => r.meta?.breadcrumb)
-        .map((r) => {
+    const crumbs = route.matched.filter((r) => r.meta?.breadcrumb)
+    // A detail page names its object ("nas-01"): the last crumb shows it.
+    const objectName = pageTitleFor(route.path)
+    return crumbs
+        .map((r, i) => {
             const raw = r.meta.breadcrumb as string | ((route: any) => string)
             const key = typeof raw === "function" ? raw(route) : raw
 
             return {
-                label: t(key),
+                label: i === crumbs.length - 1 && objectName ? objectName : t(key),
                 to: r.name
                     ? { name: r.name as string, params: route.params, query: route.query }
                     : { path: r.path, query: route.query },
             }
         })
 })
+import ConnectionBanner from './ConnectionBanner.vue'
 </script>
 
 <template>
@@ -65,7 +69,7 @@ const breadcrumbs = computed<Crumb[]>(() => {
                     <BreadcrumbList>
                         <template v-for="(c, i) in breadcrumbs" :key="i">
                             <BreadcrumbItem>
-                                <BreadcrumbPage v-if="i === breadcrumbs.length - 1">
+                                <BreadcrumbPage v-if="i === breadcrumbs.length - 1" class="max-w-[40vw] truncate sm:max-w-xs">
                                     {{ c.label }}
                                 </BreadcrumbPage>
 
@@ -85,6 +89,7 @@ const breadcrumbs = computed<Crumb[]>(() => {
                     <NotificationBell />
                 </div>
             </header>
+            <ConnectionBanner />
             <div id="main-content" class="flex-1 overflow-y-auto">
                 <!-- Keyed on the route params: the detail pages load their
                      object once, for the id they were created with, so going

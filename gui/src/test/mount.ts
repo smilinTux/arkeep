@@ -71,3 +71,10 @@ export async function submitForm(wrapper: VueWrapper, form: string | DOMWrapper<
   await (typeof form === 'string' ? wrapper.find(form) : form).trigger('submit')
   await settle()
 }
+
+// openMenu opens a dropdown menu from its trigger (found in wrapper by
+// selector), as a keyboard user would, and waits for its items to render.
+export async function openMenu(wrapper: VueWrapper, selector: string): Promise<void> {
+  await wrapper.get(selector).trigger('keydown', { key: 'Enter' })
+  await settle()
+}

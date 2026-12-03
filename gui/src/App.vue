@@ -3,6 +3,8 @@ import { watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { ConfigProvider } from 'reka-ui'
+import { pageTitleFor } from '@/composables/usePageTitle'
+import Toaster from '@/components/shared/Toaster.vue'
 
 const route = useRoute()
 const { t, locale } = useI18n()
@@ -13,9 +15,13 @@ watchEffect(() => {
     .map((r) => r.meta.breadcrumb as string | undefined)
     .filter(Boolean) as string[]
 
-  document.title = breadcrumbs.length > 0
-    ? `Arkeep | ${t(breadcrumbs[breadcrumbs.length - 1])}`
-    : 'Arkeep'
+  // A detail page names its object (usePageTitle): "Arkeep | nas-01".
+  const objectName = pageTitleFor(route.path)
+  document.title = objectName
+    ? `Arkeep | ${objectName}`
+    : breadcrumbs.length > 0
+      ? `Arkeep | ${t(breadcrumbs[breadcrumbs.length - 1])}`
+      : 'Arkeep'
 })
 </script>
 
@@ -24,5 +30,6 @@ watchEffect(() => {
        the UI language. -->
   <ConfigProvider :locale="locale">
     <RouterView />
+    <Toaster />
   </ConfigProvider>
 </template>

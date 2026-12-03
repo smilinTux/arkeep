@@ -35,6 +35,6 @@ const relative = computed(() => (locale.value, formatRelative(date.value, now.va
 
 <template>
     <time v-if="date" :datetime="date.toISOString()" :title="mode === 'relative' ? absolute : relative"
-        class="whitespace-nowrap" data-testid="time-ago">{{ mode === 'relative' ? relative : absolute }}</time>
+        :class="{ 'whitespace-nowrap': mode === 'relative' }" data-testid="time-ago">{{ mode === 'relative' ? relative : absolute }}</time>
     <span v-else>{{ fallback ?? EMPTY_VALUE }}</span>
 </template>

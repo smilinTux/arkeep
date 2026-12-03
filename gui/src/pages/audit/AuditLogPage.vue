@@ -2,14 +2,6 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
-import {
     Select,
     SelectContent,
     SelectItem,
@@ -20,14 +12,18 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
 import { ChevronLeft, ChevronRight, ScrollText } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, AuditLog } from '@/types'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import { EMPTY_VALUE } from '@/lib/format'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 // ---------------------------------------------------------------------------
 // State
@@ -35,6 +31,17 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 const entries = ref<AuditLog[]>([])
 const { t } = useI18n()
+
+// On a phone: who did it and what on top, then when and on what; the
+// address stays in the table.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'time', label: t('audit.colTimestamp'), headClass: 'w-40', class: 'text-sm text-muted-foreground whitespace-nowrap' },
+    { key: 'user', label: t('audit.colUser'), mobile: 'title', class: 'text-sm' },
+    { key: 'action', label: t('audit.colAction'), mobile: 'status', headClass: 'w-48' },
+    { key: 'resource', label: t('audit.colResource'), class: 'text-sm text-muted-foreground' },
+    { key: 'ip', label: t('audit.colIp'), from: 'lg', mobile: 'hidden', headClass: 'w-32', class: 'text-xs text-muted-foreground font-mono' },
+    { key: 'expand', mobile: 'status', headClass: 'w-10', class: 'text-right' },
+])
 const total = ref(0)
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -174,15 +181,11 @@ useLiveRefresh('audit', fetchEntries)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('audit.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('audit.subtitle') }}
-                </p>
-            </div>
-            <RefreshButton live :loading="loading" :refresh="fetchEntries" />
-        </div>
+        <PageHeader :title="t('audit.title')" :description="t('audit.subtitle')">
+            <template #extra>
+                <RefreshButton live :loading="loading" :refresh="fetchEntries" />
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">
@@ -213,97 +216,42 @@ useLiveRefresh('audit', fetchEntries)
             </span>
         </div>
 
-        <!-- Table -->
-        <div class="border rounded-md overflow-x-auto">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-                        <TableHead class="w-40">{{ t('audit.colTimestamp') }}</TableHead>
-                        <TableHead>{{ t('audit.colUser') }}</TableHead>
-                        <TableHead class="w-48">{{ t('audit.colAction') }}</TableHead>
-                        <TableHead>{{ t('audit.colResource') }}</TableHead>
-                        <TableHead class="w-32">{{ t('audit.colIp') }}</TableHead>
-                        <TableHead class="w-10"></TableHead>
-                    </TableRow>
-                </TableHeader>
-
-                <TableBody>
-                    <!-- Loading skeletons -->
-                    <template v-if="loading">
-                        <TableRow v-for="n in 8" :key="n">
-                            <TableCell v-for="col in 6" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Empty state -->
-                    <template v-else-if="filteredEntries.length === 0">
-                        <TableRow>
-                            <TableCell colspan="6">
-                                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div class="p-4 rounded-full bg-muted">
-                                        <ScrollText class="w-10 h-10 text-muted-foreground" />
-                                    </div>
-                                    <div>
-                                        <p class="font-medium">{{ t('audit.empty') }}</p>
-                                        <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ t('audit.emptyDetail') }}
-                                        </p>
-                                    </div>
-                                </div>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Data rows -->
-                    <template v-else>
-                        <template v-for="entry in filteredEntries" :key="entry.id">
-                            <TableRow
-                                :class="{ 'cursor-pointer hover:bg-muted/50': hasDetails(entry) }"
-                                @click="hasDetails(entry) && toggleExpand(entry.id)"
-                            >
-                                <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
-                                    <TimeAgo :value="entry.created_at" />
-                                </TableCell>
-                                <TableCell class="text-sm">
-                                    {{ entry.user_email }}
-                                    <span v-if="entry.api_token_name" class="block text-xs text-muted-foreground"
-                                        data-testid="audit-api-token">
-                                        {{ t('audit.viaToken', { name: entry.api_token_name }) }}
-                                    </span>
-                                </TableCell>
-                                <TableCell>
-                                    <Badge variant="outline" :class="actionBadgeClass(entry.action)">
-                                        {{ entry.action }}
-                                    </Badge>
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    <span v-if="entry.resource_type" class="font-medium text-foreground">{{ entry.resource_type }}</span>
-                                    <span v-if="entry.resource_id" class="ml-1 font-mono text-xs">{{ shortID(entry.resource_id) }}</span>
-                                    <span v-if="!entry.resource_type && !entry.resource_id">—</span>
-                                </TableCell>
-                                <TableCell class="text-xs text-muted-foreground font-mono">
-                                    {{ entry.ip_address || '—' }}
-                                </TableCell>
-                                <TableCell class="text-right">
-                                    <span v-if="hasDetails(entry)" class="text-xs text-muted-foreground select-none">
-                                        {{ expandedRow === entry.id ? '▲' : '▼' }}
-                                    </span>
-                                </TableCell>
-                            </TableRow>
-
-                            <!-- Expanded details row -->
-                            <TableRow v-if="expandedRow === entry.id" :key="entry.id + '-details'">
-                                <TableCell colspan="6" class="bg-muted/30 p-0">
-                                    <pre class="p-4 text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all">{{ prettyDetails(entry.details) }}</pre>
-                                </TableCell>
-                            </TableRow>
-                        </template>
-                    </template>
-                </TableBody>
-            </Table>
-        </div>
+        <ResponsiveList :items="filteredEntries" :columns="columns" :loading="loading" :skeleton-rows="8"
+            :label="t('audit.title')" :select="(entry) => toggleExpand(entry.id)" :selectable="hasDetails"
+            :expanded="(entry) => expandedRow === entry.id">
+            <template #time="{ item: entry }">
+                <TimeAgo :value="entry.created_at" />
+            </template>
+            <template #user="{ item: entry }">
+                {{ entry.user_email }}
+                <span v-if="entry.api_token_name" class="block text-xs text-muted-foreground"
+                    data-testid="audit-api-token">
+                    {{ t('audit.viaToken', { name: entry.api_token_name }) }}
+                </span>
+            </template>
+            <template #action="{ item: entry }">
+                <Badge variant="outline" :class="actionBadgeClass(entry.action)">
+                    {{ entry.action }}
+                </Badge>
+            </template>
+            <template #resource="{ item: entry }">
+                <span v-if="entry.resource_type" class="font-medium text-foreground">{{ entry.resource_type }}</span>
+                <span v-if="entry.resource_id" class="ml-1 font-mono text-xs">{{ shortID(entry.resource_id) }}</span>
+                <span v-if="!entry.resource_type && !entry.resource_id">{{ EMPTY_VALUE }}</span>
+            </template>
+            <template #ip="{ item: entry }">{{ entry.ip_address || EMPTY_VALUE }}</template>
+            <template #expand="{ item: entry }">
+                <span v-if="hasDetails(entry)" class="text-xs text-muted-foreground select-none" aria-hidden="true">
+                    {{ expandedRow === entry.id ? '▲' : '▼' }}
+                </span>
+            </template>
+            <template #detail="{ item: entry }">
+                <pre class="p-4 text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all">{{ prettyDetails(entry.details) }}</pre>
+            </template>
+            <template #empty>
+                <EmptyState :icon="ScrollText" :title="t('audit.empty')" :description="t('audit.emptyDetail')" />
+            </template>
+        </ResponsiveList>
 
         <!-- Pagination -->
         <div v-if="totalPages > 1" class="flex items-center justify-between">

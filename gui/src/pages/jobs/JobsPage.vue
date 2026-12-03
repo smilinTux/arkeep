@@ -3,14 +3,6 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter, useRoute, type LocationQuery } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
-import {
     Select,
     SelectContent,
     SelectItem,
@@ -20,20 +12,24 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { BriefcaseBusiness, FilterX } from '@lucide/vue'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import DateRangeFilter from '@/components/shared/DateRangeFilter.vue'
 import { dayRangeFromQuery, dayRangeToInstants, type DayRange } from '@/lib/dateRange'
 import { formatCount } from '@/lib/format'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
 import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
-import { formatDateTime, formatElapsed } from '@/lib/format'
+import { formatElapsed } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -79,6 +75,16 @@ const TYPES: JobType[] = ['backup', 'restore', 'retention', 'check', 'repair', '
 // ---------------------------------------------------------------------------
 
 const offset = computed(() => (page.value - 1) * pageSize)
+
+// On a phone: policy and status on top, then type, agent, start and duration.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'policy', label: t('jobs.colPolicy'), mobile: 'title', class: 'font-medium' },
+    { key: 'type', label: t('jobs.colType') },
+    { key: 'agent', label: t('jobs.colAgent'), class: 'text-muted-foreground' },
+    { key: 'status', label: t('jobs.colStatus'), mobile: 'status' },
+    { key: 'started', label: t('jobs.colStarted'), class: 'text-sm text-muted-foreground' },
+    { key: 'duration', label: t('jobs.colDuration'), class: 'text-sm text-muted-foreground font-mono' },
+])
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 
 const hasFilters = computed(() => statusFilter.value !== 'all' || typeFilter.value !== 'all'
@@ -284,17 +290,11 @@ useLiveRefresh('jobs', fetchJobs)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('jobs.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('jobs.subtitle') }}
-                </p>
-            </div>
-            <div class="flex items-center gap-2">
+        <PageHeader :title="t('jobs.title')" :description="t('jobs.subtitle')">
+            <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchJobs" />
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">
@@ -357,81 +357,33 @@ useLiveRefresh('jobs', fetchJobs)
             </div>
         </section>
 
-        <!-- Table -->
-        <div class="border rounded-md overflow-x-auto">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-                        <TableHead>{{ t('jobs.colPolicy') }}</TableHead>
-                        <TableHead>{{ t('jobs.colType') }}</TableHead>
-                        <TableHead>{{ t('jobs.colAgent') }}</TableHead>
-                        <TableHead>{{ t('jobs.colStatus') }}</TableHead>
-                        <TableHead>{{ t('jobs.colStarted') }}</TableHead>
-                        <TableHead>{{ t('jobs.colDuration') }}</TableHead>
-                    </TableRow>
-                </TableHeader>
-
-                <TableBody>
-                    <!-- Loading skeletons -->
-                    <template v-if="loading">
-                        <TableRow v-for="n in 5" :key="n">
-                            <TableCell v-for="col in 6" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Empty state -->
-                    <template v-else-if="jobs.length === 0">
-                        <TableRow>
-                            <TableCell colspan="6">
-                                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div class="p-4 rounded-full bg-muted">
-                                        <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
-                                    </div>
-                                    <div>
-                                        <p class="font-medium">{{ hasFilters ? t('jobFilters.noMatch') : t('jobs.empty') }}</p>
-                                        <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ hasFilters ? t('jobFilters.noMatchDetail') : t('jobs.emptyDetail') }}
-                                        </p>
-                                    </div>
-                                    <Button v-if="hasFilters" variant="outline" size="sm" @click="clearFilters">
-                                        <FilterX class="size-4" />
-                                        {{ t('jobFilters.clear') }}
-                                    </Button>
-                                </div>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Data rows -->
-                    <template v-else>
-                        <TableRow v-for="job in jobs" :key="job.id"
-                            class="cursor-pointer hover:bg-muted/50"
-                            tabindex="0"
-                            role="link"
-                            :aria-label="t('jobs.viewJob', { name: job.policy_name })"
-                            @click="router.push(`/jobs/${job.id}`)"
-                            @keyup.enter="router.push(`/jobs/${job.id}`)">
-                            <TableCell class="font-medium">{{ job.policy_name }}</TableCell>
-                            <TableCell>
-                                <Badge variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
-                            </TableCell>
-                            <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
-                            <TableCell>
-                                <StatusBadge v-bind="jobBadge(job.status)" />
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                {{ formatDateTime(job.started_at) }}
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground font-mono">
-                                {{ formatElapsed(job.started_at, job.ended_at) }}
-                            </TableCell>
-                        </TableRow>
-                    </template>
-                </TableBody>
-            </Table>
-        </div>
+        <ResponsiveList :items="jobs" :columns="columns" :loading="loading" :label="t('jobs.title')"
+            :to="(job) => `/jobs/${job.id}`" :row-label="(job) => t('jobs.viewJob', { name: job.policy_name })">
+            <!-- A maintenance job has no policy: its card is titled by its type -->
+            <template #policy="{ item: job, card }">{{ job.policy_name || (card ? jobTypeLabel(job.type) : '') }}</template>
+            <template #type="{ item: job, card }">
+                <Badge v-if="!card || job.policy_name" variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
+            </template>
+            <template #agent="{ item: job }">{{ job.agent_name }}</template>
+            <template #status="{ item: job }">
+                <StatusBadge v-bind="jobBadge(job.status)" />
+            </template>
+            <template #started="{ item: job }">
+                <TimeAgo :value="job.started_at" />
+            </template>
+            <template #duration="{ item: job }">
+                {{ formatElapsed(job.started_at, job.ended_at) }}
+            </template>
+            <template #empty>
+                <EmptyState :icon="BriefcaseBusiness" :title="hasFilters ? t('jobFilters.noMatch') : t('jobs.empty')"
+                    :description="hasFilters ? t('jobFilters.noMatchDetail') : t('jobs.emptyDetail')">
+                    <Button v-if="hasFilters" variant="outline" size="sm" @click="clearFilters">
+                        <FilterX class="size-4" />
+                        {{ t('jobFilters.clear') }}
+                    </Button>
+                </EmptyState>
+            </template>
+        </ResponsiveList>
 
         <!-- Pagination -->
         <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">

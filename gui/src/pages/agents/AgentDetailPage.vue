@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { VisXYContainer, VisArea, VisAxis } from '@unovis/vue'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
     AlertDialog,
@@ -17,7 +16,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import {
-    ArrowLeft,
     PencilLine,
     Trash2,
     KeyRound,
@@ -60,6 +58,11 @@ import {
 import { EMPTY_VALUE, formatRelative } from '@/lib/format'
 import { useNow } from '@/composables/useNow'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import { Skeleton } from '@/components/ui/skeleton'
+import type { PageAction } from '@/components/shared/pageActions'
+import { usePageTitle } from '@/composables/usePageTitle'
+import { toast } from '@/composables/useToast'
 
 defineOptions({ inheritAttrs: false })
 
@@ -98,6 +101,7 @@ const mergedAgent = computed(() => {
 interface JobListResponse { items: Job[]; total: number }
 
 const jobs = ref<Job[]>([])
+
 const jobsLoading = ref(true)
 
 // The open tab lives in the URL (?tab=system).
@@ -151,6 +155,19 @@ const crosshairColor = (_d: unknown, i: number) =>
 const editSheetOpen = ref(false)
 const deleteDialogOpen = ref(false)
 const resetIdentityDialogOpen = ref(false)
+
+usePageTitle(() => mergedAgent.value?.name)
+
+const headerActions = computed<PageAction[]>(() => {
+    const a = mergedAgent.value
+    if (!a || loading.value || !authStore.isAdmin) return []
+    return [
+        { key: 'rename', label: t('agentDetail.rename'), icon: PencilLine, onSelect: () => { editSheetOpen.value = true } },
+        { key: 'reset-identity', label: t('agentDetail.resetIdentity'), icon: KeyRound, kind: 'menu',
+            hidden: !a.identity_bound, onSelect: () => { resetIdentityDialogOpen.value = true } },
+        { key: 'delete', label: t('common.delete'), icon: Trash2, kind: 'destructive', onSelect: () => { deleteDialogOpen.value = true } },
+    ]
+})
 const resetIdentityLoading = ref(false)
 
 // ---------------------------------------------------------------------------
@@ -231,9 +248,10 @@ async function confirmResetIdentity() {
     resetIdentityLoading.value = true
     try {
         await api(`/api/v1/agents/${agentId}/reset-identity`, { method: 'POST' })
+        toast.success(t('toast.identityReset', { name: mergedAgent.value?.name ?? '' }))
         await fetchAgent()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('agentDetail.resetFailed'))
+        toast.error(e, t('agentDetail.resetFailed'))
     } finally {
         resetIdentityLoading.value = false
         resetIdentityDialogOpen.value = false
@@ -301,48 +319,18 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Back + Header -->
-        <div class="flex items-start justify-between gap-4">
-            <div class="flex items-center gap-3">
-                <Button variant="ghost" size="icon" :aria-label="t('agentDetail.backToAgents')" @click="router.push('/agents')">
-                    <ArrowLeft class="w-4 h-4" />
-                </Button>
-                <div>
-                    <div v-if="loading" class="flex flex-col gap-1.5">
-                        <Skeleton class="w-48 h-6" />
-                        <Skeleton class="w-32 h-4" />
-                    </div>
-                    <template v-else-if="mergedAgent">
-                        <div class="flex items-center gap-2.5">
-                            <h1 class="text-2xl font-semibold tracking-tight">{{ mergedAgent.name }}</h1>
-                            <StatusBadge v-bind="agentBadge(mergedAgent.status)" />
-                        </div>
-                        <p class="mt-0.5 text-sm font-mono text-muted-foreground">
-                            {{ mergedAgent.hostname || '—' }}
-                        </p>
-                    </template>
-                </div>
-            </div>
-
-            <!-- Actions -->
-            <div v-if="!loading && mergedAgent" class="flex items-center gap-2">
+        <PageHeader :title="mergedAgent?.name" :loading="loading" back="/agents"
+            :back-label="t('agentDetail.backToAgents')" :actions="headerActions">
+            <template v-if="mergedAgent" #status>
+                <StatusBadge v-bind="agentBadge(mergedAgent.status)" />
+            </template>
+            <template v-if="mergedAgent" #description>
+                <span class="font-mono">{{ mergedAgent.hostname || '—' }}</span>
+            </template>
+            <template v-if="!loading && mergedAgent" #extra>
                 <RefreshButton live :loading="loading" :refresh="refreshAll" />
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" @click="editSheetOpen = true">
-                    <PencilLine class="w-4 h-4 mr-1.5" />
-                    {{ t('agentDetail.rename') }}
-                </Button>
-                <Button v-if="authStore.isAdmin && mergedAgent.identity_bound" variant="outline" size="sm"
-                    @click="resetIdentityDialogOpen = true">
-                    <KeyRound class="w-4 h-4 mr-1.5" />
-                    {{ t('agentDetail.resetIdentity') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm"
-                    class="text-destructive hover:text-destructive border-destructive/30 hover:bg-destructive/5"
-                    @click="deleteDialogOpen = true">
-                    <Trash2 class="w-4 h-4 mr-1.5" />
-                    {{ t('common.delete') }}
-                </Button>
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

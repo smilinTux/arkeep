@@ -18,7 +18,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-    ArrowLeft,
     PencilLine,
     Trash2,
     Play,
@@ -37,9 +36,13 @@ import { Tabs, TabsContent } from '@/components/ui/tabs'
 import PageTabsList from '@/components/shared/PageTabsList.vue'
 import type { PageTab } from '@/lib/pageTabs'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import type { PageAction } from '@/components/shared/pageActions'
+import { usePageTitle } from '@/composables/usePageTitle'
+import { toast } from '@/composables/useToast'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import type { Destination, Job, ApiResponse, Snapshot, SyncDestinationResponse } from '@/types'
+import type { Destination, Job, ApiResponse, Snapshot, SyncDestinationResponse, TriggerResponse } from '@/types'
 import { formatDateTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { summariseSync } from '@/lib/syncSummary'
@@ -73,6 +76,29 @@ const destinationId = route.params.id as string
 const destination = ref<Destination | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
+
+usePageTitle(() => destination.value?.name)
+
+// Header actions: what runs on the repository first, then editing; starting
+// a new repository and deleting stay in the overflow menu.
+const headerActions = computed<PageAction[]>(() => {
+    const d = destination.value
+    const admin = authStore.isAdmin
+    if (!d || loading.value) return []
+    return [
+        { key: 'run-retention', label: t('destinationDetail.runRetentionNow'), icon: Play, busy: triggerLoading.value,
+            hidden: !admin || !d.retention_enabled || d.append_only, onSelect: triggerRetention },
+        { key: 'run-check', label: t('destinationDetail.runCheckNow'), icon: ShieldCheck, busy: checkLoading.value,
+            hidden: !admin || !d.retention_agent_id, onSelect: triggerCheck },
+        { key: 'sync-snapshots', label: t('destinationDetail.syncSnapshots'), icon: RefreshCcw, busy: syncLoading.value,
+            hidden: !admin, onSelect: syncSnapshots },
+        { key: 'edit', label: t('common.edit'), icon: PencilLine, hidden: !admin, onSelect: () => { editSheetOpen.value = true } },
+        { key: 'reset-repository', label: t('destinationDetail.newRepository'), icon: DatabaseBackup, kind: 'menu',
+            hidden: !admin || !d.repo_initialized_at, onSelect: () => { resetRepoDialogOpen.value = true } },
+        { key: 'delete', label: t('common.delete'), icon: Trash2, kind: 'destructive', hidden: !admin,
+            onSelect: () => { deleteDialogOpen.value = true } },
+    ]
+})
 
 // ---------------------------------------------------------------------------
 // State — jobs (retention runs + backups touching this destination)
@@ -108,7 +134,6 @@ const deleteLoading = ref(false)
 const triggerLoading = ref(false)
 const checkLoading = ref(false)
 const syncLoading = ref(false)
-const syncMessage = ref<string | null>(null)
 const resetRepoDialogOpen = ref(false)
 const resetRepoLoading = ref(false)
 const acknowledgeLoading = ref(false)
@@ -187,14 +212,19 @@ function refreshAll(options: FetchOptions = {}) {
 // Actions
 // ---------------------------------------------------------------------------
 
+// The follow-up link of a toast about a job just started.
+function viewJob(jobId: string) {
+    return { label: t('toast.viewJob'), to: { name: 'job-detail', params: { id: jobId } } }
+}
+
 async function triggerRetention() {
     triggerLoading.value = true
-    error.value = null
     try {
-        await api(`/api/v1/destinations/${destinationId}/trigger-retention`, { method: 'POST' })
+        const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/destinations/${destinationId}/trigger-retention`, { method: 'POST' })
+        toast.success(t('toast.retentionStarted', { name: destination.value?.name ?? '' }), { action: viewJob(res.data.job_id) })
         setTimeout(fetchJobs, 800)
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.triggerRetentionFailed'))
+        toast.error(e, t('destinationDetail.triggerRetentionFailed'))
     } finally {
         triggerLoading.value = false
     }
@@ -204,12 +234,12 @@ async function triggerRetention() {
 // even when scheduled checks are off: it only needs the maintenance agent.
 async function triggerCheck() {
     checkLoading.value = true
-    error.value = null
     try {
-        await api(`/api/v1/destinations/${destinationId}/trigger-check`, { method: 'POST' })
+        const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/destinations/${destinationId}/trigger-check`, { method: 'POST' })
+        toast.success(t('toast.checkStarted', { name: destination.value?.name ?? '' }), { action: viewJob(res.data.job_id) })
         setTimeout(fetchJobs, 800)
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.triggerCheckFailed'))
+        toast.error(e, t('destinationDetail.triggerCheckFailed'))
     } finally {
         checkLoading.value = false
     }
@@ -219,16 +249,13 @@ async function triggerCheck() {
 // Arkeep are reflected in the snapshot list (issue #288).
 async function syncSnapshots() {
     syncLoading.value = true
-    error.value = null
-    syncMessage.value = null
     try {
         const res = await api<ApiResponse<SyncDestinationResponse>>(
             `/api/v1/destinations/${destinationId}/sync`, { method: 'POST' })
-        syncMessage.value = summariseSync([res.data])
-        setTimeout(() => { syncMessage.value = null }, 6000)
+        toast.success(t('toast.snapshotsSynced'), { description: summariseSync([res.data]) })
         fetchDestination()
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.syncFailed'))
+        toast.error(e, t('destinationDetail.syncFailed'))
     } finally {
         syncLoading.value = false
     }
@@ -239,13 +266,13 @@ async function syncSnapshots() {
 // missing repository fails backups instead of being recreated empty.
 async function confirmResetRepository() {
     resetRepoLoading.value = true
-    error.value = null
     try {
         const res = await api<ApiResponse<Destination>>(
             `/api/v1/destinations/${destinationId}/reset-repository`, { method: 'POST' })
         destination.value = res.data
+        toast.success(t('toast.newRepository', { name: res.data.name }))
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.resetFailed'))
+        toast.error(e, t('destinationDetail.resetFailed'))
     } finally {
         resetRepoLoading.value = false
         resetRepoDialogOpen.value = false
@@ -254,21 +281,24 @@ async function confirmResetRepository() {
 
 // onPruneTriggered shows the prune job that "Run prune now" just started.
 function onPruneTriggered() {
-    error.value = null
     setTimeout(fetchJobs, 800)
+}
+
+// onTabError toasts an action of a tab that failed (a prune that could not start).
+function onTabError(message: string) {
+    toast({ title: message, variant: 'destructive' })
 }
 
 // acknowledgeExternalRemoval clears the alert on snapshots removed outside
 // Arkeep, which releases the retention sweeps held meanwhile.
 async function acknowledgeExternalRemoval() {
     acknowledgeLoading.value = true
-    error.value = null
     try {
         const res = await api<ApiResponse<Destination>>(
             `/api/v1/destinations/${destinationId}/external-removal/acknowledge`, { method: 'POST' })
         destination.value = res.data
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.acknowledgeFailed'))
+        toast.error(e, t('destinationDetail.acknowledgeFailed'))
     } finally {
         acknowledgeLoading.value = false
     }
@@ -278,9 +308,10 @@ async function confirmDelete() {
     deleteLoading.value = true
     try {
         await api(`/api/v1/destinations/${destinationId}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: destination.value?.name ?? '' }))
         router.push('/destinations')
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('destinationDetail.deleteFailed'))
+        toast.error(e, t('destinationDetail.deleteFailed'))
     } finally {
         deleteLoading.value = false
         deleteDialogOpen.value = false
@@ -351,97 +382,46 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
     <div class="flex flex-col gap-6 p-6">
 
         <!-- ── Header ─────────────────────────────────────────────────────── -->
-        <div class="flex items-start justify-between gap-4">
-            <div class="flex items-center gap-3">
-                <Button variant="ghost" size="icon" :aria-label="t('destinationDetail.backToDestinations')" @click="router.push('/destinations')">
-                    <ArrowLeft class="w-4 h-4" />
-                </Button>
-                <div>
-                    <div v-if="loading" class="flex flex-col gap-1.5">
-                        <Skeleton class="w-48 h-6" />
-                        <Skeleton class="w-32 h-4" />
-                    </div>
-                    <template v-else-if="destination">
-                        <div class="flex items-center gap-2.5 flex-wrap">
-                            <h1 class="text-2xl font-semibold tracking-tight">{{ destination.name }}</h1>
-                            <StatusBadge v-if="!destination.enabled" status="idle" :label="t('common.disabled')" />
-                            <Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
-                            <StatusBadge v-if="destination.maintenance" status="warning"
-                                :label="t('destinationDetail.inMaintenance')" />
-                            <Badge v-if="destination.locks.length" variant="outline">{{ lockLabel(destination.locks) }}</Badge>
-                            <StatusBadge v-if="destination.retention_needs_review" status="warning"
-                                :label="t('destinations.retentionNeedsReview')" />
-                            <StatusBadge v-if="destination.external_removal_at" status="failing"
-                                :label="t('destinationDetail.externalRemovalBadge')" />
-                        </div>
-                        <p class="mt-0.5 text-sm text-muted-foreground">
-                            <i18n-t keypath="destinationDetail.type" scope="global">
-                                <template #type><span class="font-medium text-foreground uppercase">{{ typeLabel(destination.type) }}</span></template>
-                            </i18n-t>
-                            <span v-if="destination.policy_count > 0">
-                                · {{ t('destinationDetail.usedBy', destination.policy_count, { named: { n: destination.policy_count } }) }}
-                            </span>
-                            <span v-if="destination.locks.length">
-                                · {{ t('destinationDetail.inUseSince', { since: formatDateTime(destination.locks[0].since) }) }}
-                                <template v-for="(lock, i) in destination.locks" :key="lock.job_id">
-                                    <template v-if="i > 0">{{ t('common.listSeparator') }}</template>
-                                    <RouterLink :to="{ name: 'job-detail', params: { id: lock.job_id } }"
-                                        class="underline underline-offset-4 hover:text-foreground">
-                                        {{ destination.locks.length === 1 ? t('destinationDetail.thisJob') : t('destinationDetail.jobNumber', { n: i + 1 }) }}
-                                    </RouterLink>
-                                </template>
-                                — {{ lockExplanation(destination.locks) }}
-                            </span>
-                        </p>
+        <PageHeader :title="destination?.name" :loading="loading" back="/destinations"
+            :back-label="t('destinationDetail.backToDestinations')" :actions="headerActions">
+            <template v-if="destination" #status>
+                <StatusBadge v-if="!destination.enabled" status="idle" :label="t('common.disabled')" />
+                <Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
+                <StatusBadge v-if="destination.maintenance" status="warning"
+                    :label="t('destinationDetail.inMaintenance')" />
+                <Badge v-if="destination.locks.length" variant="outline">{{ lockLabel(destination.locks) }}</Badge>
+                <StatusBadge v-if="destination.retention_needs_review" status="warning"
+                    :label="t('destinations.retentionNeedsReview')" />
+                <StatusBadge v-if="destination.external_removal_at" status="failing"
+                    :label="t('destinationDetail.externalRemovalBadge')" />
+            </template>
+            <template v-if="destination" #description>
+                <i18n-t keypath="destinationDetail.type" scope="global">
+                    <template #type><span class="font-medium text-foreground uppercase">{{ typeLabel(destination.type) }}</span></template>
+                </i18n-t>
+                <span v-if="destination.policy_count > 0">
+                    · {{ t('destinationDetail.usedBy', destination.policy_count, { named: { n: destination.policy_count } }) }}
+                </span>
+                <span v-if="destination.locks.length">
+                    · {{ t('destinationDetail.inUseSince', { since: formatDateTime(destination.locks[0].since) }) }}
+                    <template v-for="(lock, i) in destination.locks" :key="lock.job_id">
+                        <template v-if="i > 0">{{ t('common.listSeparator') }}</template>
+                        <RouterLink :to="{ name: 'job-detail', params: { id: lock.job_id } }"
+                            class="underline underline-offset-4 hover:text-foreground">
+                            {{ destination.locks.length === 1 ? t('destinationDetail.thisJob') : t('destinationDetail.jobNumber', { n: i + 1 }) }}
+                        </RouterLink>
                     </template>
-                </div>
-            </div>
-
-            <!-- Actions -->
-            <div v-if="!loading && destination" class="flex items-center gap-2">
+                    — {{ lockExplanation(destination.locks) }}
+                </span>
+            </template>
+            <template v-if="!loading && destination" #extra>
                 <RefreshButton live :loading="loading" :refresh="refreshAll" />
-                <Button v-if="authStore.isAdmin && destination.retention_enabled && !destination.append_only"
-                    variant="outline" size="sm" :disabled="triggerLoading" @click="triggerRetention">
-                    <Loader2 v-if="triggerLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <Play v-else class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.runRetentionNow') }}
-                </Button>
-                <Button v-if="authStore.isAdmin && destination.retention_agent_id"
-                    variant="outline" size="sm" :disabled="checkLoading" @click="triggerCheck">
-                    <Loader2 v-if="checkLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <ShieldCheck v-else class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.runCheckNow') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" :disabled="syncLoading"
-                    @click="syncSnapshots">
-                    <Loader2 v-if="syncLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <RefreshCcw v-else class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.syncSnapshots') }}
-                </Button>
-                <Button v-if="authStore.isAdmin && destination.repo_initialized_at" variant="outline" size="sm"
-                    data-testid="reset-repository" @click="resetRepoDialogOpen = true">
-                    <DatabaseBackup class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.newRepository') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" @click="editSheetOpen = true">
-                    <PencilLine class="w-4 h-4 mr-1.5" />
-                    {{ t('common.edit') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm"
-                    class="text-destructive hover:text-destructive border-destructive/30 hover:bg-destructive/5"
-                    @click="deleteDialogOpen = true">
-                    <Trash2 class="w-4 h-4 mr-1.5" />
-                    {{ t('common.delete') }}
-                </Button>
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>
-        </Alert>
-        <Alert v-if="syncMessage" variant="success">
-            <AlertDescription>{{ syncMessage }}</AlertDescription>
         </Alert>
 
         <!-- Snapshots removed outside Arkeep: retention is held until acknowledged,
@@ -485,7 +465,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             <TabsContent value="retention">
                 <DestinationRetentionTab :destination="destination" :running="triggerLoading"
                     @edit="editSheetOpen = true" @run="triggerRetention" @prune-triggered="onPruneTriggered"
-                    @error="error = $event" @changed="onRepairChanged" />
+                    @error="onTabError" @changed="onRepairChanged" />
             </TabsContent>
             <TabsContent value="integrity">
                 <DestinationIntegrityTab :destination="destination" :running="checkLoading"

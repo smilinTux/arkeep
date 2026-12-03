@@ -1,15 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,8 +21,8 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import EmptyState from '@/components/shared/EmptyState.vue'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
   Plus,
   MoreHorizontal,
@@ -48,7 +39,6 @@ import {
 import { EMPTY_VALUE, formatBytes, formatDateTime } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
-import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -58,6 +48,10 @@ import { useAuthStore } from '@/stores/auth'
 import type { Destination, ApiResponse } from '@/types'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import ImportSnapshotsDialog from '@/components/destinations/ImportSnapshotsDialog.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
+import { toast } from '@/composables/useToast'
 
 interface DestinationListResponse {
   items: Destination[]
@@ -68,7 +62,6 @@ interface DestinationListResponse {
 // State
 // ---------------------------------------------------------------------------
 
-const router = useRouter()
 const authStore = useAuthStore()
 const { t, te } = useI18n()
 
@@ -90,7 +83,18 @@ const needsReviewCount = computed(() => destinations.value.filter(d => d.retenti
 
 // Usage-column sort, applied server-side so ordering is global across pages
 // and kept in the URL. Cycles: none → desc → asc → none.
-const { sortKey, sortOrder, queryParams: sortParams, toggle: toggleSort } = useListSort('destinations', { keys: ['usage'] })
+const listSort = useListSort('destinations', { keys: ['usage'] })
+const sortParams = listSort.queryParams
+
+// On a phone: name (with its retention and check badges) and status on top,
+// then type, usage and age.
+const columns = computed<ListColumn[]>(() => [
+  { key: 'name', label: t('destinations.colName'), mobile: 'title', class: 'font-medium' },
+  { key: 'type', label: t('destinations.colType') },
+  { key: 'status', label: t('destinations.colStatus'), mobile: 'status' },
+  { key: 'usage', label: t('destinations.colUsage'), sort: 'usage', sortFirst: 'desc', class: 'text-sm tabular-nums' },
+  { key: 'created', label: t('destinations.colCreated'), from: 'lg', mobileLabel: true, class: 'text-sm text-muted-foreground' },
+])
 
 // Sheet
 const sheetOpen = ref(false)
@@ -214,6 +218,7 @@ async function confirmDelete() {
   deleteLoading.value = true
   try {
     await api(`/api/v1/destinations/${destinationToDelete.value.id}`, { method: 'DELETE' })
+    toast.success(t('toast.deleted', { name: destinationToDelete.value.name }))
     deleteDialogOpen.value = false
     destinationToDelete.value = null
     if (destinations.value.length === 1 && page.value > 1) {
@@ -221,7 +226,7 @@ async function confirmDelete() {
     }
     await fetchDestinations()
   } catch (e: any) {
-    error.value = apiErrorMessage(e, t('destinations.deleteFailed'))
+    toast.error(e, t('destinations.deleteFailed'))
   } finally {
     deleteLoading.value = false
   }
@@ -242,21 +247,12 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
   <div class="flex flex-col gap-6 p-6">
 
     <!-- Header -->
-    <div class="flex items-center justify-between">
-      <div>
-        <h1 class="text-2xl font-semibold tracking-tight">{{ t('destinations.title') }}</h1>
-        <p class="mt-1 text-sm text-muted-foreground">
-          {{ t('destinations.subtitle') }}
-        </p>
-      </div>
-      <div class="flex items-center gap-2">
-        <RefreshButton live :loading="loading" :refresh="fetchDestinations" />
-        <Button v-if="authStore.isAdmin" @click="openCreate">
-          <Plus class="w-4 h-4" />
-          {{ t('destinations.newDestination') }}
-        </Button>
-      </div>
-    </div>
+    <PageHeader :title="t('destinations.title')" :description="t('destinations.subtitle')"
+        :actions="[{ key: 'new-destination', label: t('destinations.newDestination'), icon: Plus, kind: 'primary', hidden: !authStore.isAdmin, onSelect: openCreate }]">
+        <template #extra>
+            <RefreshButton live :loading="loading" :refresh="fetchDestinations" />
+        </template>
+    </PageHeader>
 
     <!-- Error banner -->
     <Alert v-if="error" variant="destructive">
@@ -273,149 +269,99 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
       </AlertDescription>
     </Alert>
 
-    <!-- Table -->
-    <div class="border rounded-md">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{{ t('destinations.colName') }}</TableHead>
-            <TableHead>{{ t('destinations.colType') }}</TableHead>
-            <TableHead>{{ t('destinations.colStatus') }}</TableHead>
-            <SortableTableHead :label="t('destinations.colUsage')" :active="sortKey === 'usage'" :order="sortOrder"
-              @toggle="toggleSort('usage', 'desc')" />
-            <TableHead>{{ t('destinations.colCreated') }}</TableHead>
-            <TableHead class="w-13" />
-          </TableRow>
-        </TableHeader>
-
-        <TableBody>
-          <!-- Loading skeletons -->
-          <template v-if="loading">
-            <TableRow v-for="n in 5" :key="n">
-              <TableCell v-for="col in 6" :key="col">
-                <Skeleton class="w-full h-4" />
-              </TableCell>
-            </TableRow>
-          </template>
-
-          <!-- Empty state -->
-          <template v-else-if="destinations.length === 0">
-            <TableRow>
-              <TableCell colspan="6">
-                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                  <div class="p-4 rounded-full bg-muted">
-                    <HardDrive class="w-8 h-8 text-muted-foreground" />
-                  </div>
-                  <div>
-                    <p class="font-medium">{{ t('destinations.empty') }}</p>
-                    <p class="mt-1 text-sm text-muted-foreground">
-                      {{ t('destinations.emptyDetail') }}
-                    </p>
-                  </div>
-                  <Button v-if="authStore.isAdmin" size="sm" @click="openCreate">
-                    <Plus class="w-4 h-4" />
-                    {{ t('destinations.newDestination') }}
-                  </Button>
-                </div>
-              </TableCell>
-            </TableRow>
-          </template>
-
-          <!-- Data rows -->
-          <template v-else>
-            <TableRow v-for="dest in destinations" :key="dest.id"
-              class="cursor-pointer hover:bg-muted/50"
-              tabindex="0"
-              role="link"
-              :aria-label="t('destinations.viewDestination', { name: dest.name })"
-              @click="router.push(`/destinations/${dest.id}`)"
-              @keyup.enter="router.push(`/destinations/${dest.id}`)">
-              <TableCell class="font-medium">
-                <div class="flex items-center gap-2">
-                  {{ dest.name }}
-                  <Badge v-if="dest.has_repo_password" variant="outline" class="text-xs font-normal">
-                    {{ t('destinations.existingRepo') }}
-                  </Badge>
-                  <!-- Retention badges (issue #130) — priority: needs review
-                       > append-only > no retention configured. -->
-                  <StatusBadge v-if="dest.retention_needs_review" status="warning" class="font-normal"
-                    :label="t('destinations.retentionNeedsReview')" />
-                  <Badge v-else-if="dest.append_only" variant="outline" class="text-xs font-normal">
-                    {{ t('destinations.appendOnly') }}
-                  </Badge>
-                  <Badge v-else-if="!dest.retention_enabled" variant="secondary" class="text-xs font-normal">
-                    {{ t('destinations.noRetention') }}
-                  </Badge>
-                  <!-- Most recent integrity check failed (issue #307). -->
-                  <StatusBadge v-if="dest.last_check_status === 'failed'" status="failing" class="font-normal"
-                    :label="t('destinations.integrityCheckFailed')" />
-                </div>
-              </TableCell>
-              <TableCell>
-                <div class="flex items-center gap-2 text-sm text-muted-foreground">
-                  <component :is="typeIcon(dest.type)" class="w-4 h-4" />
-                  {{ typeLabel(dest.type) }}
-                </div>
-              </TableCell>
-              <TableCell>
-                <div class="flex items-center gap-2">
-                  <StatusBadge v-if="!dest.enabled" status="idle" :label="t('common.disabled')" />
-                  <!-- Destination locks: the jobs holding the repository; links
-                       to the oldest one (issues #290, #319). -->
-                  <RouterLink v-if="dest.locks.length" :to="{ name: 'job-detail', params: { id: dest.locks[0].job_id } }"
-                    :title="t('destinations.inUseSince', {
-                      since: formatDateTime(dest.locks[0].since),
-                      explanation: lockExplanation(dest.locks),
-                    })"
-                    @click.stop>
-                    <Badge variant="outline" class="text-xs font-normal">{{ lockLabel(dest.locks) }}</Badge>
-                  </RouterLink>
-                </div>
-              </TableCell>
-              <TableCell class="text-sm tabular-nums" :class="dest.repo_size_bytes > 0 ? '' : 'text-muted-foreground'">
-                {{ dest.repo_size_bytes ? formatBytes(dest.repo_size_bytes) : EMPTY_VALUE }}
-              </TableCell>
-              <TableCell class="text-sm text-muted-foreground">
-                <TimeAgo :value="dest.created_at" />
-              </TableCell>
-
-              <!-- Actions dropdown -->
-              <TableCell @click.stop>
-                <!-- Every action changes the destination: admins only -->
-                <DropdownMenu v-if="authStore.isAdmin">
-                  <DropdownMenuTrigger as-child>
-                    <Button variant="ghost" size="icon" class="w-8 h-8">
-                      <MoreHorizontal class="w-4 h-4" />
-                      <span class="sr-only">{{ t('destinations.openActions') }}</span>
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem @click="openEditSheet(dest)">
-                      <PencilLine class="w-4 h-4 mr-2" />
-                      {{ t('common.edit') }}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem @click="openCloneSheet(dest)">
-                      <Copy class="w-4 h-4 mr-2" />
-                      {{ t('policies.duplicate') }}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem @click="openImportDialog(dest)">
-                      <Archive class="w-4 h-4 mr-2" />
-                      {{ t('destinations.importSnapshots') }}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator v-if="authStore.isAdmin" />
-                    <DropdownMenuItem v-if="authStore.isAdmin" class="text-destructive focus:text-destructive"
-                      @click="openDeleteDialog(dest)">
-                      <Trash2 class="w-4 h-4 mr-2" />
-                      {{ t('common.delete') }}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </TableCell>
-            </TableRow>
-          </template>
-        </TableBody>
-      </Table>
-    </div>
+    <ResponsiveList :items="destinations" :columns="columns" :loading="loading" :sort="listSort"
+      :label="t('destinations.title')" :to="(dest) => `/destinations/${dest.id}`"
+      :row-label="(dest) => t('destinations.viewDestination', { name: dest.name })">
+      <template #name="{ item: dest }">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {{ dest.name }}
+          <Badge v-if="dest.has_repo_password" variant="outline" class="text-xs font-normal">
+            {{ t('destinations.existingRepo') }}
+          </Badge>
+          <!-- Retention badges (issue #130) — priority: needs review
+               > append-only > no retention configured. -->
+          <StatusBadge v-if="dest.retention_needs_review" status="warning" class="font-normal"
+            :label="t('destinations.retentionNeedsReview')" />
+          <Badge v-else-if="dest.append_only" variant="outline" class="text-xs font-normal">
+            {{ t('destinations.appendOnly') }}
+          </Badge>
+          <Badge v-else-if="!dest.retention_enabled" variant="secondary" class="text-xs font-normal">
+            {{ t('destinations.noRetention') }}
+          </Badge>
+          <!-- Most recent integrity check failed (issue #307). -->
+          <StatusBadge v-if="dest.last_check_status === 'failed'" status="failing" class="font-normal"
+            :label="t('destinations.integrityCheckFailed')" />
+        </div>
+      </template>
+      <template #type="{ item: dest }">
+        <div class="flex items-center gap-2 text-sm text-muted-foreground">
+          <component :is="typeIcon(dest.type)" class="w-4 h-4" />
+          {{ typeLabel(dest.type) }}
+        </div>
+      </template>
+      <template #status="{ item: dest }">
+        <div class="flex items-center gap-2">
+          <StatusBadge v-if="!dest.enabled" status="idle" :label="t('common.disabled')" />
+          <!-- Destination locks: the jobs holding the repository; links
+               to the oldest one (issues #290, #319). -->
+          <RouterLink v-if="dest.locks.length" :to="{ name: 'job-detail', params: { id: dest.locks[0].job_id } }"
+            :title="t('destinations.inUseSince', {
+              since: formatDateTime(dest.locks[0].since),
+              explanation: lockExplanation(dest.locks),
+            })"
+            @click.stop>
+            <Badge variant="outline" class="text-xs font-normal">{{ lockLabel(dest.locks) }}</Badge>
+          </RouterLink>
+        </div>
+      </template>
+      <template #usage="{ item: dest }">
+        <span :class="{ 'text-muted-foreground': !(dest.repo_size_bytes > 0) }">
+          {{ dest.repo_size_bytes ? formatBytes(dest.repo_size_bytes) : EMPTY_VALUE }}
+        </span>
+      </template>
+      <template #created="{ item: dest }">
+        <TimeAgo :value="dest.created_at" />
+      </template>
+      <!-- Every action changes the destination: admins only -->
+      <template v-if="authStore.isAdmin" #actions="{ item: dest }">
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button variant="ghost" size="icon" class="w-8 h-8">
+              <MoreHorizontal class="w-4 h-4" />
+              <span class="sr-only">{{ t('destinations.openActions') }}</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem @click="openEditSheet(dest)">
+              <PencilLine class="w-4 h-4 mr-2" />
+              {{ t('common.edit') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="openCloneSheet(dest)">
+              <Copy class="w-4 h-4 mr-2" />
+              {{ t('policies.duplicate') }}
+            </DropdownMenuItem>
+            <DropdownMenuItem @click="openImportDialog(dest)">
+              <Archive class="w-4 h-4 mr-2" />
+              {{ t('destinations.importSnapshots') }}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator v-if="authStore.isAdmin" />
+            <DropdownMenuItem v-if="authStore.isAdmin" class="text-destructive focus:text-destructive"
+              @click="openDeleteDialog(dest)">
+              <Trash2 class="w-4 h-4 mr-2" />
+              {{ t('common.delete') }}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </template>
+      <template #empty>
+        <EmptyState :icon="HardDrive" :title="t('destinations.empty')" :description="t('destinations.emptyDetail')">
+          <Button v-if="authStore.isAdmin" size="sm" @click="openCreate">
+            <Plus class="w-4 h-4" />
+            {{ t('destinations.newDestination') }}
+          </Button>
+        </EmptyState>
+      </template>
+    </ResponsiveList>
 
     <!-- Pagination -->
     <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">

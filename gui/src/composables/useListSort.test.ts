@@ -65,6 +65,18 @@ describe('useListSort', () => {
     expect(sort.queryParams.value).toBe('')
   })
 
+  it('sorts by a column in a given order, as the phone sort menu does', async () => {
+    const { sort, router } = await mountList()
+    sort.set('last_seen', 'asc')
+    await settle()
+    expect(router.currentRoute.value.query).toEqual({ sort: 'last_seen', order: 'asc' })
+    expect(JSON.parse(localStorage.getItem(listSortStorageKey('agents'))!)).toEqual({ key: 'last_seen', order: 'asc' })
+    // A column the list cannot sort by changes nothing.
+    sort.set('os', 'desc')
+    await settle()
+    expect(sort.sortKey.value).toBe('last_seen')
+  })
+
   it('puts the remembered sort in the URL, so a copied link shows the same order', async () => {
     localStorage.setItem(listSortStorageKey('agents'), JSON.stringify({ key: 'last_seen', order: 'desc' }))
     const { sort, router } = await mountList('/agents?page=2')

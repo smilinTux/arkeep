@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n'
-import { checkPercent, checkPhaseLabel, progressPercent } from './jobUtils'
+import { checkPercent, checkPhaseLabel, destinationNames, progressPercent, withDestinationNames } from './jobUtils'
 
 describe('progressPercent', () => {
     it('converts restic fraction to a percentage', () => {
@@ -57,5 +57,27 @@ describe('checkPercent', () => {
 
     it('caps at 100', () => {
         expect(checkPercent(50, 49)).toBe(100)
+    })
+})
+
+describe('withDestinationNames', () => {
+    const id = '3f2a9c1e-0b7d-4e21-9a55-6c1d2e3f4a5b'
+    const job = {
+        destinations: [{ destination_id: id, destination_name: 'usb-disk' }],
+        command_sources: [{ destination_id: 'd2', destination_name: 's3-archive' }],
+    } as Parameters<typeof destinationNames>[0]
+
+    it('names the destinations of a job in its log lines', () => {
+        const names = destinationNames(job)
+        expect(withDestinationNames(`backup to destination ${id} failed: exit status 1`, names))
+            .toBe('backup to destination usb-disk failed: exit status 1')
+        expect(withDestinationNames('removed 2 stale snapshot record(s) for destination d2', names))
+            .toBe('removed 2 stale snapshot record(s) for destination s3-archive')
+    })
+
+    it('leaves unknown IDs and other text as they are', () => {
+        expect(withDestinationNames('integrity check of destination x9 passed', destinationNames(job)))
+            .toBe('integrity check of destination x9 passed')
+        expect(withDestinationNames(`destination ${id}`, destinationNames(null))).toBe(`destination ${id}`)
     })
 })

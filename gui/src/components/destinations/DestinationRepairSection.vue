@@ -32,7 +32,7 @@ import {
     SelectValue,
 } from '@/components/ui/select'
 import { AlertTriangle, Loader2, Play, Wrench } from '@lucide/vue'
-import { api, apiErrorMessage } from '@/services/api'
+import { api } from '@/services/api'
 import type { ApiResponse, Destination, Job, RepairAction, RepairParams, RepairRequest, RepairResponse } from '@/types'
 import { jobBadge } from '@/lib/jobUtils'
 import { formatDateTime } from '@/lib/format'
@@ -48,13 +48,13 @@ import {
     repairFormSchema,
     type RepairForm,
 } from '@/lib/repair'
+import { toast } from '@/composables/useToast'
 
 const { t } = useI18n()
 
 const props = defineProps<{ destination: Destination }>()
 const emit = defineEmits<{ changed: [] }>()
 
-const error = ref<string | null>(null)
 const maintenanceLoading = ref(false)
 const submitting = ref(false)
 
@@ -135,15 +135,15 @@ function isTerminal(status: string): boolean {
 
 async function setMaintenance(enabled: boolean) {
     maintenanceLoading.value = true
-    error.value = null
     try {
         await api(`/api/v1/destinations/${props.destination.id}/maintenance`, {
             method: 'PUT',
             body: { enabled },
         })
+        toast.success(t(enabled ? 'toast.maintenanceStarted' : 'toast.maintenanceEnded', { name: props.destination.name }))
         emit('changed')
     } catch (e: unknown) {
-        error.value = apiErrorMessage(e, enabled ? t('repair.maintenance.startFailed') : t('repair.maintenance.endFailed'))
+        toast.error(e, enabled ? t('repair.maintenance.startFailed') : t('repair.maintenance.endFailed'))
     } finally {
         maintenanceLoading.value = false
     }
@@ -151,17 +151,19 @@ async function setMaintenance(enabled: boolean) {
 
 async function startRepair(request: RepairRequest, preview: string | null) {
     submitting.value = true
-    error.value = null
     try {
         const res = await api<ApiResponse<RepairResponse>>(`/api/v1/destinations/${props.destination.id}/repair`, {
             method: 'POST',
             body: request,
         })
         lastJob.value = { id: res.data.job_id, status: 'pending', preview }
+        toast.success(t('toast.repairStarted', { name: props.destination.name }), {
+            action: { label: t('toast.viewJob'), to: { name: 'job-detail', params: { id: res.data.job_id } } },
+        })
         followJob()
         emit('changed')
     } catch (e: unknown) {
-        error.value = apiErrorMessage(e, t('repair.startFailed'))
+        toast.error(e, t('repair.startFailed'))
     } finally {
         submitting.value = false
     }
@@ -236,10 +238,6 @@ function selectAction(value: unknown) {
             <StatusBadge v-if="maintenance" status="warning"
                 :label="maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering')" />
         </div>
-
-        <Alert v-if="error" variant="destructive">
-            <AlertDescription>{{ error }}</AlertDescription>
-        </Alert>
 
         <!-- Maintenance mode -->
         <div class="flex flex-col gap-2">

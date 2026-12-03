@@ -1,67 +1,55 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Bell, Hourglass, KeyRound, KeySquare, Mail, RefreshCcw, ScrollText } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+
+const sections = computed(() => [
+    { name: 'settings-oidc', label: t('nav.openidConnect'), icon: KeyRound },
+    { name: 'settings-smtp', label: t('nav.smtp'), icon: Mail },
+    { name: 'settings-notifications', label: t('nav.notifications'), icon: Bell },
+    { name: 'settings-logs', label: t('nav.logRetention'), icon: ScrollText },
+    { name: 'settings-jobs-queue', label: t('nav.jobQueue'), icon: Hourglass },
+    { name: 'settings-snapshot-sync', label: t('nav.snapshotSync'), icon: RefreshCcw },
+    { name: 'settings-api-tokens', label: t('nav.apiTokens'), icon: KeySquare },
+])
+
+// On phones the sections are a select above the content, which stays in view.
+const current = computed({
+    get: () => String(route.name ?? ''),
+    set: (name: string) => { router.push({ name }) },
+})
 </script>
 
 <template>
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div>
-            <h1 class="text-2xl font-semibold tracking-tight">{{ t('settings.title') }}</h1>
-            <p class="mt-1 text-sm text-muted-foreground">
-                {{ t('settings.subtitle') }}
-            </p>
-        </div>
+        <PageHeader :title="t('settings.title')" :description="t('settings.subtitle')" />
+
+        <label class="flex flex-col gap-1.5 md:hidden">
+            <span class="text-sm font-medium">{{ t('settings.section') }}</span>
+            <NativeSelect v-model="current" class="w-full" data-testid="settings-section">
+                <NativeSelectOption v-for="s in sections" :key="s.name" :value="s.name">{{ s.label }}</NativeSelectOption>
+            </NativeSelect>
+        </label>
 
         <div class="flex gap-8 min-h-0">
 
             <!-- Left nav -->
-            <aside class="w-52 shrink-0">
-                <nav class="flex flex-col gap-1">
-                    <RouterLink :to="{ name: 'settings-oidc' }"
+            <aside class="hidden w-52 shrink-0 md:block">
+                <nav class="flex flex-col gap-1" :aria-label="t('settings.title')">
+                    <RouterLink v-for="s in sections" :key="s.name" :to="{ name: s.name }"
                         class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                         active-class="bg-accent text-accent-foreground">
-                        <KeyRound class="size-4 shrink-0" />
-                        {{ t('nav.openidConnect') }}
-                    </RouterLink>
-                    <RouterLink :to="{ name: 'settings-smtp' }"
-                        class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                        active-class="bg-accent text-accent-foreground">
-                        <Mail class="size-4 shrink-0" />
-                        {{ t('nav.smtp') }}
-                    </RouterLink>
-                    <RouterLink :to="{ name: 'settings-notifications' }"
-                        class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                        active-class="bg-accent text-accent-foreground">
-                        <Bell class="size-4 shrink-0" />
-                        {{ t('nav.notifications') }}
-                    </RouterLink>
-                    <RouterLink :to="{ name: 'settings-logs' }"
-                        class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                        active-class="bg-accent text-accent-foreground">
-                        <ScrollText class="size-4 shrink-0" />
-                        {{ t('nav.logRetention') }}
-                    </RouterLink>
-                    <RouterLink :to="{ name: 'settings-jobs-queue' }"
-                        class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                        active-class="bg-accent text-accent-foreground">
-                        <Hourglass class="size-4 shrink-0" />
-                        {{ t('nav.jobQueue') }}
-                    </RouterLink>
-                    <RouterLink :to="{ name: 'settings-snapshot-sync' }"
-                        class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                        active-class="bg-accent text-accent-foreground">
-                        <RefreshCcw class="size-4 shrink-0" />
-                        {{ t('nav.snapshotSync') }}
-                    </RouterLink>
-                    <RouterLink :to="{ name: 'settings-api-tokens' }"
-                        class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-                        active-class="bg-accent text-accent-foreground">
-                        <KeySquare class="size-4 shrink-0" />
-                        {{ t('nav.apiTokens') }}
+                        <component :is="s.icon" class="size-4 shrink-0" />
+                        {{ s.label }}
                     </RouterLink>
                 </nav>
             </aside>

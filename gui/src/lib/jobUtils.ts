@@ -16,6 +16,7 @@ import {
 } from '@lucide/vue'
 import { i18n } from '@/i18n'
 import { jobStatus, type Status } from '@/lib/status'
+import type { Job } from '@/types'
 
 // ── Status helpers ────────────────────────────────────────────────────────────
 
@@ -83,4 +84,29 @@ export function checkPhaseLabel(phase: string): string {
 export function checkPercent(done: number, total: number): number {
     if (total <= 0) return 0
     return Math.min((done / total) * 100, 100)
+}
+
+// ── Destination names in job messages ─────────────────────────────────────────
+
+/**
+ * destinationNames maps the ID of every destination a job wrote to onto its
+ * name, from the job's destination and command source results.
+ */
+export function destinationNames(job: Pick<Job, 'destinations' | 'command_sources'> | null | undefined): Map<string, string> {
+    const names = new Map<string, string>()
+    for (const d of [...(job?.destinations ?? []), ...(job?.command_sources ?? [])]) {
+        if (d.destination_id && d.destination_name) names.set(d.destination_id, d.destination_name)
+    }
+    return names
+}
+
+/**
+ * withDestinationNames writes destination names in place of their IDs in a
+ * log line or an error from the agent ("backup to destination 3f2a... failed"
+ * becomes "backup to destination usb-disk failed"). IDs it does not know stay.
+ */
+export function withDestinationNames(message: string, names: Map<string, string>): string {
+    let out = message
+    for (const [id, name] of names) out = out.split(id).join(name)
+    return out
 }

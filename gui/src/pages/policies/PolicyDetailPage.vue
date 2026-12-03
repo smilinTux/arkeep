@@ -14,14 +14,11 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-    ArrowLeft,
     PencilLine,
     Trash2,
     Play,
-    Loader2,
     LayoutDashboard,
     Archive,
     Settings2,
@@ -36,12 +33,15 @@ import PolicySettingsTab from '@/components/policies/tabs/PolicySettingsTab.vue'
 import { POLICY_TABS } from '@/components/policies/tabs/tabs'
 import { useTabQuery } from '@/composables/useTabQuery'
 import type { PageTab } from '@/lib/pageTabs'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import type { PageAction } from '@/components/shared/pageActions'
+import { usePageTitle } from '@/composables/usePageTitle'
+import { toast } from '@/composables/useToast'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
-import type { Policy, Job, ApiResponse, Snapshot } from '@/types'
+import type { Policy, Job, ApiResponse, Snapshot, TriggerResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 
 defineOptions({ inheritAttrs: false })
@@ -63,6 +63,20 @@ const policyId = route.params.id as string
 const policy = ref<Policy | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
+
+usePageTitle(() => policy.value?.name)
+
+// Run now is the page's main action; deleting stays in the overflow menu.
+const headerActions = computed<PageAction[]>(() => {
+    const p = policy.value
+    if (!p || loading.value || !authStore.isAdmin) return []
+    return [
+        { key: 'run-now', label: t('policies.runNow'), icon: Play, kind: 'primary', busy: triggerLoading.value,
+            disabled: !p.enabled, disabledReason: t('policies.enableToRun'), onSelect: triggerPolicy },
+        { key: 'edit', label: t('common.edit'), icon: PencilLine, onSelect: () => { editSheetOpen.value = true } },
+        { key: 'delete', label: t('common.delete'), icon: Trash2, kind: 'destructive', onSelect: () => { deleteDialogOpen.value = true } },
+    ]
+})
 
 // ---------------------------------------------------------------------------
 // State — jobs
@@ -148,13 +162,15 @@ function refreshAll(options: FetchOptions = {}) {
 
 async function triggerPolicy() {
     triggerLoading.value = true
-    error.value = null
     try {
-        await api(`/api/v1/policies/${policyId}/trigger`, { method: 'POST' })
+        const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/policies/${policyId}/trigger`, { method: 'POST' })
+        toast.success(t('toast.backupStarted', { name: policy.value?.name ?? '' }), {
+            action: { label: t('toast.viewJob'), to: { name: 'job-detail', params: { id: res.data.job_id } } },
+        })
         // Refresh jobs after a short delay to pick up the new pending job
         setTimeout(fetchJobs, 800)
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policyDetail.triggerFailed'))
+        toast.error(e, t('policyDetail.triggerFailed'))
     } finally {
         triggerLoading.value = false
     }
@@ -164,9 +180,10 @@ async function confirmDelete() {
     deleteLoading.value = true
     try {
         await api(`/api/v1/policies/${policyId}`, { method: 'DELETE' })
+        toast.success(t('toast.deleted', { name: policy.value?.name ?? '' }))
         router.push('/policies')
     } catch (e: any) {
-        error.value = apiErrorMessage(e, t('policyDetail.deleteFailed'))
+        toast.error(e, t('policyDetail.deleteFailed'))
     } finally {
         deleteLoading.value = false
         deleteDialogOpen.value = false
@@ -213,59 +230,20 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
     <div class="flex flex-col gap-6 p-6">
 
         <!-- ── Header ─────────────────────────────────────────────────────── -->
-        <div class="flex items-start justify-between gap-4">
-            <div class="flex items-center gap-3">
-                <Button variant="ghost" size="icon" :aria-label="t('policyDetail.backToPolicies')" @click="router.push('/policies')">
-                    <ArrowLeft class="w-4 h-4" />
-                </Button>
-                <div>
-                    <div v-if="loading" class="flex flex-col gap-1.5">
-                        <Skeleton class="w-48 h-6" />
-                        <Skeleton class="w-32 h-4" />
-                    </div>
-                    <template v-else-if="policy">
-                        <div class="flex items-center gap-2.5">
-                            <h1 class="text-2xl font-semibold tracking-tight">{{ policy.name }}</h1>
-                            <StatusBadge v-if="!policy.enabled" status="idle" :label="t('common.disabled')" />
-                        </div>
-                        <p class="mt-0.5 text-sm text-muted-foreground">
-                            <i18n-t keypath="policyDetail.agent" scope="global">
-                                <template #name><span class="font-medium text-foreground">{{ policy.agent_name || '—' }}</span></template>
-                            </i18n-t>
-                        </p>
-                    </template>
-                </div>
-            </div>
-
-            <!-- Actions -->
-            <div v-if="!loading && policy" class="flex items-center gap-2">
+        <PageHeader :title="policy?.name" :loading="loading" back="/policies"
+            :back-label="t('policyDetail.backToPolicies')" :actions="headerActions">
+            <template v-if="policy" #status>
+                <StatusBadge v-if="!policy.enabled" status="idle" :label="t('common.disabled')" />
+            </template>
+            <template v-if="policy" #description>
+                <i18n-t keypath="policyDetail.agent" scope="global">
+                    <template #name><span class="font-medium text-foreground">{{ policy.agent_name || '—' }}</span></template>
+                </i18n-t>
+            </template>
+            <template v-if="!loading && policy" #extra>
                 <RefreshButton live :loading="loading" :refresh="refreshAll" />
-                <!-- The span receives hover while the disabled button has pointer-events: none -->
-                <Tooltip v-if="authStore.isAdmin" :disabled="policy.enabled">
-                    <TooltipTrigger as-child>
-                        <span :tabindex="policy.enabled ? undefined : 0">
-                            <Button variant="outline" size="sm" :disabled="!policy.enabled || triggerLoading"
-                                @click="triggerPolicy">
-                                <Loader2 v-if="triggerLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                                <Play v-else class="w-4 h-4 mr-1.5" />
-                                {{ t('policies.runNow') }}
-                            </Button>
-                        </span>
-                    </TooltipTrigger>
-                    <TooltipContent>{{ t('policies.enableToRun') }}</TooltipContent>
-                </Tooltip>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" @click="editSheetOpen = true">
-                    <PencilLine class="w-4 h-4 mr-1.5" />
-                    {{ t('common.edit') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm"
-                    class="text-destructive hover:text-destructive border-destructive/30 hover:bg-destructive/5"
-                    @click="deleteDialogOpen = true">
-                    <Trash2 class="w-4 h-4 mr-1.5" />
-                    {{ t('common.delete') }}
-                </Button>
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

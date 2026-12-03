@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiToken } from '@/types'
+import { toast } from '@/composables/useToast'
 
 const { t } = useI18n()
 
@@ -37,6 +38,7 @@ async function confirmRevoke(): Promise<void> {
     error.value = null
     try {
         await api(`${props.endpoint}/${props.token.id}`, { method: 'DELETE' })
+        toast.success(t('toast.tokenRevoked', { name: props.token.name }))
         emit('revoked')
     } catch (e) {
         error.value = apiErrorMessage(e, t('apiTokens.revokeFailed'))
