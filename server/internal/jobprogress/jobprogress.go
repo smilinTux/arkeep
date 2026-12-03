@@ -43,8 +43,22 @@ type Progress struct {
 	// Phase is the phase of an integrity check ("index", "packs",
 	// "structure", "data"); empty for a backup.
 	Phase string `json:"phase,omitempty"`
+	// UploadEstimate is the agent's estimate of the upload of a backup that
+	// runs with an upload limit, nil otherwise and for older agents.
+	UploadEstimate *UploadEstimate `json:"upload_estimate,omitempty"`
 	// UpdatedAt is when the server received the event.
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// UploadEstimate is how far the upload of a throttled backup is, as its agent
+// estimates it (restic reports the bytes it reads, not the bytes it uploads):
+// the bytes to upload so far, the part of them uploaded and the time the rest
+// needs at the upload limit. Every figure is an estimate.
+type UploadEstimate struct {
+	LimitBytesPerSecond uint64 `json:"limit_bytes_per_second"`
+	TotalBytes          uint64 `json:"total_bytes"`
+	BytesDone           uint64 `json:"bytes_done"`
+	SecondsRemaining    uint64 `json:"seconds_remaining"`
 }
 
 // Event is the payload of a websocket "job.progress" message.
@@ -70,6 +84,8 @@ type resticEvent struct {
 	Phase            string  `json:"phase"`
 	Done             uint64  `json:"done"`
 	Total            uint64  `json:"total"`
+
+	UploadEstimate *UploadEstimate `json:"upload_estimate"`
 }
 
 // Parse reads the progress in a job log message. ok is false for anything
@@ -95,6 +111,7 @@ func Parse(msg string) (p Progress, ok bool) {
 			TotalFiles:       ev.TotalFiles,
 			SecondsElapsed:   ev.SecondsElapsed,
 			SecondsRemaining: ev.SecondsRemaining,
+			UploadEstimate:   ev.UploadEstimate,
 		}, true
 	case "check_status":
 		p := Progress{Phase: ev.Phase}

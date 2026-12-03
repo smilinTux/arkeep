@@ -6,7 +6,8 @@
  * counts, time left and the files restic is reading, and the ones still to
  * come. Once restic has read everything it still uploads and saves the
  * snapshot without reporting progress: the row then says so, with a bar that
- * shows no share, instead of claiming 100%. An integrity check shows its phases as steps. Other jobs (retention,
+ * shows no share, instead of claiming 100%. With an upload limit the agent
+ * estimates the upload, and the row shows that estimate, labelled as one. An integrity check shows its phases as steps. Other jobs (retention,
  * repair, restore) report no progress, and say so.
  */
 import { computed } from 'vue'
@@ -17,7 +18,7 @@ import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { checkPercent, checkPhaseLabel, jobBadge, statusIcon } from '@/lib/jobUtils'
 import { jobStatus, type Status } from '@/lib/status'
-import { averageRate, backupStage, CHECK_PHASES, currentDestinationId, runningPercent, secondsLeft, splitPath, wholePercent } from '@/lib/jobProgress'
+import { averageRate, backupStage, CHECK_PHASES, currentDestinationId, finishingUpload, runningPercent, secondsLeft, splitPath, wholePercent } from '@/lib/jobProgress'
 import { formatBytes, formatCount, formatDuration, formatElapsed, formatRate } from '@/lib/format'
 import type { Job, JobDestination, JobProgress } from '@/types'
 
@@ -86,6 +87,8 @@ const rounded = computed(() => wholePercent(percent.value ?? 0))
 // everything is read.
 const rate = computed(() => finishing.value ? null : props.rate ?? (rowProgress.value ? averageRate(rowProgress.value) : null))
 const left = computed(() => (rowProgress.value ? secondsLeft(rowProgress.value, rate.value) : null))
+// The agent's estimate of a throttled upload, once everything is read.
+const upload = computed(() => (rowProgress.value ? finishingUpload(rowProgress.value) : null))
 const files = computed(() => props.currentFiles.slice(0, 2).map(splitPath))
 
 // Integrity check phases. restic reads pack data only when asked to, so the
@@ -172,6 +175,9 @@ const checkDone = computed(() => (props.checkCounts ? checkPercent(props.checkCo
                             <div v-if="rowState(d) === 'current' && rowProgress"
                                 class="flex items-baseline gap-3 tabular-nums">
                                 <span v-if="rate" class="text-xs text-muted-foreground">{{ formatRate(rate) }}</span>
+                                <span v-else-if="upload" class="text-xs text-muted-foreground" data-testid="job-progress-upload-rate">
+                                    {{ t('jobProgress.uploadRate', { rate: formatRate(upload.rate) }) }}
+                                </span>
                                 <span v-if="finishing" class="text-sm font-medium" data-testid="job-progress-stage">{{ t('jobProgress.finishing') }}</span>
                                 <span v-else class="text-lg font-semibold leading-none">{{ t('jobProgress.percent', { n: rounded }) }}</span>
                             </div>
@@ -200,6 +206,12 @@ const checkDone = computed(() => (props.checkCounts ? checkPercent(props.checkCo
                                         : t('jobProgress.ariaDestination', { name: d.destination_name, n: rounded })" />
                                 <p class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
                                     <span v-if="counting">{{ t('jobProgress.counting') }}</span>
+                                    <template v-else-if="finishing && upload">
+                                        <span data-testid="job-progress-upload">
+                                            {{ t('jobProgress.uploadEstimate', { done: formatBytes(upload.done), total: formatBytes(upload.total) }) }}
+                                        </span>
+                                        <span class="text-foreground">{{ t('jobProgress.timeLeftEstimate', { time: formatDuration(upload.secondsLeft) }) }}</span>
+                                    </template>
                                     <span v-else-if="finishing" data-testid="job-progress-finishing">
                                         {{ t('jobProgress.finishingDetail', { size: formatBytes(rowProgress.total_bytes) }) }}
                                     </span>

@@ -41,6 +41,7 @@ export function progressFromEvent(ev: ResticProgressEvent | CheckProgressEvent, 
         total_files: ev.total_files ?? 0,
         seconds_elapsed: ev.seconds_elapsed ?? 0,
         seconds_remaining: ev.seconds_remaining,
+        ...(ev.upload_estimate ? { upload_estimate: ev.upload_estimate } : {}),
         updated_at: now.toISOString(),
     }
 }
@@ -124,7 +125,8 @@ export function currentDestinationId(job: Pick<Job, 'destinations'>, progress?: 
  * - finishing: everything is read, but the job is not over. restic still
  *   uploads the data it read (slowly with an upload limit) and then saves the
  *   snapshot. It reports no progress for that, so neither a share done nor
- *   a time left can be given.
+ *   a time left can be given, except the agent's estimate of a throttled
+ *   upload (see finishingUpload).
  */
 export type BackupStage = 'counting' | 'reading' | 'finishing'
 
@@ -143,6 +145,27 @@ export function runningPercent(p: Pick<JobProgress, 'percent_done' | 'bytes_done
     if (backupStage(p) === 'finishing') return null
     const percent = Number.isFinite(p.percent_done) ? p.percent_done * 100 : 0
     return Math.min(Math.max(percent, 0), 99)
+}
+
+/**
+ * The upload still running in the finishing stage of a backup with an upload
+ * limit, as the agent estimates it: bytes uploaded of the bytes to upload,
+ * the rate (the limit) and the time left. null outside the finishing stage,
+ * without an estimate (no limit, older agent), and once the estimate has
+ * caught up: restic may still be uploading slower than the limit, or saving
+ * the snapshot, and nothing more can be said about it.
+ */
+export function finishingUpload(p: Pick<JobProgress, 'percent_done' | 'bytes_done' | 'total_bytes' | 'total_files' | 'upload_estimate'>):
+    { done: number; total: number; rate: number; secondsLeft: number } | null {
+    const est = p.upload_estimate
+    if (!est || backupStage(p) !== 'finishing') return null
+    if (!(est.total_bytes > 0) || !(est.limit_bytes_per_second > 0) || est.bytes_done >= est.total_bytes) return null
+    return {
+        done: Math.max(est.bytes_done, 0),
+        total: est.total_bytes,
+        rate: est.limit_bytes_per_second,
+        secondsLeft: Math.max(est.seconds_remaining, 1),
+    }
 }
 
 /**
