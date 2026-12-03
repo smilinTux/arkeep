@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -342,9 +343,8 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                   </Badge>
                   <!-- Retention badges (issue #130) — priority: needs review
                        > append-only > no retention configured. -->
-                  <Badge v-if="dest.retention_needs_review" variant="destructive" class="text-xs font-normal">
-                    {{ t('destinations.retentionNeedsReview') }}
-                  </Badge>
+                  <StatusBadge v-if="dest.retention_needs_review" status="warning" class="font-normal"
+                    :label="t('destinations.retentionNeedsReview')" />
                   <Badge v-else-if="dest.append_only" variant="outline" class="text-xs font-normal">
                     {{ t('destinations.appendOnly') }}
                   </Badge>
@@ -352,9 +352,8 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                     {{ t('destinations.noRetention') }}
                   </Badge>
                   <!-- Most recent integrity check failed (issue #307). -->
-                  <Badge v-if="dest.last_check_status === 'failed'" variant="destructive" class="text-xs font-normal">
-                    {{ t('destinations.integrityCheckFailed') }}
-                  </Badge>
+                  <StatusBadge v-if="dest.last_check_status === 'failed'" status="failing" class="font-normal"
+                    :label="t('destinations.integrityCheckFailed')" />
                 </div>
               </TableCell>
               <TableCell>
@@ -365,9 +364,7 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
               </TableCell>
               <TableCell>
                 <div class="flex items-center gap-2">
-                  <Badge :variant="dest.enabled ? 'default' : 'secondary'">
-                    {{ dest.enabled ? t('common.enabled') : t('common.disabled') }}
-                  </Badge>
+                  <StatusBadge v-if="!dest.enabled" status="idle" :label="t('common.disabled')" />
                   <!-- Destination locks: the jobs holding the repository; links
                        to the oldest one (issues #290, #319). -->
                   <RouterLink v-if="dest.locks.length" :to="{ name: 'job-detail', params: { id: dest.locks[0].job_id } }"

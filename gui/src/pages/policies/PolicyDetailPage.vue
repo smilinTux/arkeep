@@ -22,7 +22,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -41,7 +40,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import { statusLabel as jobStatusLabel } from '@/lib/jobUtils'
+import { jobBadge } from '@/lib/jobUtils'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import type { Policy, Job, ApiResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import { scheduleLabel } from '@/lib/cron'
@@ -191,15 +191,6 @@ function formatDate(date: string | null | undefined): string {
     return new Date(date).toLocaleString(locale.value)
 }
 
-function jobStatusVariant(status: string): 'default' | 'secondary' | 'outline' | 'destructive' {
-    switch (status) {
-        case 'succeeded': return 'default'
-        case 'running': return 'outline'
-        case 'failed': return 'destructive'
-        default: return 'secondary'
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -232,9 +223,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                     <template v-else-if="policy">
                         <div class="flex items-center gap-2.5">
                             <h1 class="text-2xl font-semibold tracking-tight">{{ policy.name }}</h1>
-                            <Badge :variant="policy.enabled ? 'default' : 'secondary'">
-                                {{ policy.enabled ? t('common.enabled') : t('common.disabled') }}
-                            </Badge>
+                            <StatusBadge v-if="!policy.enabled" status="idle" :label="t('common.disabled')" />
                         </div>
                         <p class="mt-0.5 text-sm text-muted-foreground">
                             <i18n-t keypath="policyDetail.agent" scope="global">
@@ -418,9 +407,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                             <TableRow v-for="job in jobs" :key="job.id" class="cursor-pointer"
                                 @click="router.push(`/jobs/${job.id}`)">
                                 <TableCell>
-                                    <Badge :variant="jobStatusVariant(job.status)">
-                                        {{ jobStatusLabel(job.status) }}
-                                    </Badge>
+                                    <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     {{ formatDate(job.started_at) }}

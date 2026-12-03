@@ -29,7 +29,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -47,7 +46,10 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Policy, PolicyRecentJob, ApiResponse, TriggerResponse } from '@/types'
-import { formatDate, statusDotClass, statusLabel } from '@/lib/jobUtils'
+import { formatDate, statusLabel } from '@/lib/jobUtils'
+import { jobStatus } from '@/lib/status'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
+import StatusDot from '@/components/shared/StatusDot.vue'
 import { scheduleLabel } from '@/lib/cron'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
@@ -347,11 +349,13 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                                     role="listitem"
                                                     data-testid="run-dot"
                                                     :data-status="run.status"
-                                                    class="block size-2.5 rounded-full transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                                    :class="[statusDotClass(run.status), { 'animate-pulse': run.status === 'running' }]"
+                                                    class="flex size-2.5 rounded-full transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                                                     :aria-label="`${statusLabel(run.status)} — ${formatDate(run.started_at ?? run.created_at)}`"
                                                     @click.stop
-                                                    @keyup.enter.stop />
+                                                    @keyup.enter.stop>
+                                                    <StatusDot :status="jobStatus(run.status)" :pulse="run.status === 'running'"
+                                                        decorative class="size-full" />
+                                                </RouterLink>
                                             </TooltipTrigger>
                                             <TooltipContent>
                                                 {{ statusLabel(run.status) }} · {{ formatDate(run.started_at ?? run.created_at) }}
@@ -363,9 +367,8 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                 </div>
                             </TableCell>
                             <TableCell>
-                                <Badge :variant="policy.enabled ? 'default' : 'secondary'">
-                                    {{ policy.enabled ? t('common.enabled') : t('common.disabled') }}
-                                </Badge>
+                                <!-- Enabled is the normal state: only a disabled policy gets a badge -->
+                                <StatusBadge v-if="!policy.enabled" status="idle" :label="t('common.disabled')" />
                             </TableCell>
 
                             <!-- Actions dropdown -->

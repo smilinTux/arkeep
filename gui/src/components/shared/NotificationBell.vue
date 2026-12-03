@@ -42,9 +42,9 @@ function typeIcon(type: string): IconComponent {
 }
 
 function typeIconClass(type: string): string {
-    if (type === 'job_success') return 'text-green-500 dark:text-green-400'
-    if (type === 'job_failure') return 'text-destructive'
-    if (type === 'agent_offline') return 'text-orange-500 dark:text-orange-400'
+    if (type === 'job_success') return 'text-status-healthy'
+    if (type === 'job_failure') return 'text-status-failing'
+    if (type === 'agent_offline') return 'text-status-warning'
     return 'text-muted-foreground'
 }
 

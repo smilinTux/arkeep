@@ -20,7 +20,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -35,7 +34,8 @@ import {
 import { AlertTriangle, Loader2, Play, Wrench } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, Job, RepairAction, RepairParams, RepairRequest, RepairResponse } from '@/types'
-import { formatDate, statusClass, statusLabel, statusVariant } from '@/lib/jobUtils'
+import { jobBadge, formatDate } from '@/lib/jobUtils'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import {
     actionInfo,
     buildRequest,
@@ -232,9 +232,8 @@ function selectAction(value: unknown) {
     <div class="border rounded-md p-4 flex flex-col gap-4" data-testid="repair-section">
         <div class="flex items-center justify-between gap-3">
             <h2 class="text-sm font-semibold">{{ t('repair.title') }}</h2>
-            <Badge v-if="maintenance" variant="outline" class="border-amber-500/40 text-amber-600 dark:text-amber-400">
-                {{ maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering') }}
-            </Badge>
+            <StatusBadge v-if="maintenance" status="warning"
+                :label="maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering')" />
         </div>
 
         <Alert v-if="error" variant="destructive">
@@ -361,9 +360,7 @@ function selectAction(value: unknown) {
 
             <div v-if="lastJob" class="flex items-center gap-2 text-sm" data-testid="repair-job">
                 <span class="text-xs text-muted-foreground">{{ lastJob.preview ? t('repair.preview') : t('repair.repairLabel') }}:</span>
-                <Badge :variant="statusVariant(lastJob.status)" :class="statusClass(lastJob.status)">
-                    {{ statusLabel(lastJob.status) }}
-                </Badge>
+                <StatusBadge v-bind="jobBadge(lastJob.status)" />
                 <RouterLink :to="{ name: 'job-detail', params: { id: lastJob.id } }"
                     class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
                     {{ isTerminal(lastJob.status) ? t('repair.viewOutput') : t('repair.followLive') }}

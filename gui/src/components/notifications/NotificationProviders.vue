@@ -5,7 +5,7 @@ import { useForm, useField } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
 import {
     Dialog,
@@ -313,9 +313,7 @@ async function confirmDelete() {
                     <div class="min-w-0">
                         <div class="flex items-center gap-2">
                             <span class="text-sm font-medium truncate">{{ p.name }}</span>
-                            <Badge :variant="p.enabled ? 'default' : 'secondary'">
-                                {{ p.enabled ? t('common.enabled') : t('common.disabled') }}
-                            </Badge>
+                            <StatusBadge v-if="!p.enabled" status="idle" :label="t('common.disabled')" />
                         </div>
                         <p class="text-xs text-muted-foreground truncate">
                             {{ providerTypeDef(p.type) ? t(providerTypeDef(p.type)!.labelKey) : p.type }}<template v-if="summary(p)"> · {{ summary(p)
@@ -443,7 +441,7 @@ async function confirmDelete() {
                         </Button>
                         <p class="text-xs text-muted-foreground">{{ t('notificationProviders.testNote') }}</p>
                         <p v-if="testResult" data-testid="provider-test-result" class="text-xs"
-                            :class="testResult.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'">
+                            :class="testResult.ok ? 'text-status-healthy' : 'text-destructive'">
                             {{ testResult.message }}
                         </p>
                     </div>
