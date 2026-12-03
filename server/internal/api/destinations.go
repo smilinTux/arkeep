@@ -112,6 +112,12 @@ type destinationResponse struct {
 	LastCheckAt        string `json:"last_check_at"`
 	LastCheckStatus    string `json:"last_check_status"`
 	LastCheckJobID     string `json:"last_check_job_id"`
+	// Mode "rolling": the next run reads part CheckRollingNext of
+	// CheckRollingParts. LastFullCoverageAt is when the pack data was last
+	// read in full without error, "" if never.
+	CheckRollingParts  int    `json:"check_rolling_parts"`
+	CheckRollingNext   int    `json:"check_rolling_next"`
+	LastFullCoverageAt string `json:"last_full_coverage_at"`
 	// PolicyCount is how many live policies write to this destination —
 	// backs the "already used by N other policies" notice in the policy
 	// editor's destination picker.
@@ -221,6 +227,8 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 		CheckSchedule:        d.CheckSchedule,
 		CheckMode:            d.CheckMode,
 		CheckSubsetPercent:   d.CheckSubsetPercent,
+		CheckRollingParts:    d.CheckRollingParts,
+		CheckRollingNext:     d.CheckRollingNext,
 		LastCheckStatus:      d.LastCheckStatus,
 		PolicyCount:          policyCount,
 		Locks:                make([]destinationLockResponse, 0, len(locks)),
@@ -230,6 +238,9 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 	}
 	if d.LastCheckJobID != nil {
 		resp.LastCheckJobID = d.LastCheckJobID.String()
+	}
+	if d.LastFullCoverageAt != nil {
+		resp.LastFullCoverageAt = d.LastFullCoverageAt.UTC().Format(time.RFC3339)
 	}
 	for _, l := range locks {
 		resp.Locks = append(resp.Locks, destinationLockResponse{
@@ -367,11 +378,13 @@ type createDestinationRequest struct {
 
 	// Integrity check — issue #307, all optional at creation. Omitting
 	// check_enabled turns the check on with defaultCheckSchedule, as the GUI
-	// form does; mode defaults to "subset" and the share to 5%.
+	// form does; mode defaults to "subset" and the share to 5%, the parts
+	// of mode "rolling" to 30.
 	CheckEnabled       *bool  `json:"check_enabled"`
 	CheckSchedule      string `json:"check_schedule"`
 	CheckMode          string `json:"check_mode"`
 	CheckSubsetPercent int    `json:"check_subset_percent"`
+	CheckRollingParts  int    `json:"check_rolling_parts"`
 }
 
 type createDestinationResponse struct {
@@ -432,7 +445,10 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if req.CheckSubsetPercent == 0 {
 		req.CheckSubsetPercent = defaultCheckSubsetPercent
 	}
-	if err := validateCheckSettings(req.CheckSchedule, req.CheckMode, req.CheckSubsetPercent); err != nil {
+	if req.CheckRollingParts == 0 {
+		req.CheckRollingParts = defaultCheckRollingParts
+	}
+	if err := validateCheckSettings(req.CheckSchedule, req.CheckMode, req.CheckSubsetPercent, req.CheckRollingParts); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
 	}
@@ -475,6 +491,8 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		CheckSchedule:      req.CheckSchedule,
 		CheckMode:          req.CheckMode,
 		CheckSubsetPercent: req.CheckSubsetPercent,
+		CheckRollingParts:  req.CheckRollingParts,
+		CheckRollingNext:   1,
 	}
 
 	ctx := r.Context()
@@ -610,6 +628,7 @@ type updateDestinationRequest struct {
 	CheckSchedule      *string `json:"check_schedule"`
 	CheckMode          *string `json:"check_mode"`
 	CheckSubsetPercent *int    `json:"check_subset_percent"`
+	CheckRollingParts  *int    `json:"check_rolling_parts"`
 }
 
 // Update handles PATCH /api/v1/destinations/{id}.
@@ -765,13 +784,22 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if req.CheckSchedule != nil {
 		dest.CheckSchedule = *req.CheckSchedule
 	}
+	// Switching to mode "rolling" or changing its number of parts starts a
+	// new cycle: parts of another partition say nothing about this one.
+	if (req.CheckMode != nil && *req.CheckMode != dest.CheckMode && *req.CheckMode == checkscheduler.ModeRolling) ||
+		(req.CheckRollingParts != nil && *req.CheckRollingParts != dest.CheckRollingParts) {
+		dest.CheckRollingNext = 1
+	}
 	if req.CheckMode != nil {
 		dest.CheckMode = *req.CheckMode
 	}
 	if req.CheckSubsetPercent != nil {
 		dest.CheckSubsetPercent = *req.CheckSubsetPercent
 	}
-	if err := validateCheckSettings(dest.CheckSchedule, dest.CheckMode, dest.CheckSubsetPercent); err != nil {
+	if req.CheckRollingParts != nil {
+		dest.CheckRollingParts = *req.CheckRollingParts
+	}
+	if err := validateCheckSettings(dest.CheckSchedule, dest.CheckMode, dest.CheckSubsetPercent, dest.CheckRollingParts); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
 	}
@@ -873,21 +901,29 @@ const defaultCheckSubsetPercent = 5
 // the GUI form's default.
 const defaultCheckSchedule = "0 3 * * 0"
 
+// defaultCheckRollingParts is how many runs a "rolling" integrity check
+// spreads one full read of the pack data over when the request does not say:
+// about a month with a daily check.
+const defaultCheckRollingParts = 30
+
 // validateCheckSettings validates a destination's integrity check settings.
 // An empty schedule is allowed: the check is then never run on its own.
-func validateCheckSettings(schedule, mode string, subsetPercent int) error {
+func validateCheckSettings(schedule, mode string, subsetPercent, rollingParts int) error {
 	if schedule != "" {
 		if err := validateSchedule(schedule); err != nil {
 			return err
 		}
 	}
 	switch mode {
-	case checkscheduler.ModeStructure, checkscheduler.ModeSubset, checkscheduler.ModeFull:
+	case checkscheduler.ModeStructure, checkscheduler.ModeSubset, checkscheduler.ModeFull, checkscheduler.ModeRolling:
 	default:
-		return errors.New("check_mode must be one of: structure, subset, full")
+		return errors.New("check_mode must be one of: structure, subset, full, rolling")
 	}
 	if subsetPercent < 1 || subsetPercent > 100 {
 		return errors.New("check_subset_percent must be between 1 and 100")
+	}
+	if rollingParts < checkscheduler.MinRollingParts || rollingParts > checkscheduler.MaxRollingParts {
+		return fmt.Errorf("check_rolling_parts must be between %d and %d", checkscheduler.MinRollingParts, checkscheduler.MaxRollingParts)
 	}
 	return nil
 }

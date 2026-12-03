@@ -91,6 +91,9 @@ func (f fakeDestinations) Delete(context.Context, uuid.UUID) error              
 func (f fakeDestinations) UpdateLastCheck(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error {
 	return f.err
 }
+func (f fakeDestinations) RecordCheckCoverage(context.Context, uuid.UUID, int, int, time.Time) error {
+	return f.err
+}
 func (f fakeDestinations) TryAcquireBusyAll(context.Context, []uuid.UUID, uuid.UUID, string) (bool, error) {
 	return f.done, f.err
 }
@@ -218,6 +221,7 @@ func TestDecorators(t *testing.T) {
 			{name: "ResetRepoInitialized", call: func() error { return destinations.ResetRepoInitialized(ctx, id) }, id: id.String()},
 			{name: "Delete", call: func() error { return destinations.Delete(ctx, id) }, id: id.String()},
 			{name: "UpdateLastCheck", call: func() error { return destinations.UpdateLastCheck(ctx, id, other, "succeeded", now) }, id: id.String()},
+			{name: "RecordCheckCoverage", call: func() error { return destinations.RecordCheckCoverage(ctx, id, 1, 2, now) }, id: id.String()},
 			{name: "TryAcquireBusyAll one", call: func() error { return ignore(destinations.TryAcquireBusyAll(ctx, []uuid.UUID{id}, other, "backup")) }, id: id.String(), reports: true},
 			{name: "TryAcquireBusyAll several", call: func() error {
 				return ignore(destinations.TryAcquireBusyAll(ctx, []uuid.UUID{id, other}, other, "backup"))

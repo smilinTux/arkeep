@@ -302,6 +302,15 @@ type DestinationRepository interface {
 	// UpdateLastCheck records the terminal status of a destination's most
 	// recent integrity check job.
 	UpdateLastCheck(ctx context.Context, destinationID, jobID uuid.UUID, status string, at time.Time) error
+	// RecordCheckCoverage records the pack data a successful integrity check
+	// read. parts == 0 is a full read: LastFullCoverageAt becomes at. Otherwise
+	// the check read part `part` of `parts` of a rolling check: the
+	// destination's next part advances (wrapping to 1 after the last), and
+	// the last part completes the cycle, which sets LastFullCoverageAt. Only
+	// a destination still in mode "rolling" with the same number of parts and
+	// still waiting for this part advances, so a check whose settings changed
+	// while it ran changes nothing.
+	RecordCheckCoverage(ctx context.Context, destinationID uuid.UUID, part, parts int, at time.Time) error
 
 	// Destination locks (issues #130, #319): the server-side gate on a
 	// destination's repository, instead of relying only on restic's own lock

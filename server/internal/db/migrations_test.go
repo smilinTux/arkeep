@@ -471,7 +471,7 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	jobs := map[string]*Job{}
 	for name, h := range holders {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit(destinationColumnsAfter48...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		j := &Job{AgentID: agent.ID, Type: h.jobType, Status: h.status}
@@ -692,7 +692,7 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	dests := map[string]*Destination{}
 	for _, name := range []string{"backed-up", "command", "sized", "snapshot", "failed", "new"} {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Create(d).Error; err != nil {
+		if err := gdb.Omit(destinationColumnsAfter48...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		dests[name] = d
@@ -860,7 +860,7 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-	if err := gdb.Create(dest).Error; err != nil {
+	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	snap := &Snapshot{DestinationID: dest.ID, SnapshotID: "abc", SizeBytes: 10, SnapshotAt: time.Now().UTC()}
@@ -877,6 +877,73 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 	if got.SnapshotSummary != (SnapshotSummary{}) || got.SizeBytes != 10 {
 		t.Errorf("existing snapshot after Up: summary %+v, size %d; want an unknown summary and the size kept", got.SnapshotSummary, got.SizeBytes)
+	}
+}
+
+// destinationColumnsAfter48 are the destination columns added after
+// migration 48, which tests that create a destination at an older version
+// leave out.
+var destinationColumnsAfter48 = []string{"check_rolling_parts", "check_rolling_next"}
+
+// TestSQLiteMigration_RollingCheck checks that 000056 leaves existing
+// destinations in their check mode with an unstarted 30-part cycle, and that
+// its down migration moves a rolling destination back to a mode older
+// versions know before removing the columns.
+func TestSQLiteMigration_RollingCheck(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/rolling.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000056: %v", err)
+	}
+	for _, c := range []string{"check_rolling_parts", "check_rolling_next", "last_full_coverage_at"} {
+		if gdb.Migrator().HasColumn(&Destination{}, c) {
+			t.Errorf("down migration kept destinations.%s", c)
+		}
+	}
+
+	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true, CheckMode: "full"}
+	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.CheckMode != "full" || got.CheckRollingParts != 30 || got.CheckRollingNext != 1 || got.LastFullCoverageAt != nil {
+		t.Errorf("existing destination after Up: mode %q, parts %d, next %d, coverage %v; want full, 30, 1, nil",
+			got.CheckMode, got.CheckRollingParts, got.CheckRollingNext, got.LastFullCoverageAt)
+	}
+
+	if err := gdb.Model(&Destination{}).Where("id = ?", dest.ID).Update("check_mode", "rolling").Error; err != nil {
+		t.Fatalf("switch to rolling: %v", err)
+	}
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000056 again: %v", err)
+	}
+	var mode string
+	if err := sqlDB.QueryRow("SELECT check_mode FROM destinations WHERE id = ?", dest.ID.String()).Scan(&mode); err != nil {
+		t.Fatalf("read check_mode: %v", err)
+	}
+	if mode != "subset" {
+		t.Errorf("check_mode after down = %q, want subset", mode)
 	}
 }
 
