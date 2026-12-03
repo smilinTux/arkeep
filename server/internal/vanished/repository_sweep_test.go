@@ -75,6 +75,53 @@ func TestRepositorySweepRemovalsAreArkeeps(t *testing.T) {
 	}
 }
 
+// TestRepositorySweepCoversBackupRecords checks the records of snapshots made
+// by Arkeep backups, which store their policy but no restic tags and no host,
+// against the filters of a repository-wide sweep. Only the repository-wide
+// row is swept, as for a policy detached from the destination.
+func TestRepositorySweepCoversBackupRecords(t *testing.T) {
+	prev := t0.Add(10 * time.Hour)
+	afterPrev := prev.Add(time.Hour)
+	label := retention.RepositorySweep{GroupBy: retention.GroupByHostPaths}.Label()
+	tests := []struct {
+		name      string
+		hosts     string
+		tags      func(e *env) string
+		wantAlert bool
+	}{
+		{name: "no filters"},
+		{name: "a host filter, the record has no host", hosts: `["web"]`},
+		{name: "its policy tag in the tag filter", tags: func(e *env) string { return `["` + e.tag + `"]` }},
+		{name: "another tag in the tag filter", tags: func(*env) string { return `["daily"]` }, wantAlert: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, func(d *db.Destination) {
+				d.RetentionScope = retention.ScopeRepository
+				d.RetentionGroupBy = retention.GroupByHostPaths
+				d.RetentionHosts = tt.hosts
+			})
+			if tt.tags != nil {
+				e.dest.RetentionTags = tt.tags(e)
+				if err := e.dests.Update(context.Background(), e.dest); err != nil {
+					t.Fatalf("update destination: %v", err)
+				}
+			}
+			e.backupSnapshot(t, "older", t0)
+			e.backupSnapshot(t, "newer", t0.Add(time.Hour))
+			e.reconcile(t, prev, "older", "newer") // the baseline
+			e.job(t, "retention", &afterPrev, label)
+
+			if n := e.reconcile(t, prev.Add(2*time.Hour), "newer"); n != 1 {
+				t.Fatalf("evicted = %d, want 1", n)
+			}
+			if got := len(e.notifier.vanished) > 0; got != tt.wantAlert {
+				t.Fatalf("alerted = %v, want %v", got, tt.wantAlert)
+			}
+		})
+	}
+}
+
 // TestPruneExplainsASizeDrop checks that a scheduled prune, which frees the
 // space of the snapshots a sweep forgot, explains a sharp size drop.
 func TestPruneExplainsASizeDrop(t *testing.T) {

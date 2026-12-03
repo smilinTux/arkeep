@@ -422,6 +422,10 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             <AlertTitle>{{ t('destinationDetail.externalRemovalTitle') }}</AlertTitle>
             <AlertDescription class="flex flex-col gap-3">
                 <p>{{ t('destinationDetail.externalRemovalBody', { at: formatDate(destination.external_removal_at) }) }}</p>
+                <!-- Only retention sweeps are held: say so where they run. -->
+                <p v-if="destination.retention_enabled && !destination.append_only" data-testid="external-removal-held">
+                    {{ t('destinationDetail.externalRemovalHeld') }}
+                </p>
                 <Button v-if="authStore.isAdmin" variant="outline" size="sm" class="self-start"
                     data-testid="acknowledge-external-removal" :disabled="acknowledgeLoading"
                     @click="acknowledgeExternalRemoval">
