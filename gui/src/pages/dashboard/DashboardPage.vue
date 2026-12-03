@@ -29,7 +29,10 @@ import {
     componentToString,
     type ChartConfig,
 } from '@/components/ui/chart'
-import { statusVariant, statusClass, statusLabel, statusIcon, formatDate, formatDuration, jobTypeLabel } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { formatBytes, formatElapsed, formatShortDate } from '@/lib/format'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -93,15 +96,10 @@ const sizeChartConfig = {
 // Chart helpers
 // ---------------------------------------------------------------------------
 
-// shortLabel converts "YYYY-MM-DD" → "DD/MM" for the x-axis.
-function shortLabel(iso: string): string {
-    const [, m, d] = iso.split('-')
-    return `${d}/${m}`
-}
 
 const jobsData = computed(() =>
     data.value?.job_activity.map(d => ({
-        date: shortLabel(d.date),
+        date: formatShortDate(d.date),
         succeeded: d.succeeded,
         failed: d.failed,
     })) ?? []
@@ -119,7 +117,7 @@ const sizeUnit = computed(() => {
 
 const sizeData = computed(() =>
     data.value?.size_activity.map(d => ({
-        date: shortLabel(d.date),
+        date: formatShortDate(d.date),
         size: parseFloat((d.size_bytes / sizeUnit.value.divisor).toFixed(2)),
     })) ?? []
 )
@@ -153,13 +151,7 @@ const sizeTooltip = componentToString(sizeChartConfig, ChartTooltipContent, {
 // Table helpers — imported from @/lib/jobUtils
 // ---------------------------------------------------------------------------
 
-function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B'
-    const k = 1024
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = Math.floor(Math.log(bytes) / Math.log(k))
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
-}
+
 
 // ---------------------------------------------------------------------------
 // Data fetching — dashboard aggregates + last 5 jobs in parallel
@@ -291,12 +283,12 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                     <template v-else>
                         <p class="text-3xl font-bold tracking-tight">{{ data?.jobs_today_total }}</p>
                         <p class="mt-1 flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
-                            <span class="inline-flex items-center gap-1 text-green-600 dark:text-green-400 font-medium">
+                            <span class="inline-flex items-center gap-1 text-status-healthy font-medium">
                                 <CheckCircle class="w-3 h-3 shrink-0" />
                                 {{ t('dashboard.succeeded', { n: data?.jobs_today_succeeded }) }}
                             </span>
                             <span class="inline-flex items-center gap-1 font-medium"
-                                :class="(data?.jobs_today_failed ?? 0) > 0 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'">
+                                :class="(data?.jobs_today_failed ?? 0) > 0 ? 'text-status-failing' : 'text-muted-foreground'">
                                 <XCircle class="w-3 h-3 shrink-0" />
                                 {{ t('dashboard.failed', { n: data?.jobs_today_failed }) }}
                             </span>
@@ -445,17 +437,13 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                                 </TableCell>
                                 <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                                 <TableCell>
-                                    <Badge :variant="statusVariant(job.status)" class="gap-1" :class="statusClass(job.status)">
-                                        <component :is="statusIcon(job.status)" class="w-3 h-3"
-                                            :class="{ 'animate-spin': job.status === 'running' }" />
-                                        {{ statusLabel(job.status) }}
-                                    </Badge>
+                                    <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.started_at) }}
+                                    <TimeAgo :value="job.started_at" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground font-mono">
-                                    {{ formatDuration(job.started_at, job.ended_at) }}
+                                    {{ formatElapsed(job.started_at, job.ended_at) }}
                                 </TableCell>
                             </TableRow>
                         </template>

@@ -3,8 +3,10 @@ import { flushPromises } from '@vue/test-utils'
 import { mountPage } from '@/test/mount'
 import JobsPage from './JobsPage.vue'
 
-const { api, live } = vi.hoisted(() => ({
+const { api, list, live } = vi.hoisted(() => ({
   api: vi.fn(),
+  // list answers the job list requests; the counts and names have their own.
+  list: vi.fn(),
   live: { refresh: null as null | ((o: { quiet?: boolean }) => unknown) },
 }))
 vi.mock('@/services/api', () => ({
@@ -29,20 +31,27 @@ function jobsResponse(name: string) {
 
 describe('JobsPage', () => {
   beforeEach(() => {
-    api.mockReset()
+    list.mockReset()
+    api.mockReset().mockImplementation((url: string) => {
+      if (url.startsWith('/api/v1/jobs/counts')) {
+        return Promise.resolve({ data: { status: { succeeded: 110, failed: 3, running: 1 }, type: { backup: 112, check: 2 } } })
+      }
+      if (url.startsWith('/api/v1/jobs?')) return list(url)
+      return Promise.resolve({ data: { name: `name of ${url.split('/').pop()}` } })
+    })
     live.refresh = null
   })
 
   it('ignores a live refresh that answers after the page the user moved to', async () => {
-    api.mockResolvedValueOnce(jobsResponse('page-1'))
+    list.mockResolvedValueOnce(jobsResponse('page-1'))
     const { wrapper } = await mountPage(JobsPage, { path: '/jobs' })
     expect(wrapper.text()).toContain('page-1')
 
     // A live refresh of page 1 is still running when the user moves to page 2.
     let answerLive!: (v: unknown) => void
-    api.mockReturnValueOnce(new Promise((resolve) => { answerLive = resolve }))
+    list.mockReturnValueOnce(new Promise((resolve) => { answerLive = resolve }))
     void live.refresh!({ quiet: true })
-    api.mockResolvedValueOnce(jobsResponse('page-2'))
+    list.mockResolvedValueOnce(jobsResponse('page-2'))
     await wrapper.findAll('button').find((b) => b.text() === 'Next')!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('page-2')
@@ -54,13 +63,13 @@ describe('JobsPage', () => {
   })
 
   it('keeps an earlier answer when a later request fails', async () => {
-    api.mockResolvedValueOnce(jobsResponse('first'))
+    list.mockResolvedValueOnce(jobsResponse('first'))
     const { wrapper } = await mountPage(JobsPage, { path: '/jobs' })
 
     let answerFirst!: (v: unknown) => void
-    api.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve }))
+    list.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve }))
     void live.refresh!({ quiet: true })
-    api.mockRejectedValueOnce(new Error('down'))
+    list.mockRejectedValueOnce(new Error('down'))
     void live.refresh!({ quiet: true })
     await flushPromises()
     answerFirst(jobsResponse('second'))
@@ -68,5 +77,80 @@ describe('JobsPage', () => {
 
     expect(wrapper.text()).toContain('second')
     expect(wrapper.text()).not.toContain('Failed to load jobs.')
+  })
+
+  describe('filters', () => {
+    // sent returns the query of the last request to path.
+    function sent(path: string): URLSearchParams {
+      const call = api.mock.calls.map(([url]) => url as string).filter((u) => u.startsWith(path + '?')).at(-1)!
+      return new URLSearchParams(call.slice(call.indexOf('?') + 1))
+    }
+
+    it('reads every filter from the URL and sends it with the list and the counts', async () => {
+      list.mockResolvedValue(jobsResponse('one'))
+      const { wrapper } = await mountPage(JobsPage, {
+        path: '/jobs?status=failed&type=backup&agent_id=a1&policy_id=p1&destination_id=d1&from=2026-03-01&to=2026-03-10',
+      })
+
+      for (const path of ['/api/v1/jobs', '/api/v1/jobs/counts']) {
+        const q = sent(path)
+        expect(Object.fromEntries(['status', 'type', 'agent_id', 'policy_id', 'destination_id'].map((k) => [k, q.get(k)])))
+          .toEqual({ status: 'failed', type: 'backup', agent_id: 'a1', policy_id: 'p1', destination_id: 'd1' })
+        expect(new Date(q.get('from')!).getTime()).toBe(new Date(2026, 2, 1).getTime())
+        expect(new Date(q.get('to')!).getTime()).toBe(new Date(2026, 2, 11).getTime())
+      }
+      expect(wrapper.find('[data-testid="date-range-trigger"]').text()).toContain('Mar')
+      expect(api).toHaveBeenCalledWith('/api/v1/agents/a1')
+      expect(api).toHaveBeenCalledWith('/api/v1/policies/p1')
+      expect(api).toHaveBeenCalledWith('/api/v1/destinations/d1')
+    })
+
+    it('shows the count of each status and offers only the statuses some job has', async () => {
+      list.mockResolvedValue(jobsResponse('one'))
+      const { wrapper } = await mountPage(JobsPage, { path: '/jobs' })
+
+      expect(wrapper.find('[data-testid="status-filter-all"]').text()).toBe('All 114')
+      expect(wrapper.find('[data-testid="status-filter-failed"]').text()).toBe('Failed 3')
+      expect(wrapper.find('[data-testid="status-filter-cancelled"]').exists()).toBe(false)
+    })
+
+    it('filters by a status, back to page 1, and keeps it in the URL', async () => {
+      list.mockResolvedValue(jobsResponse('one'))
+      const { wrapper, router } = await mountPage(JobsPage, { path: '/jobs?page=2' })
+
+      await wrapper.find('[data-testid="status-filter-failed"]').trigger('click')
+      await flushPromises()
+
+      expect(sent('/api/v1/jobs').get('status')).toBe('failed')
+      expect(sent('/api/v1/jobs').get('offset')).toBe('0')
+      expect(router.currentRoute.value.query).toEqual({ status: 'failed' })
+      expect(wrapper.find('[data-testid="status-filter-failed"]').attributes('aria-pressed')).toBe('true')
+    })
+
+    it('clears every filter at once', async () => {
+      list.mockResolvedValue({ data: { items: [], total: 0 } })
+      const { wrapper, router } = await mountPage(JobsPage, { path: '/jobs?status=failed&from=2026-03-01&to=2026-03-10' })
+      expect(wrapper.text()).toContain('No jobs match these filters')
+
+      await wrapper.find('[data-testid="clear-filters"]').trigger('click')
+      await flushPromises()
+
+      expect(router.currentRoute.value.query).toEqual({})
+      expect(sent('/api/v1/jobs').has('from')).toBe(false)
+      expect(wrapper.find('[data-testid="clear-filters"]').exists()).toBe(false)
+    })
+
+    it('takes the filters of a link followed while the page is open', async () => {
+      list.mockResolvedValue(jobsResponse('one'))
+      const { wrapper, router } = await mountPage(JobsPage, { path: '/jobs' })
+
+      await router.replace('/jobs?type=check&agent_id=a2')
+      await flushPromises()
+
+      expect(sent('/api/v1/jobs').get('type')).toBe('check')
+      expect(sent('/api/v1/jobs').get('agent_id')).toBe('a2')
+      expect(api).toHaveBeenCalledWith('/api/v1/agents/a2')
+      expect(wrapper.find('[data-testid="clear-filters"]').exists()).toBe(true)
+    })
   })
 })

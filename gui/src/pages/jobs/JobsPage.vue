@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { useRouter, useRoute, type LocationQuery } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
     Table,
@@ -21,13 +21,19 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { BriefcaseBusiness } from '@lucide/vue'
+import { BriefcaseBusiness, FilterX } from '@lucide/vue'
+import { AsyncCombobox } from '@/components/ui/async-combobox'
+import DateRangeFilter from '@/components/shared/DateRangeFilter.vue'
+import { dayRangeFromQuery, dayRangeToInstants, type DayRange } from '@/lib/dateRange'
+import { formatCount } from '@/lib/format'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { statusVariant, statusClass, statusLabel, statusIcon, jobTypeLabel, formatDate, formatDuration } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { formatDateTime, formatElapsed } from '@/lib/format'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -54,13 +60,19 @@ const error = ref<string | null>(null)
 const pageSize = 50
 
 // Initialise filters and page from the URL query string so that state is
-// preserved when the user navigates back from a job detail page.
+// preserved when the user navigates back from a job detail page, and a
+// filtered list can be linked to.
 const statusFilter = ref<JobStatus | 'all'>((route.query.status as JobStatus | 'all') || 'all')
 const typeFilter = ref<JobType | 'all'>((route.query.type as JobType | 'all') || 'all')
 const policyIdFilter = ref<string>((route.query.policy_id as string) || '')
 const agentIdFilter = ref<string>((route.query.agent_id as string) || '')
 const destinationIdFilter = ref<string>((route.query.destination_id as string) || '')
+const dateRange = ref<DayRange | null>(dayRangeFromQuery(route.query.from, route.query.to))
 const page = ref(Number(route.query.page) || 1)
+
+// The statuses and types offered, in the order they are shown.
+const STATUSES: JobStatus[] = ['running', 'pending', 'waiting', 'succeeded', 'failed', 'interrupted', 'cancelled']
+const TYPES: JobType[] = ['backup', 'restore', 'retention', 'check', 'repair', 'prune']
 
 // ---------------------------------------------------------------------------
 // Computed
@@ -69,23 +81,129 @@ const page = ref(Number(route.query.page) || 1)
 const offset = computed(() => (page.value - 1) * pageSize)
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 
-// ---------------------------------------------------------------------------
-// Helpers — imported from @/lib/jobUtils
-// ---------------------------------------------------------------------------
+const hasFilters = computed(() => statusFilter.value !== 'all' || typeFilter.value !== 'all'
+    || !!policyIdFilter.value || !!agentIdFilter.value || !!destinationIdFilter.value || !!dateRange.value)
+
+function clearFilters() {
+    statusFilter.value = 'all'
+    typeFilter.value = 'all'
+    policyIdFilter.value = ''
+    agentIdFilter.value = ''
+    destinationIdFilter.value = ''
+    dateRange.value = null
+}
 
 // ---------------------------------------------------------------------------
 // URL sync — keep query string in sync with filter/page state
 // ---------------------------------------------------------------------------
 
-function syncUrl() {
+// urlQuery returns the query string of the filters and page.
+function urlQuery(): Record<string, string> {
     const query: Record<string, string> = {}
     if (statusFilter.value !== 'all') query.status = statusFilter.value
     if (typeFilter.value !== 'all') query.type = typeFilter.value
     if (policyIdFilter.value) query.policy_id = policyIdFilter.value
     if (agentIdFilter.value) query.agent_id = agentIdFilter.value
     if (destinationIdFilter.value) query.destination_id = destinationIdFilter.value
+    if (dateRange.value) {
+        query.from = dateRange.value.from
+        query.to = dateRange.value.to
+    }
     if (page.value > 1) query.page = String(page.value)
-    router.replace({ query })
+    return query
+}
+
+function syncUrl() {
+    router.replace({ query: urlQuery() })
+}
+
+// readQuery sets the filters and page from a query string.
+function readQuery(q: LocationQuery) {
+    statusFilter.value = (q.status as JobStatus | 'all') || 'all'
+    typeFilter.value = (q.type as JobType | 'all') || 'all'
+    policyIdFilter.value = (q.policy_id as string) || ''
+    agentIdFilter.value = (q.agent_id as string) || ''
+    destinationIdFilter.value = (q.destination_id as string) || ''
+    dateRange.value = dayRangeFromQuery(q.from, q.to)
+    page.value = Number(q.page) || 1
+}
+
+function filterKey(): string {
+    return JSON.stringify([statusFilter.value, typeFilter.value, policyIdFilter.value, agentIdFilter.value,
+        destinationIdFilter.value, dateRange.value])
+}
+
+// filterParams returns the API parameters of the filters. The counts take
+// the same ones: the server leaves out a facet's own filter when counting it.
+function filterParams(): URLSearchParams {
+    const params = new URLSearchParams()
+    if (statusFilter.value !== 'all') params.set('status', statusFilter.value)
+    if (typeFilter.value !== 'all') params.set('type', typeFilter.value)
+    if (policyIdFilter.value) params.set('policy_id', policyIdFilter.value)
+    if (agentIdFilter.value) params.set('agent_id', agentIdFilter.value)
+    if (destinationIdFilter.value) params.set('destination_id', destinationIdFilter.value)
+    if (dateRange.value) {
+        const { from, to } = dayRangeToInstants(dateRange.value)
+        params.set('from', from)
+        params.set('to', to)
+    }
+    return params
+}
+
+// ---------------------------------------------------------------------------
+// Counts: how many jobs each status and type would list with the other
+// filters kept. They only label the filters, so a failure leaves them out.
+// ---------------------------------------------------------------------------
+
+interface JobCounts {
+    status: Partial<Record<JobStatus, number>>
+    type: Partial<Record<JobType, number>>
+}
+
+const counts = ref<JobCounts | null>(null)
+const beginCountsRequest = requestOrder()
+
+async function fetchCounts() {
+    const request = beginCountsRequest()
+    try {
+        const res = await api<ApiResponse<JobCounts>>(`/api/v1/jobs/counts?${filterParams()}`)
+        if (request.show()) counts.value = res.data
+    } catch {
+        if (!request.stale) counts.value = null
+    }
+}
+
+const allCount = computed(() => counts.value
+    ? Object.values(counts.value.status).reduce((sum, n) => sum + (n ?? 0), 0)
+    : null)
+
+// A status is offered when some job has it, or when it is the one picked.
+const shownStatuses = computed(() => STATUSES.filter((s) =>
+    !counts.value || (counts.value.status[s] ?? 0) > 0 || statusFilter.value === s))
+
+function statusCount(s: JobStatus): number | null {
+    return counts.value ? counts.value.status[s] ?? 0 : null
+}
+
+function typeCount(s: JobType): number | null {
+    return counts.value ? counts.value.type[s] ?? 0 : null
+}
+
+// ---------------------------------------------------------------------------
+// Names of the agent, policy and destination picked in the URL, so their
+// pickers show a name rather than an empty field.
+// ---------------------------------------------------------------------------
+
+const labels = ref({ agent: '', policy: '', destination: '' })
+
+async function loadLabel(kind: keyof typeof labels.value, id: string) {
+    if (!id) return
+    try {
+        const res = await api<ApiResponse<{ name: string }>>(`/api/v1/${kind === 'policy' ? 'policies' : `${kind}s`}/${id}`)
+        labels.value = { ...labels.value, [kind]: res.data.name }
+    } catch {
+        // The picker shows its placeholder; the filter still applies.
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -103,13 +221,11 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
         error.value = null
     }
     syncUrl()
+    void fetchCounts()
     try {
-        const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset.value) })
-        if (statusFilter.value !== 'all') params.set('status', statusFilter.value)
-        if (typeFilter.value !== 'all') params.set('type', typeFilter.value)
-        if (policyIdFilter.value) params.set('policy_id', policyIdFilter.value)
-        if (agentIdFilter.value) params.set('agent_id', agentIdFilter.value)
-        if (destinationIdFilter.value) params.set('destination_id', destinationIdFilter.value)
+        const params = filterParams()
+        params.set('limit', String(pageSize))
+        params.set('offset', String(offset.value))
         const res = await api<ApiResponse<JobListResponse>>(`/api/v1/jobs?${params}`)
         if (!request.show()) return
         jobs.value = res.data.items
@@ -124,9 +240,23 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
 }
 
 // Re-fetch when filters change; reset to page 1.
-watch([statusFilter, typeFilter], () => {
-    page.value = 1
+// A link to another filtered list while this page is open (the same route,
+// so the page is not mounted again) sets the filters it carries.
+let pageFromLink: number | null = null
+watch([statusFilter, typeFilter, policyIdFilter, agentIdFilter, destinationIdFilter, dateRange], () => {
+    page.value = pageFromLink ?? 1
+    pageFromLink = null
     fetchJobs()
+})
+
+watch(() => route.query, (q) => {
+    const wanted = new URLSearchParams(q as Record<string, string>).toString()
+    if (wanted === new URLSearchParams(urlQuery()).toString()) return
+    const before = filterKey()
+    readQuery(q)
+    loadLabels()
+    if (filterKey() === before) fetchJobs()
+    else pageFromLink = page.value
 })
 
 async function goToPage(p: number) {
@@ -135,7 +265,16 @@ async function goToPage(p: number) {
     await fetchJobs()
 }
 
-onMounted(fetchJobs)
+function loadLabels() {
+    void loadLabel('agent', agentIdFilter.value)
+    void loadLabel('policy', policyIdFilter.value)
+    void loadLabel('destination', destinationIdFilter.value)
+}
+
+onMounted(() => {
+    void fetchJobs()
+    loadLabels()
+})
 
 // Refresh in place when a job is created or changes on the server.
 useLiveRefresh('jobs', fetchJobs)
@@ -162,44 +301,61 @@ useLiveRefresh('jobs', fetchJobs)
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
 
-        <!-- Filter bar -->
-        <div class="flex items-center gap-3">
-            <Select v-model="statusFilter">
-                <SelectTrigger class="w-40">
-                    <SelectValue :placeholder="t('jobs.allStatuses')" />
-                </SelectTrigger>
-                <SelectContent>
-                    <SelectItem value="all">{{ t('jobs.allStatuses') }}</SelectItem>
-                    <SelectItem value="pending">{{ t('status.pending') }}</SelectItem>
-                    <SelectItem value="waiting">{{ t('status.waiting') }}</SelectItem>
-                    <SelectItem value="running">{{ t('status.running') }}</SelectItem>
-                    <SelectItem value="succeeded">{{ t('status.succeeded') }}</SelectItem>
-                    <SelectItem value="failed">{{ t('status.failed') }}</SelectItem>
-                    <SelectItem value="cancelled">{{ t('status.cancelled') }}</SelectItem>
-                    <SelectItem value="interrupted">{{ t('status.interrupted') }}</SelectItem>
-                </SelectContent>
-            </Select>
+        <!-- Filters: status chips with counts, then the other filters -->
+        <section class="flex flex-col gap-3" :aria-label="t('jobFilters.label')">
+            <div role="group" :aria-label="t('jobs.colStatus')"
+                class="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <button v-for="s in (['all', ...shownStatuses] as const)" :key="s" type="button"
+                    :data-testid="`status-filter-${s}`" :aria-pressed="statusFilter === s"
+                    class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    :class="statusFilter === s
+                        ? 'border-primary/40 bg-primary/10 font-medium text-primary-text'
+                        : 'bg-card text-muted-foreground hover:bg-muted hover:text-foreground'"
+                    @click="statusFilter = s">
+                    {{ s === 'all' ? t('jobFilters.all') : t(`status.${s}`) }}
+                    <span v-if="(s === 'all' ? allCount : statusCount(s)) !== null"
+                        class="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">
+                        {{ formatCount((s === 'all' ? allCount : statusCount(s)) ?? 0) }}
+                    </span>
+                </button>
+            </div>
 
-            <Select v-model="typeFilter">
-                <SelectTrigger class="w-40">
-                    <SelectValue :placeholder="t('jobs.allTypes')" />
-                </SelectTrigger>
-                <SelectContent>
-<SelectItem value="all">{{ t('jobs.allTypes') }}</SelectItem>
-                    <SelectItem value="backup">{{ t('jobType.backup') }}</SelectItem>
-                    <SelectItem value="restore">{{ t('jobType.restore') }}</SelectItem>
-                    <SelectItem value="retention">{{ t('jobType.retention') }}</SelectItem>
-                    <SelectItem value="check">{{ t('jobType.check') }}</SelectItem>
-                    <SelectItem value="repair">{{ t('jobType.repair') }}</SelectItem>
-                    <SelectItem value="prune">{{ t('jobType.prune') }}</SelectItem>
-                </SelectContent>
-            </Select>
+            <div class="grid grid-cols-2 gap-2 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto] lg:items-center">
+                <Select v-model="typeFilter">
+                    <SelectTrigger class="w-full" :aria-label="t('jobs.colType')" data-testid="type-filter">
+                        <SelectValue :placeholder="t('jobs.allTypes')" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="all">{{ t('jobs.allTypes') }}</SelectItem>
+                        <SelectItem v-for="ty in TYPES" :key="ty" :value="ty">
+                            {{ t(`jobType.${ty}`) }}
+                            <span v-if="typeCount(ty) !== null" class="tabular-nums text-muted-foreground">{{ formatCount(typeCount(ty) ?? 0) }}</span>
+                        </SelectItem>
+                    </SelectContent>
+                </Select>
 
-            <!-- Result count -->
-            <span v-if="!loading" class="text-sm text-muted-foreground">
-                {{ t('jobs.count', total, { named: { n: total } }) }}
-            </span>
-        </div>
+                <AsyncCombobox endpoint="/api/v1/agents" :model-value="agentIdFilter" :initial-label="labels.agent"
+                    :placeholder="t('jobFilters.anyAgent')" allow-clear class="w-full" data-testid="agent-filter"
+                    @update:model-value="agentIdFilter = $event" />
+                <AsyncCombobox endpoint="/api/v1/policies" :model-value="policyIdFilter" :initial-label="labels.policy"
+                    :placeholder="t('jobFilters.anyPolicy')" allow-clear class="w-full" data-testid="policy-filter"
+                    @update:model-value="policyIdFilter = $event" />
+                <AsyncCombobox endpoint="/api/v1/destinations" :model-value="destinationIdFilter" :initial-label="labels.destination"
+                    :placeholder="t('jobFilters.anyDestination')" allow-clear class="w-full" data-testid="destination-filter"
+                    @update:model-value="destinationIdFilter = $event" />
+                <DateRangeFilter v-model="dateRange" class="col-span-2 w-full lg:col-span-1" />
+
+                <div class="col-span-2 flex min-h-9 items-center justify-between gap-3 lg:col-span-1 lg:justify-end">
+                    <span v-if="!loading" class="text-sm text-muted-foreground" aria-live="polite">
+                        {{ t('jobs.count', total, { named: { n: total } }) }}
+                    </span>
+                    <Button v-if="hasFilters" variant="ghost" size="sm" data-testid="clear-filters" @click="clearFilters">
+                        <FilterX class="size-4" />
+                        {{ t('jobFilters.clear') }}
+                    </Button>
+                </div>
+            </div>
+        </section>
 
         <!-- Table -->
         <div class="border rounded-md overflow-x-auto">
@@ -234,11 +390,15 @@ useLiveRefresh('jobs', fetchJobs)
                                         <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
                                     </div>
                                     <div>
-                                        <p class="font-medium">{{ t('jobs.empty') }}</p>
+                                        <p class="font-medium">{{ hasFilters ? t('jobFilters.noMatch') : t('jobs.empty') }}</p>
                                         <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ t('jobs.emptyDetail') }}
+                                            {{ hasFilters ? t('jobFilters.noMatchDetail') : t('jobs.emptyDetail') }}
                                         </p>
                                     </div>
+                                    <Button v-if="hasFilters" variant="outline" size="sm" @click="clearFilters">
+                                        <FilterX class="size-4" />
+                                        {{ t('jobFilters.clear') }}
+                                    </Button>
                                 </div>
                             </TableCell>
                         </TableRow>
@@ -259,17 +419,13 @@ useLiveRefresh('jobs', fetchJobs)
                             </TableCell>
                             <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                             <TableCell>
-                                <Badge :variant="statusVariant(job.status)" class="gap-1" :class="statusClass(job.status)">
-                                    <component :is="statusIcon(job.status)" class="w-3 h-3"
-                                        :class="{ 'animate-spin': job.status === 'running' }" />
-                                    {{ statusLabel(job.status) }}
-                                </Badge>
+                                <StatusBadge v-bind="jobBadge(job.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatDate(job.started_at) }}
+                                {{ formatDateTime(job.started_at) }}
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground font-mono">
-                                {{ formatDuration(job.started_at, job.ended_at) }}
+                                {{ formatElapsed(job.started_at, job.ended_at) }}
                             </TableCell>
                         </TableRow>
                     </template>

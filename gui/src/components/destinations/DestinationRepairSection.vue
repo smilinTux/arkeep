@@ -20,7 +20,6 @@ import {
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -35,7 +34,9 @@ import {
 import { AlertTriangle, Loader2, Play, Wrench } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, Job, RepairAction, RepairParams, RepairRequest, RepairResponse } from '@/types'
-import { formatDate, statusClass, statusLabel, statusVariant } from '@/lib/jobUtils'
+import { jobBadge } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
 import {
     actionInfo,
     buildRequest,
@@ -229,12 +230,11 @@ function selectAction(value: unknown) {
 </script>
 
 <template>
-    <div class="border rounded-md p-4 flex flex-col gap-4" data-testid="repair-section">
+    <div class="rounded-xl border bg-card px-5 py-4 shadow-xs flex flex-col gap-4" data-testid="repair-section">
         <div class="flex items-center justify-between gap-3">
-            <h2 class="text-sm font-semibold">{{ t('repair.title') }}</h2>
-            <Badge v-if="maintenance" variant="outline" class="border-amber-500/40 text-amber-600 dark:text-amber-400">
-                {{ maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering') }}
-            </Badge>
+            <h2 class="text-base font-semibold">{{ t('repair.title') }}</h2>
+            <StatusBadge v-if="maintenance" status="warning"
+                :label="maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering')" />
         </div>
 
         <Alert v-if="error" variant="destructive">
@@ -245,7 +245,7 @@ function selectAction(value: unknown) {
         <div class="flex flex-col gap-2">
             <template v-if="maintenance">
                 <p class="text-sm text-muted-foreground" data-testid="maintenance-status">
-                    {{ maintenance.by ? t('repair.maintenance.sinceWithBy', { since: formatDate(maintenance.since), by: maintenance.by }) : t('repair.maintenance.since', { since: formatDate(maintenance.since) }) }}
+                    {{ maintenance.by ? t('repair.maintenance.sinceWithBy', { since: formatDateTime(maintenance.since), by: maintenance.by }) : t('repair.maintenance.since', { since: formatDateTime(maintenance.since) }) }}
                     {{ t('repair.maintenance.blockedHelp') }}
                     <template v-if="!maintenance.effective"> {{ t('repair.maintenance.effectiveLater') }}</template>
                     <template v-if="maintenance.repair_job_id">
@@ -337,7 +337,7 @@ function selectAction(value: unknown) {
                 <FieldLabel for="repair-pack-ids">{{ t('repair.packIds') }}</FieldLabel>
                 <textarea id="repair-pack-ids" v-model="packIds" rows="3" data-testid="repair-pack-ids"
                     :placeholder="t('repair.packIdsPlaceholder')"
-                    class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
+                    class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
                     :class="packIdsError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                 <FieldError v-if="packIdsError">{{ packIdsError }}</FieldError>
             </Field>
@@ -361,9 +361,7 @@ function selectAction(value: unknown) {
 
             <div v-if="lastJob" class="flex items-center gap-2 text-sm" data-testid="repair-job">
                 <span class="text-xs text-muted-foreground">{{ lastJob.preview ? t('repair.preview') : t('repair.repairLabel') }}:</span>
-                <Badge :variant="statusVariant(lastJob.status)" :class="statusClass(lastJob.status)">
-                    {{ statusLabel(lastJob.status) }}
-                </Badge>
+                <StatusBadge v-bind="jobBadge(lastJob.status)" />
                 <RouterLink :to="{ name: 'job-detail', params: { id: lastJob.id } }"
                     class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
                     {{ isTerminal(lastJob.status) ? t('repair.viewOutput') : t('repair.followLive') }}

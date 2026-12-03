@@ -18,7 +18,6 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -29,6 +28,8 @@ import {
     Eye,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
+import { agentBadge } from '@/lib/status'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -41,6 +42,7 @@ import UpgradeIndicator from '@/components/shared/UpgradeIndicator.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
 import { useUpdateStore } from '@/stores/update'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // The list endpoint returns { items, total } — not aligned with PaginatedResponse
 // in types/index.ts which reflects a different shape. We type it inline here.
@@ -56,7 +58,7 @@ interface AgentListResponse {
 const router = useRouter()
 const updateStore = useUpdateStore()
 const authStore = useAuthStore()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const agents = ref<Agent[]>([])
 const total = ref(0)
@@ -210,43 +212,7 @@ function openEditSheet(agent: Agent) {
 // Helpers
 // ---------------------------------------------------------------------------
 
-// Maps agent status string to a Badge variant.
-function statusVariant(status: AgentStatus): 'default' | 'secondary' | 'outline' {
-    switch (status) {
-        case 'online': return 'outline'
-        case 'offline': return 'secondary'
-        default: return 'outline'
-    }
-}
 
-function statusClass(status: AgentStatus): string {
-    switch (status) {
-        case 'online': return 'bg-green-500/10 text-green-700 dark:text-green-400 border-green-500/20'
-        case 'unknown': return 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
-        default: return ''
-    }
-}
-
-function statusLabel(status: AgentStatus): string {
-    switch (status) {
-        case 'online': return t('agents.status.online')
-        case 'offline': return t('agents.status.offline')
-        case 'unknown': return t('agents.status.unknown')
-        default: return status
-    }
-}
-
-function formatLastSeen(lastSeenAt: string | null): string {
-    if (!lastSeenAt) return '—'
-    const date = new Date(lastSeenAt)
-    if (isNaN(date.getTime())) return '—'
-    const now = Date.now()
-    const diff = Math.floor((now - date.getTime()) / 1000)
-    if (diff < 60) return t('agents.lastSeenSeconds', { n: diff })
-    if (diff < 3600) return t('agents.lastSeenMinutes', { n: Math.floor(diff / 60) })
-    if (diff < 86400) return t('agents.lastSeenHours', { n: Math.floor(diff / 3600) })
-    return date.toLocaleDateString(locale.value)
-}
 
 // Returns true when the agent's version is older than the latest known release.
 function isAgentOutdated(agentVersion: string): boolean {
@@ -383,17 +349,10 @@ useLiveRefresh('agents', fetchAgents)
                             </TableCell>
                             <TableCell>
                                 <!-- Live status dot + badge -->
-                                <Badge :variant="statusVariant(agent.status)" class="gap-1.5" :class="statusClass(agent.status)">
-                                    <span class="inline-block h-1.5 w-1.5 rounded-full" :class="{
-                                        'bg-emerald-400': agent.status === 'online',
-                                        'bg-muted-foreground': agent.status === 'offline',
-                                        'bg-yellow-400': agent.status === 'unknown',
-                                    }" />
-                                    {{ statusLabel(agent.status) }}
-                                </Badge>
+                                <StatusBadge v-bind="agentBadge(agent.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatLastSeen(agent.last_seen_at) }}
+                                <TimeAgo :value="agent.last_seen_at" />
                             </TableCell>
 
                             <!-- Actions dropdown — stopPropagation so row click doesn't fire -->

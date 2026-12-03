@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mountPage, settle } from '@/test/mount'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/services/api'
-import type { Destination, Job, User } from '@/types'
+import type { Destination, Job, Snapshot, User } from '@/types'
+import JobRunList from '@/components/shared/JobRunList.vue'
 import DestinationDetailPage from './DestinationDetailPage.vue'
 
 vi.mock('@/services/api', () => ({
@@ -30,12 +31,24 @@ const destination = {
   locks: [],
 } as unknown as Destination
 
+const snapshot = {
+  id: 's1',
+  policy_name: 'web-01 files',
+  agent_name: 'web-01',
+  hostname: 'web-01',
+  restic_snapshot_id: 'abcdef0123456789',
+  size_bytes: 2048,
+  is_imported: false,
+  created_at: '2026-11-30T03:00:00Z',
+} as unknown as Snapshot
+
 // mountAs mounts the page for a signed-in user of the given role, with the
 // destination the API returns.
-async function mountAs(role: 'admin' | 'user', dest: Destination = destination, checkJobs: Job[] = []) {
+async function mountAs(role: 'admin' | 'user', dest: Destination = destination, path = '/destinations/d1', checkJobs: Job[] = []) {
   vi.mocked(api).mockImplementation(async (url: string) => {
     if (url.includes('/jobs') && url.includes('type=check')) return { data: { items: checkJobs, total: checkJobs.length } }
     if (url.includes('/jobs')) return { data: { items: [], total: 0 } }
+    if (url.includes('/snapshots')) return { data: { items: [snapshot], total: 7 } }
     if (url.endsWith('/reset-repository')) return { data: { ...dest, repo_initialized_at: '' } }
     if (url.endsWith('/external-removal/acknowledge')) return { data: { ...dest, external_removal_at: '' } }
     return { data: dest }
@@ -43,8 +56,10 @@ async function mountAs(role: 'admin' | 'user', dest: Destination = destination, 
   const pinia = createPinia()
   setActivePinia(pinia)
   useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role } as User
-  const { wrapper } = await mountPage(DestinationDetailPage, { pinia, stubs: { DestinationSheet: true, RouterLink: true } })
-  return wrapper
+  const { wrapper, router } = await mountPage(DestinationDetailPage, {
+    pinia, path, stubs: { DestinationSheet: true, RouterLink: true, DestinationRepairSection: true },
+  })
+  return Object.assign(wrapper, { router })
 }
 
 describe('DestinationDetailPage', () => {
@@ -77,28 +92,70 @@ describe('DestinationDetailPage', () => {
     expect(wrapper.find('[data-testid="reset-repository"]').exists()).toBe(false)
   })
 
-  describe('delete rights', () => {
+  it('opens on the Overview tab with the health and the snapshot count', async () => {
+    const wrapper = await mountAs('admin')
+    expect(wrapper.find('[data-testid="overview-summary"]').text()).toContain('Healthy')
+    expect(wrapper.find('[data-testid="tab-snapshots"]').text()).toContain('7')
+    expect(wrapper.find('[data-testid="tab-overview"]').attributes('data-state')).toBe('active')
+  })
+
+  it('opens the tab named in the URL', async () => {
+    const wrapper = await mountAs('admin', destination, '/destinations/d1?tab=settings')
+    expect(wrapper.find('[data-testid="tab-settings"]').attributes('data-state')).toBe('active')
+    expect(wrapper.find('[data-testid="danger-zone"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-summary"]').exists()).toBe(false)
+  })
+
+  it('puts the chosen tab in the URL', async () => {
+    const wrapper = await mountAs('admin')
+    await wrapper.find('[data-testid="tab-retention"]').trigger('mousedown', { button: 0 })
+    await settle()
+    expect(wrapper.router.currentRoute.value.query.tab).toBe('retention')
+    expect(wrapper.find('[data-testid="retention-off"]').exists()).toBe(true)
+  })
+
+  it('marks the Integrity tab when the last check failed', async () => {
+    const wrapper = await mountAs('admin', { ...destination, last_check_status: 'failed' } as Destination)
+    expect(wrapper.find('[data-testid="tab-integrity"] [data-status="failing"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="overview-summary"]').text()).toContain('Check failed')
+  })
+
+  it('starts a new repository from the danger zone too', async () => {
+    const wrapper = await mountAs('admin', destination, '/destinations/d1?tab=settings')
+    await wrapper.find('[data-testid="settings-reset-repository"]').trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('Start a new repository?')
+  })
+
+  it('shows no danger zone to the read-only user role', async () => {
+    const wrapper = await mountAs('user', destination, '/destinations/d1?tab=settings')
+    expect(wrapper.find('[data-testid="danger-zone"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="settings-edit"]').exists()).toBe(false)
+  })
+
+  describe('delete rights, on the Settings tab', () => {
+    const SETTINGS = '/destinations/d1?tab=settings'
     const s3 = { ...destination, type: 's3', config: '{"bucket":"b","endpoint":"s3.example.com"}' } as Destination
 
     it('warns when every backup host receives the only credentials', async () => {
-      const wrapper = await mountAs('user', { ...s3, has_maintenance_credentials: false })
+      const wrapper = await mountAs('user', { ...s3, has_maintenance_credentials: false }, SETTINGS)
       expect(wrapper.find('[data-testid="delete-rights-shared"]').exists()).toBe(true)
     })
 
     it('names the maintenance agent when it alone has the maintenance credentials', async () => {
-      const wrapper = await mountAs('user', { ...s3, has_maintenance_credentials: true, retention_agent_name: 'vault-host' })
+      const wrapper = await mountAs('user', { ...s3, has_maintenance_credentials: true, retention_agent_name: 'vault-host' }, SETTINGS)
       const section = wrapper.find('[data-testid="delete-rights"]')
       expect(section.text()).toContain('Only vault-host, the maintenance agent, receives the maintenance credentials.')
       expect(wrapper.find('[data-testid="delete-rights-shared"]').exists()).toBe(false)
     })
 
     it('says nobody deletes from an append-only destination', async () => {
-      const wrapper = await mountAs('user', { ...s3, append_only: true })
+      const wrapper = await mountAs('user', { ...s3, append_only: true }, SETTINGS)
       expect(wrapper.find('[data-testid="delete-rights"]').text()).toContain('Arkeep never deletes snapshots')
     })
 
     it('leaves it to the storage for a local destination', async () => {
-      const wrapper = await mountAs('user')
+      const wrapper = await mountAs('user', destination, SETTINGS)
       expect(wrapper.find('[data-testid="delete-rights"]').text()).toContain('the storage itself decides who can delete')
       expect(wrapper.find('[data-testid="delete-rights-shared"]').exists()).toBe(false)
     })
@@ -114,21 +171,22 @@ describe('DestinationDetailPage', () => {
       started_at: '2026-12-01T03:00:00Z', ended_at: '2026-12-01T03:02:05Z',
       params: { mode: 'rolling', part: 3, parts: 30 },
     } as unknown as Job
-    const wrapper = await mountAs('user', rolling, [check])
+    const wrapper = await mountAs('user', rolling, '/destinations/d1?tab=integrity', [check])
 
     expect(wrapper.text()).toContain('All data over 30 runs (part 4 next)')
     expect(wrapper.find('[data-testid="full-coverage"]').text()).not.toContain('Not yet')
-    const history = wrapper.find('[data-testid="check-history"]')
-    expect(history.text()).toContain('Part 3 of 30 of the data')
-    expect(history.text()).toContain('2m 5s')
+    // The rows are links (stubbed here): the history labels each run with what it read.
+    const history = wrapper.find('[data-testid="check-history"]').findComponent(JobRunList)
+    expect(history.props('jobs')).toEqual([check])
+    expect(history.props('detail')!(check)).toBe('Part 3 of 30 of the data')
     expect(vi.mocked(api).mock.calls.some(([url]) => String(url).includes('&type=check&limit=5'))).toBe(true)
   })
 
   it('says when a rolling cycle has not completed yet', async () => {
     const rolling = { ...destination, check_enabled: true, check_schedule: '0 3 * * *', check_mode: 'rolling', check_rolling_parts: 30, check_rolling_next: 1, last_full_coverage_at: '' } as unknown as Destination
-    const wrapper = await mountAs('user', rolling)
+    const wrapper = await mountAs('user', rolling, '/destinations/d1?tab=integrity')
     expect(wrapper.find('[data-testid="full-coverage"]').text()).toContain('Not yet')
-    expect(wrapper.find('[data-testid="check-history"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="check-history"]').text()).toContain('No integrity check has run yet.')
   })
 
   describe('snapshots removed outside Arkeep', () => {
@@ -169,6 +227,12 @@ describe('DestinationDetailPage', () => {
     it('shows nothing without an alert', async () => {
       const wrapper = await mountAs('admin')
       expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(false)
+    })
+
+    it('marks the Snapshots tab and the health', async () => {
+      const wrapper = await mountAs('user', alerted)
+      expect(wrapper.find('[data-testid="tab-snapshots"] [data-status="failing"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="overview-summary"]').text()).toContain('Snapshots removed outside Arkeep')
     })
   })
 })

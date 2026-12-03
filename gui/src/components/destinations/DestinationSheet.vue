@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useForm, useField } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
@@ -38,7 +38,6 @@ import { Input } from '@/components/ui/input'
 import {
     Field,
     FieldError,
-    FieldGroup,
     FieldLabel,
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
@@ -53,6 +52,12 @@ import {
     retentionOptionsSchema,
     usesRetentionOptions,
 } from '@/lib/retentionOptions'
+import FormAdvanced from '@/components/forms/FormAdvanced.vue'
+import FormErrorSummary from '@/components/forms/FormErrorSummary.vue'
+import FormSection from '@/components/forms/FormSection.vue'
+import FormSectionNav from '@/components/forms/FormSectionNav.vue'
+import { useFormSections } from '@/composables/useFormSections'
+import { fieldRoot, invalidSections, type FormSectionLink } from '@/lib/formSections'
 import {
     Select,
     SelectContent,
@@ -65,7 +70,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { AlertCircle, AlertTriangle, Archive, CheckCircle2, ChevronDown, ExternalLink, Loader2 } from '@lucide/vue'
+import { AlertCircle, AlertTriangle, Archive, CheckCircle2, ExternalLink, Layers, Loader2, Plug, Server, ShieldCheck, Tag } from '@lucide/vue'
 
 // ---------------------------------------------------------------------------
 // Props / emits
@@ -490,7 +495,7 @@ const schema = toTypedSchema(
     }),
 )
 
-const { handleSubmit, resetForm, setErrors, isSubmitting: submitting } = useForm({
+const { handleSubmit, resetForm, setErrors, errors, submitCount, isSubmitting: submitting } = useForm({
     validationSchema: schema,
     initialValues: defaultValues(),
 })
@@ -802,6 +807,83 @@ watch(importEnabled, () => {
 })
 
 // ---------------------------------------------------------------------------
+// Sections
+// ---------------------------------------------------------------------------
+
+type DestinationSection = 'basics' | 'connection' | 'retention' | 'check' | 'agent' | 'import'
+
+// sectionOf returns the section a form field lives in.
+function sectionOf(field: string): DestinationSection | undefined {
+    const root = fieldRoot(field)
+    if (root === 'name' || root === 'type' || root === 'enabled') return 'basics'
+    if (/^(local|s3|sftp|rest|rclone|maint)_/.test(root) || root === 'remove_maintenance') return 'connection'
+    if (root === 'retention_agent_id') return 'agent'
+    if (root === 'append_only' || root === 'external_prune_expected' || root.startsWith('retention_') || root.startsWith('prune_')) return 'retention'
+    if (root.startsWith('check_')) return 'check'
+    if (root.startsWith('import_')) return 'import'
+    return undefined
+}
+
+function sectionId(section: DestinationSection): string {
+    return `destination-section-${section}`
+}
+
+// The agent section shows while retention or checks are on; import is
+// offered on a plain create only.
+const sectionOrder = computed<DestinationSection[]>(() => {
+    const order: DestinationSection[] = ['basics', 'connection', 'retention', 'check']
+    if (needsMaintenanceAgent.value) order.push('agent')
+    if (!isEdit.value && !isClone.value) order.push('import')
+    return order
+})
+
+const SECTION_LABEL: Record<DestinationSection, string> = {
+    basics: 'destinationForm.basics',
+    connection: 'destinationForm.connection',
+    retention: 'destinationForm.retention',
+    check: 'destinationForm.checkShort',
+    agent: 'destinationForm.agentShort',
+    import: 'destinationForm.importShort',
+}
+
+// Errors are shown once the form has been submitted, like the fields' own.
+const invalid = computed<DestinationSection[]>(() => submitCount.value === 0
+    ? []
+    : invalidSections(errors.value as Record<string, string | undefined>, sectionOf, sectionOrder.value) as DestinationSection[])
+
+function isInvalid(section: DestinationSection): boolean {
+    return invalid.value.includes(section)
+}
+
+const sectionLinks = computed<FormSectionLink[]>(() => sectionOrder.value.map((s) => ({
+    id: sectionId(s),
+    label: t(SECTION_LABEL[s]),
+    invalid: isInvalid(s),
+})))
+const invalidLinks = computed(() => sectionLinks.value.filter((l) => l.invalid))
+
+const formBody = ref<HTMLElement | null>(null)
+const { active, onScroll, jumpTo } = useFormSections(formBody)
+const activeSection = computed(() => active.value || sectionId('basics'))
+
+// onInvalidSubmit takes the user to the first section with an error.
+function onInvalidSubmit({ errors: failed }: { errors: Partial<Record<string, string>> }) {
+    const first = invalidSections(failed, sectionOf, sectionOrder.value)[0] as DestinationSection | undefined
+    if (first) nextTick(() => jumpTo(sectionId(first), { focus: true }))
+}
+
+// What the folded S3 options hold.
+// s3AdvancedSummary says what is set inside the folded S3 options.
+const s3AdvancedSummary = computed(() => {
+    const set: string[] = []
+    if (s3BucketLookup.value !== s3ProviderDef.value.bucket_lookup) set.push(t('destinationSheet.s3BucketLookup'))
+    if (s3StorageClass.value?.trim()) set.push(s3StorageClass.value.trim())
+    if (s3ListObjectsV1.value) set.push(t('destinationSheet.s3ListObjectsV1'))
+    if (s3CACert.value?.trim()) set.push(t('destinationSheet.s3CACert'))
+    return set.length ? set.join(', ') : t('destinationForm.moreS3Summary')
+})
+
+// ---------------------------------------------------------------------------
 // Submit
 // ---------------------------------------------------------------------------
 
@@ -903,7 +985,7 @@ const onSubmit = handleSubmit(async (formValues) => {
             submitError.value = msg
         }
     }
-})
+}, onInvalidSubmit)
 
 function onDone() {
     emit('update:open', false)
@@ -919,8 +1001,8 @@ function onOpenChange(value: boolean) {
 
 <template>
     <Sheet :open="props.open" @update:open="onOpenChange">
-        <SheetContent class="sm:max-w-lg overflow-y-auto">
-            <SheetHeader>
+        <SheetContent class="w-full gap-0 sm:max-w-2xl">
+            <SheetHeader class="border-b pr-12">
                 <SheetTitle>{{ creationDone ? t('destinationSheet.createdTitle') : (isEdit ? t('destinationSheet.editTitle') : isClone ? t('destinationSheet.cloneTitle') : t('destinationSheet.newTitle')) }}</SheetTitle>
                 <SheetDescription>
                     {{ creationDone ? t('destinationSheet.createdDescription') : (isEdit ? t('destinationSheet.editDescription') : isClone ? t('destinationSheet.cloneDescription') : t('destinationSheet.newDescription')) }}
@@ -928,10 +1010,10 @@ function onOpenChange(value: boolean) {
             </SheetHeader>
 
             <!-- Success state shown after creation with import -->
-            <div v-if="creationDone && importSummary" class="py-8 px-4 flex flex-col gap-6">
+            <div v-if="creationDone && importSummary" class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 py-8 sm:px-6">
                 <div class="space-y-3">
                     <div class="flex items-center gap-3">
-                        <CheckCircle2 class="size-5 text-green-500 shrink-0" />
+                        <CheckCircle2 class="size-5 text-status-healthy shrink-0" />
                         <div>
                             <p class="text-sm font-medium">{{ t('destinationSheet.destinationSaved') }}</p>
                             <p class="text-xs text-muted-foreground">{{ name }}</p>
@@ -942,7 +1024,7 @@ function onOpenChange(value: boolean) {
                         <CheckCircle2
                             v-else
                             class="size-5 shrink-0"
-                            :class="importSummary.tone === 'success' ? 'text-green-500' : 'text-muted-foreground'"
+                            :class="importSummary.tone === 'success' ? 'text-status-healthy' : 'text-muted-foreground'"
                         />
                         <div>
                             <p class="text-sm font-medium">{{ importSummary.headline }}</p>
@@ -953,785 +1035,778 @@ function onOpenChange(value: boolean) {
                 <Button class="self-start" @click="onDone">{{ t('destinationSheet.done') }}</Button>
             </div>
 
-            <form v-else class="py-6 px-4" novalidate @submit="onSubmit">
-                <FieldGroup>
+            <form v-else class="flex min-h-0 flex-1 flex-col" novalidate @submit="onSubmit">
+                <FormSectionNav :sections="sectionLinks" :active="activeSection" @select="jumpTo" />
 
-                    <!-- Error banner -->
-                    <Transition enter-active-class="transition-all duration-200"
-                        enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
-                        leave-to-class="-translate-y-1 opacity-0">
-                        <Alert v-if="submitError" variant="destructive">
-                            <AlertCircle class="size-4" />
-                            <AlertDescription>{{ submitError }}</AlertDescription>
-                        </Alert>
-                    </Transition>
+                <div ref="formBody" class="min-h-0 flex-1 overflow-y-auto bg-muted/40 dark:bg-background" @scroll.passive="onScroll">
+                    <div class="flex flex-col gap-4 px-4 py-5 sm:px-6">
 
-                    <!-- Name -->
-                    <Field>
-                        <FieldLabel for="dest-name">{{ t('destinationSheet.name') }}</FieldLabel>
-                        <Input id="dest-name" v-model="name" :placeholder="t('destinationSheet.namePlaceholder')" autocomplete="off"
-                            :class="nameError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                        <FieldError v-if="nameError">{{ nameError }}</FieldError>
-                    </Field>
+                        <!-- Error banner -->
+                        <Transition enter-active-class="transition-all duration-200"
+                            enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
+                            leave-to-class="-translate-y-1 opacity-0">
+                            <Alert v-if="submitError" variant="destructive">
+                                <AlertCircle class="size-4" />
+                                <AlertDescription>{{ submitError }}</AlertDescription>
+                            </Alert>
+                        </Transition>
 
-                    <!-- Type — disabled in edit mode -->
-                    <Field>
-                        <FieldLabel>{{ t('destinationSheet.type') }}</FieldLabel>
-                        <Select :model-value="selectedType" :disabled="isEdit"
-                            @update:model-value="selectedType = $event as DestType">
-                            <SelectTrigger>
-                                <SelectValue :placeholder="t('destinationSheet.selectType')" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem v-for="t in DEST_TYPES" :key="t.value" :value="t.value">
-                                    {{ t.label }}
-                                </SelectItem>
-                            </SelectContent>
-                        </Select>
-                        <p v-if="isEdit" class="text-muted-foreground text-xs">
-                            {{ t('destinationSheet.typeFixed') }}
-                        </p>
-                    </Field>
+                        <FormErrorSummary :sections="invalidLinks" @select="(id) => jumpTo(id, { focus: true })" />
 
-                    <Separator />
+                        <!-- 1. Basics -->
+                        <FormSection :id="sectionId('basics')" :title="t('destinationForm.basics')"
+                            :description="t('destinationForm.basicsHelp')" :icon="Tag" :invalid="isInvalid('basics')">
+                            <!-- Name -->
+                            <Field>
+                                <FieldLabel for="dest-name">{{ t('destinationSheet.name') }}</FieldLabel>
+                                <Input id="dest-name" v-model="name" :placeholder="t('destinationSheet.namePlaceholder')" autocomplete="off"
+                                    :class="nameError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                <FieldError v-if="nameError">{{ nameError }}</FieldError>
+                            </Field>
 
-                    <!-- ── Local ── -->
-                    <template v-if="selectedType === 'local'">
-                        <Field>
-                            <FieldLabel for="local-path">{{ t('destinationSheet.path') }}</FieldLabel>
-                            <Input id="local-path" v-model="localPath" :placeholder="t('destinationSheet.pathPlaceholder')" autocomplete="off"
-                                :class="localPathError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="localPathError">{{ localPathError }}</FieldError>
-                        </Field>
-                    </template>
-
-                    <!-- ── S3 ── -->
-                    <template v-if="selectedType === 's3'">
-                        <Field>
-                            <FieldLabel for="s3-provider">{{ t('destinationSheet.s3Provider') }}</FieldLabel>
-                            <Select :model-value="s3Provider" @update:model-value="onProviderChange(String($event))">
-                                <SelectTrigger id="s3-provider">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectGroup v-for="g in S3_PROVIDER_GROUPS" :key="g.key">
-                                        <SelectLabel>{{ g.label }}</SelectLabel>
-                                        <SelectItem v-for="p in g.providers" :key="p.id" :value="p.id">
-                                            {{ providerLabel(p.id, p.name) }}
+                            <!-- Type: disabled in edit mode -->
+                            <Field>
+                                <FieldLabel>{{ t('destinationSheet.type') }}</FieldLabel>
+                                <Select :model-value="selectedType" :disabled="isEdit"
+                                    @update:model-value="selectedType = $event as DestType">
+                                    <SelectTrigger>
+                                        <SelectValue :placeholder="t('destinationSheet.selectType')" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        <SelectItem v-for="t in DEST_TYPES" :key="t.value" :value="t.value">
+                                            {{ t.label }}
                                         </SelectItem>
-                                    </SelectGroup>
-                                </SelectContent>
-                            </Select>
-                            <p class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.s3ProviderHelp') }}
-                            </p>
-                            <div v-if="s3ProviderFacts.length" data-testid="s3-provider-facts"
-                                class="bg-muted/40 space-y-1 rounded-md border p-3 text-xs">
-                                <p v-for="fact in s3ProviderFacts" :key="fact">{{ fact }}</p>
-                                <p class="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 pt-1">
-                                    <a v-if="s3ProviderDef.docs_url" :href="s3ProviderDef.docs_url" target="_blank" rel="noopener noreferrer"
-                                        class="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">
-                                        {{ t('destinationSheet.s3Docs') }} <ExternalLink class="size-3" />
-                                    </a>
-                                    <a v-if="s3ProviderDef.keys_url" :href="s3ProviderDef.keys_url" target="_blank" rel="noopener noreferrer"
-                                        class="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">
-                                        {{ t('destinationSheet.s3Keys') }} <ExternalLink class="size-3" />
-                                    </a>
-                                    <span>{{ t('destinationSheet.s3VerifiedOn', { date: s3ProviderDef.verified_on }) }}</span>
+                                    </SelectContent>
+                                </Select>
+                                <p v-if="isEdit" class="text-muted-foreground text-xs">
+                                    {{ t('destinationSheet.typeFixed') }}
                                 </p>
-                            </div>
-                        </Field>
-                        <Field>
-                            <FieldLabel for="s3-bucket">{{ t('destinationSheet.bucket') }}</FieldLabel>
-                            <Input id="s3-bucket" v-model="s3Bucket" :placeholder="t('destinationSheet.bucketPlaceholder')" autocomplete="off"
-                                :class="s3BucketError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="s3BucketError">{{ s3BucketError }}</FieldError>
-                        </Field>
-                        <Field>
-                            <FieldLabel for="s3-endpoint">{{ t('destinationSheet.endpoint') }}</FieldLabel>
-                            <Input id="s3-endpoint" v-model="s3Endpoint" autocomplete="off"
-                                :placeholder="s3EndpointPlaceholder"
-                                :class="s3EndpointError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="s3EndpointError">{{ s3EndpointError }}</FieldError>
-                            <p v-if="s3ProviderDef.endpoints.length" class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.s3EndpointShapes', { shapes: endpointShapes(s3ProviderDef) }) }}
-                            </p>
-                            <p v-else class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.endpointHelp') }}
-                            </p>
-                        </Field>
-                        <div class="grid grid-cols-2 gap-3">
-                            <Field>
-                                <FieldLabel for="s3-region">
-                                    {{ t('destinationSheet.region') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
-                                </FieldLabel>
-                                <Select v-if="s3ProviderDef.regions.length" :model-value="s3Region"
-                                    @update:model-value="s3Region = String($event)">
-                                    <SelectTrigger id="s3-region"
-                                        :class="s3RegionError ? 'border-destructive focus-visible:ring-destructive/30' : ''">
-                                        <SelectValue :placeholder="t('destinationSheet.s3RegionChoose')" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem v-for="r in s3ProviderDef.regions" :key="r" :value="r">{{ r }}</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                                <Input v-else id="s3-region" v-model="s3Region" :placeholder="s3ProviderDef.default_region || 'us-east-1'" autocomplete="off"
-                                    :class="s3RegionError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="s3RegionError">{{ s3RegionError }}</FieldError>
                             </Field>
-                            <Field>
-                                <FieldLabel for="s3-prefix">
-                                    {{ t('destinationSheet.prefix') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
-                                </FieldLabel>
-                                <Input id="s3-prefix" v-model="s3Prefix" placeholder="backups/" autocomplete="off" />
-                            </Field>
-                        </div>
 
-                        <button type="button" data-testid="s3-advanced-toggle"
-                            class="text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-sm"
-                            :aria-expanded="showS3Advanced" @click="showS3Advanced = !showS3Advanced">
-                            <ChevronDown class="size-4 transition-transform" :class="showS3Advanced ? '' : '-rotate-90'" />
-                            {{ t('destinationSheet.s3Advanced') }}
-                        </button>
-                        <template v-if="showS3Advanced">
-                            <Field>
-                                <FieldLabel for="s3-bucket-lookup">{{ t('destinationSheet.s3BucketLookup') }}</FieldLabel>
-                                <Select :model-value="s3BucketLookup" @update:model-value="s3BucketLookup = $event as BucketLookup">
-                                    <SelectTrigger id="s3-bucket-lookup">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="auto">{{ t('destinationSheet.s3BucketLookupAuto') }}</SelectItem>
-                                        <SelectItem value="path">{{ t('destinationSheet.s3BucketLookupPath') }}</SelectItem>
-                                        <SelectItem value="dns">{{ t('destinationSheet.s3BucketLookupDns') }}</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                                <p class="text-muted-foreground text-xs">{{ t('destinationSheet.s3BucketLookupHelp') }}</p>
-                            </Field>
-                            <Field>
-                                <FieldLabel for="s3-storage-class">
-                                    {{ t('destinationSheet.s3StorageClass') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
-                                </FieldLabel>
-                                <Input id="s3-storage-class" v-model="s3StorageClass" list="s3-storage-classes" placeholder="STANDARD" autocomplete="off"
-                                    class="font-mono"
-                                    :class="s3StorageClassError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <datalist id="s3-storage-classes">
-                                    <option v-for="c in s3ProviderDef.storage_classes" :key="c" :value="c" />
-                                </datalist>
-                                <FieldError v-if="s3StorageClassError">{{ s3StorageClassError }}</FieldError>
-                                <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.s3StorageClassHelp') }}</p>
-                            </Field>
+                            <!-- Enabled toggle: edit and clone modes (clone copies the original's state) -->
+                            <template v-if="isEdit || isClone">
+                                <Separator />
                             <div class="flex items-center justify-between">
                                 <div>
-                                    <p class="text-sm font-medium">{{ t('destinationSheet.s3ListObjectsV1') }}</p>
-                                    <p class="text-muted-foreground text-xs">{{ t('destinationSheet.s3ListObjectsV1Help') }}</p>
-                                </div>
-                                <Switch :model-value="s3ListObjectsV1"
-                                    @update:model-value="s3ListObjectsV1 = $event" />
-                            </div>
-                            <Field>
-                                <FieldLabel for="s3-ca-cert">
-                                    {{ t('destinationSheet.s3CACert') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
-                                </FieldLabel>
-                                <textarea id="s3-ca-cert" v-model="s3CACert" rows="3"
-                                    placeholder="-----BEGIN CERTIFICATE-----"
-                                    class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
-                                    :class="s3CACertError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="s3CACertError">{{ s3CACertError }}</FieldError>
-                                <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.s3CACertHelp') }}</p>
-                            </Field>
-                        </template>
-
-                        <Separator />
-                        <p class="text-sm font-medium">{{ t('destinationSheet.credentials') }}</p>
-                        <p v-if="isEdit" class="text-muted-foreground text-xs -mt-2">
-                            {{ t('destinationSheet.keepCredentials') }}
-                        </p>
-
-                        <Field>
-                            <FieldLabel for="s3-access-key">{{ t('destinationSheet.accessKey') }}</FieldLabel>
-                            <Input id="s3-access-key" v-model="s3AccessKey" autocomplete="off"
-                                :class="s3AccessKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="s3AccessKeyError">{{ s3AccessKeyError }}
-                            </FieldError>
-                        </Field>
-                        <Field>
-                            <FieldLabel for="s3-secret-key">{{ t('destinationSheet.secretKey') }}</FieldLabel>
-                            <Input id="s3-secret-key" v-model="s3SecretKey" type="password" autocomplete="off"
-                                :class="s3SecretKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="s3SecretKeyError">{{ s3SecretKeyError }}
-                            </FieldError>
-                        </Field>
-                    </template>
-
-                    <!-- ── SFTP ── -->
-                    <template v-if="selectedType === 'sftp'">
-                        <div class="grid grid-cols-3 gap-3">
-                            <Field class="col-span-2">
-                                <FieldLabel for="sftp-host">{{ t('destinationSheet.host') }}</FieldLabel>
-                                <Input id="sftp-host" v-model="sftpHost" :placeholder="t('destinationSheet.hostPlaceholder')" autocomplete="off"
-                                    :class="sftpHostError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="sftpHostError">{{ sftpHostError }}</FieldError>
-                            </Field>
-                            <Field>
-                                <FieldLabel for="sftp-port">
-                                    {{ t('destinationSheet.port') }} <span class="text-muted-foreground font-normal">{{ t('destinationSheet.optionalShort') }}</span>
-                                </FieldLabel>
-                                <Input id="sftp-port" v-model="sftpPort" placeholder="22" autocomplete="off"
-                                    :class="sftpPortError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="sftpPortError">{{ sftpPortError }}</FieldError>
-                            </Field>
-                        </div>
-                        <Field>
-                            <FieldLabel for="sftp-user">{{ t('destinationSheet.username') }}</FieldLabel>
-                            <Input id="sftp-user" v-model="sftpUser" :placeholder="t('destinationSheet.usernamePlaceholder')" autocomplete="off"
-                                :class="sftpUserError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="sftpUserError">{{ sftpUserError }}</FieldError>
-                        </Field>
-                        <Field>
-                            <FieldLabel for="sftp-path">{{ t('destinationSheet.remotePath') }}</FieldLabel>
-                            <Input id="sftp-path" v-model="sftpPath" :placeholder="t('destinationSheet.remotePathPlaceholder')" autocomplete="off"
-                                :class="sftpPathError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="sftpPathError">{{ sftpPathError }}</FieldError>
-                        </Field>
-
-                        <Separator />
-                        <p class="text-sm font-medium">
-                            {{ t('destinationSheet.authentication') }}
-                            <span class="text-muted-foreground font-normal"> {{ t('destinationSheet.passwordOrKey') }}</span>
-                        </p>
-                        <p v-if="isEdit" class="text-muted-foreground text-xs -mt-2">
-                            {{ t('destinationSheet.keepCredentials') }}
-                        </p>
-
-                        <Field>
-                            <FieldLabel for="sftp-password">
-                                {{ t('destinationSheet.passwordOptional') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
-                            </FieldLabel>
-                            <Input id="sftp-password" v-model="sftpPassword" type="password" autocomplete="off"
-                                :class="sftpPasswordError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="sftpPasswordError">{{ sftpPasswordError }}</FieldError>
-                        </Field>
-                        <Field>
-                            <FieldLabel for="sftp-key">
-                                {{ t('destinationSheet.privateKey') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
-                            </FieldLabel>
-                            <textarea id="sftp-key" v-model="sftpPrivateKey" rows="4"
-                                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                                class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono" />
-                        </Field>
-
-                        <Separator />
-                        <Field>
-                            <FieldLabel for="sftp-host-key">
-                                {{ t('destinationSheet.hostKey') }} <span class="text-muted-foreground font-normal">{{ t('destinationSheet.recommended') }}</span>
-                            </FieldLabel>
-                            <textarea id="sftp-host-key" v-model="sftpHostKey" rows="3"
-                                placeholder="backup.example.com ssh-ed25519 AAAA…"
-                                class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
-                                :class="sftpHostKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="sftpHostKeyError">{{ sftpHostKeyError }}</FieldError>
-                            <p class="text-muted-foreground text-xs">
-                                <i18n-t keypath="destinationSheet.hostKeyHelp" scope="global">
-                                    <template #command><code>ssh-keyscan -p {{ sftpPort || '22' }} {{ sftpHost || '<host>' }}</code></template>
-                                </i18n-t>
-                            </p>
-                            <p v-if="!sftpHostKey.trim()" data-testid="sftp-host-key-warning"
-                                class="text-amber-600 dark:text-amber-400 text-xs">
-                                {{ t('destinationSheet.hostKeyWarning') }}
-                            </p>
-                        </Field>
-                    </template>
-
-                    <!-- ── REST ── -->
-                    <template v-if="selectedType === 'rest'">
-                        <Field>
-                            <FieldLabel for="rest-url">{{ t('destinationSheet.restUrl') }}</FieldLabel>
-                            <Input id="rest-url" v-model="restUrl" placeholder="https://rest.example.com/repo" autocomplete="off"
-                                :class="restUrlError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="restUrlError">{{ restUrlError }}</FieldError>
-                        </Field>
-
-                        <Separator />
-                        <p class="text-sm font-medium">
-                            {{ t('destinationSheet.credentials') }}
-                            <span class="text-muted-foreground font-normal"> {{ t('common.optional') }}</span>
-                        </p>
-                        <p v-if="isEdit" class="text-muted-foreground text-xs -mt-2">
-                            {{ t('destinationSheet.keepCredentials') }}
-                        </p>
-
-                        <Field>
-                            <FieldLabel for="rest-user">{{ t('destinationSheet.username') }}</FieldLabel>
-                            <Input id="rest-user" v-model="restUser" autocomplete="off" />
-                        </Field>
-                        <Field>
-                            <FieldLabel for="rest-password">{{ t('common.password') }}</FieldLabel>
-                            <Input id="rest-password" v-model="restPassword" type="password" autocomplete="off" />
-                        </Field>
-                    </template>
-
-                    <!-- ── Rclone ── -->
-                    <template v-if="selectedType === 'rclone'">
-                        <Field>
-                            <FieldLabel for="rclone-remote">{{ t('destinationSheet.rcloneRemote') }}</FieldLabel>
-                            <Input id="rclone-remote" v-model="rcloneRemote" :placeholder="t('destinationSheet.rcloneRemotePlaceholder')" autocomplete="off"
-                                :class="rcloneRemoteError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <p class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.rcloneRemoteHelp') }}
-                            </p>
-                            <FieldError v-if="rcloneRemoteError">{{ rcloneRemoteError }}</FieldError>
-                        </Field>
-                        <Field>
-                            <FieldLabel for="rclone-path">{{ t('destinationSheet.path') }}</FieldLabel>
-                            <Input id="rclone-path" v-model="rclonePath" :placeholder="t('destinationSheet.rclonePathPlaceholder')" autocomplete="off"
-                                :class="rclonePathError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="rclonePathError">{{ rclonePathError }}</FieldError>
-                        </Field>
-                    </template>
-
-                    <!-- ── Maintenance credentials (ADR 0030) ──────────────────────────
-                         s3 and rest only: a second credential set that only the
-                         maintenance agent receives, so the backup credentials above
-                         can be ones that cannot delete. -->
-                    <template v-if="supportsMaintenance">
-                        <Separator />
-                        <p class="text-sm font-medium">
-                            {{ t('destinationSheet.maintenanceCredentials') }}
-                            <span class="text-muted-foreground font-normal"> {{ t('common.optional') }}</span>
-                        </p>
-                        <p class="text-muted-foreground text-xs -mt-2">
-                            {{ t('destinationSheet.maintenanceCredentialsHelp') }}
-                        </p>
-                        <p v-if="hasStoredMaintenance && !removeMaintenance" data-testid="maintenance-credentials-stored"
-                            class="text-muted-foreground text-xs -mt-2">
-                            {{ t('destinationSheet.maintenanceCredentialsStored') }}
-                        </p>
-
-                        <template v-if="!removeMaintenance && selectedType === 's3'">
-                            <Field>
-                                <FieldLabel for="maint-s3-access-key">{{ t('destinationSheet.accessKey') }}</FieldLabel>
-                                <Input id="maint-s3-access-key" v-model="maintS3AccessKey" autocomplete="off"
-                                    :class="maintS3AccessKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="maintS3AccessKeyError">{{ maintS3AccessKeyError }}</FieldError>
-                            </Field>
-                            <Field>
-                                <FieldLabel for="maint-s3-secret-key">{{ t('destinationSheet.secretKey') }}</FieldLabel>
-                                <Input id="maint-s3-secret-key" v-model="maintS3SecretKey" type="password" autocomplete="off"
-                                    :class="maintS3SecretKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="maintS3SecretKeyError">{{ maintS3SecretKeyError }}</FieldError>
-                            </Field>
-                        </template>
-
-                        <template v-if="!removeMaintenance && selectedType === 'rest'">
-                            <Field>
-                                <FieldLabel for="maint-rest-user">{{ t('destinationSheet.username') }}</FieldLabel>
-                                <Input id="maint-rest-user" v-model="maintRestUser" autocomplete="off"
-                                    :class="maintRestUserError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="maintRestUserError">{{ maintRestUserError }}</FieldError>
-                            </Field>
-                            <Field>
-                                <FieldLabel for="maint-rest-password">{{ t('common.password') }}</FieldLabel>
-                                <Input id="maint-rest-password" v-model="maintRestPassword" type="password" autocomplete="off" />
-                            </Field>
-                            <Field>
-                                <FieldLabel for="maint-rest-url">
-                                    {{ t('destinationSheet.maintenanceUrl') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
-                                </FieldLabel>
-                                <Input id="maint-rest-url" v-model="maintRestUrl" placeholder="https://rest.example.com:8001/repo" autocomplete="off"
-                                    :class="maintRestUrlError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="maintRestUrlError">{{ maintRestUrlError }}</FieldError>
-                                <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.maintenanceUrlHelp') }}</p>
-                            </Field>
-                        </template>
-
-                        <div v-if="hasStoredMaintenance" class="flex items-center justify-between">
-                            <div>
-                                <p class="text-sm font-medium">{{ t('destinationSheet.removeMaintenanceCredentials') }}</p>
-                                <p class="text-muted-foreground text-xs">
-                                    {{ t('destinationSheet.removeMaintenanceCredentialsHelp') }}
-                                </p>
-                            </div>
-                            <Switch data-testid="remove-maintenance-credentials" :model-value="removeMaintenance"
-                                @update:model-value="removeMaintenance = $event" />
-                        </div>
-
-                        <Alert v-if="backupCanDelete" data-testid="backup-can-delete-warning" variant="default"
-                            class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
-                            <AlertTriangle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                            <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
-                                {{ t('destinationSheet.backupCanDeleteWarning') }}
-                            </AlertDescription>
-                        </Alert>
-                    </template>
-
-                    <!-- ── Retention (issue #130) ──────────────────────────────────────
-                         One retention configuration per destination, applied uniformly
-                         to every policy's own snapshot-tag pool here, on its own
-                         schedule fully detached from any backup job. -->
-                    <Separator />
-
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-sm font-medium">{{ t('destinationSheet.appendOnly') }}</p>
-                            <p class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.appendOnlyHelp') }}
-                            </p>
-                        </div>
-                        <Switch :model-value="appendOnly" @update:model-value="(v: boolean) => { appendOnly = v; if (v) retentionEnabled = false }" />
-                    </div>
-
-                    <Alert v-if="appendOnly" variant="default" class="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30">
-                        <AlertCircle class="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                        <AlertDescription class="text-amber-800 dark:text-amber-300 text-xs">
-                            {{ t('destinationSheet.appendOnlyWarning') }}
-                        </AlertDescription>
-                    </Alert>
-
-                    <template v-else>
-                        <Alert v-if="retentionNeedsReview" variant="destructive">
-                            <AlertTriangle class="h-4 w-4" />
-                            <AlertDescription class="text-xs">
-                                {{ t('destinationSheet.needsReviewWarning') }}
-                            </AlertDescription>
-                        </Alert>
-
-                        <div class="flex items-center justify-between">
-                            <div>
-                                <p class="text-sm font-medium">{{ t('destinationSheet.enableRetention') }}</p>
-                                <p class="text-muted-foreground text-xs">
-                                    {{ t('destinationSheet.enableRetentionHelp') }}
-                                </p>
-                            </div>
-                            <Switch :model-value="retentionEnabled" @update:model-value="retentionEnabled = $event" />
-                        </div>
-
-                        <template v-if="retentionEnabled">
-                            <p class="text-sm font-medium">{{ t('destinationSheet.schedule') }}</p>
-                            <div class="flex flex-wrap gap-1.5">
-                                <button v-for="preset in RETENTION_SCHEDULE_PRESETS" :key="preset.value" type="button"
-                                    class="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
-                                    :class="retentionSchedule === preset.value
-                                        ? 'border-primary bg-primary text-primary-foreground'
-                                        : 'border-border hover:border-primary/50 hover:bg-muted'"
-                                    @click="retentionSchedule = preset.value">
-                                    {{ preset.label }}
-                                </button>
-                            </div>
-                            <Field>
-                                <FieldLabel for="retention-schedule">{{ t('destinationSheet.cronExpression') }}</FieldLabel>
-                                <Input id="retention-schedule" v-model="retentionSchedule" class="font-mono" placeholder="0 2 * * *"
-                                    :class="retentionScheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="retentionScheduleError">{{ retentionScheduleError }}</FieldError>
-                                <CronHint v-else :expression="retentionSchedule" />
-                            </Field>
-
-                            <p class="text-sm font-medium">{{ t('destinationSheet.retention') }}</p>
-                            <p class="text-muted-foreground text-xs -mt-2">
-                                {{ t('destinationSheet.retentionHelp') }}
-                            </p>
-                            <div class="grid grid-cols-2 gap-3">
-                                <Field>
-                                    <FieldLabel for="ret-last" class="flex items-center gap-1">
-                                        {{ t('destinationSheet.retentionLast') }}
-                                        <Tooltip>
-                                            <TooltipTrigger class="text-muted-foreground hover:text-foreground">
-                                                <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-                                            </TooltipTrigger>
-                                            <TooltipContent class="max-w-60">{{ t('destinationSheet.tipLast') }}</TooltipContent>
-                                        </Tooltip>
-                                    </FieldLabel>
-                                    <Input id="ret-last" v-model="retentionLast" type="number" min="0" :max="MAX_RETENTION_KEEP"
-                                        :class="retentionLastError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                    <FieldError v-if="retentionLastError">{{ retentionLastError }}</FieldError>
-                                </Field>
-                                <Field>
-                                    <FieldLabel for="ret-hourly" class="flex items-center gap-1">
-                                        {{ t('destinationSheet.retentionHourly') }}
-                                        <Tooltip>
-                                            <TooltipTrigger class="text-muted-foreground hover:text-foreground">
-                                                <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-                                            </TooltipTrigger>
-                                            <TooltipContent class="max-w-60">{{ t('destinationSheet.tipHourly') }}</TooltipContent>
-                                        </Tooltip>
-                                    </FieldLabel>
-                                    <Input id="ret-hourly" v-model="retentionHourly" type="number" min="0" :max="MAX_RETENTION_KEEP"
-                                        :class="retentionHourlyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                    <FieldError v-if="retentionHourlyError">{{ retentionHourlyError }}</FieldError>
-                                </Field>
-                                <Field>
-                                    <FieldLabel for="ret-daily" class="flex items-center gap-1">
-                                        {{ t('destinationSheet.retentionDaily') }}
-                                        <Tooltip>
-                                            <TooltipTrigger class="text-muted-foreground hover:text-foreground">
-                                                <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-                                            </TooltipTrigger>
-                                            <TooltipContent class="max-w-60">{{ t('destinationSheet.tipDaily') }}</TooltipContent>
-                                        </Tooltip>
-                                    </FieldLabel>
-                                    <Input id="ret-daily" v-model="retentionDaily" type="number" min="0" :max="MAX_RETENTION_KEEP"
-                                        :class="retentionDailyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                    <FieldError v-if="retentionDailyError">{{ retentionDailyError }}</FieldError>
-                                </Field>
-                                <Field>
-                                    <FieldLabel for="ret-weekly" class="flex items-center gap-1">
-                                        {{ t('destinationSheet.retentionWeekly') }}
-                                        <Tooltip>
-                                            <TooltipTrigger class="text-muted-foreground hover:text-foreground">
-                                                <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-                                            </TooltipTrigger>
-                                            <TooltipContent class="max-w-60">{{ t('destinationSheet.tipWeekly') }}</TooltipContent>
-                                        </Tooltip>
-                                    </FieldLabel>
-                                    <Input id="ret-weekly" v-model="retentionWeekly" type="number" min="0" :max="MAX_RETENTION_KEEP"
-                                        :class="retentionWeeklyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                    <FieldError v-if="retentionWeeklyError">{{ retentionWeeklyError }}</FieldError>
-                                </Field>
-                                <Field>
-                                    <FieldLabel for="ret-monthly" class="flex items-center gap-1">
-                                        {{ t('destinationSheet.retentionMonthly') }}
-                                        <Tooltip>
-                                            <TooltipTrigger class="text-muted-foreground hover:text-foreground">
-                                                <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-                                            </TooltipTrigger>
-                                            <TooltipContent class="max-w-60">{{ t('destinationSheet.tipMonthly') }}</TooltipContent>
-                                        </Tooltip>
-                                    </FieldLabel>
-                                    <Input id="ret-monthly" v-model="retentionMonthly" type="number" min="0" :max="MAX_RETENTION_KEEP"
-                                        :class="retentionMonthlyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                    <FieldError v-if="retentionMonthlyError">{{ retentionMonthlyError }}</FieldError>
-                                </Field>
-                                <Field>
-                                    <FieldLabel for="ret-yearly" class="flex items-center gap-1">
-                                        {{ t('destinationSheet.retentionYearly') }}
-                                        <Tooltip>
-                                            <TooltipTrigger class="text-muted-foreground hover:text-foreground">
-                                                <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-                                            </TooltipTrigger>
-                                            <TooltipContent class="max-w-60">{{ t('destinationSheet.tipYearly') }}</TooltipContent>
-                                        </Tooltip>
-                                    </FieldLabel>
-                                    <Input id="ret-yearly" v-model="retentionYearly" type="number" min="0" :max="MAX_RETENTION_KEEP"
-                                        :class="retentionYearlyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                    <FieldError v-if="retentionYearlyError">{{ retentionYearlyError }}</FieldError>
-                                </Field>
-                            </div>
-                            <FieldError v-if="retentionKeepError">{{ retentionKeepError }}</FieldError>
-
-                            <StaleAlertField id="retention-stale" v-model:mode="retentionStaleMode" v-model:hours="retentionStaleHours"
-                                :label="t('destinationSheet.retentionStaleAlert')" :help="t('destinationSheet.retentionStaleAlertHelp')"
-                                :limit-hours="savedAutoLimit('retention')" :error="retentionStaleHoursError" />
-                            <Field>
-                                <FieldLabel for="retention-healthcheck-url">{{ t('destinationSheet.retentionHealthchecks') }}</FieldLabel>
-                                <Input id="retention-healthcheck-url" v-model="retentionHealthcheckURL" placeholder="https://hc-ping.com/your-uuid"
-                                    autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
-                                    :class="retentionHealthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                <FieldError v-if="retentionHealthcheckURLError">{{ retentionHealthcheckURLError }}</FieldError>
-                                <p class="text-muted-foreground text-xs">{{ t('destinationSheet.retentionHealthchecksHelp') }}</p>
-                            </Field>
-                            <DestinationRetentionOptions :older-agent="olderAgentWithOptions" />
-                        </template>
-                    </template>
-
-                    <!-- ── Integrity check (issue #307) ───────────────────────────────
-                         restic check on its own schedule. Restic never re-reads
-                         stored data, so this is the only way damage to the
-                         repository surfaces before a restore needs it. -->
-                    <Separator />
-
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-sm font-medium">{{ t('destinationSheet.enableCheck') }}</p>
-                            <p class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.enableCheckHelp') }}
-                            </p>
-                        </div>
-                        <Switch :model-value="checkEnabled" @update:model-value="checkEnabled = $event" />
-                    </div>
-
-                    <template v-if="checkEnabled">
-                        <Field>
-                            <FieldLabel for="check-mode">{{ t('destinationSheet.checkDepth') }}</FieldLabel>
-                            <Select :model-value="checkMode" @update:model-value="checkMode = $event as CheckMode">
-                                <SelectTrigger id="check-mode">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem v-for="m in CHECK_MODES" :key="m.value" :value="m.value">
-                                        {{ m.label }}
-                                    </SelectItem>
-                                </SelectContent>
-                            </Select>
-                            <p class="text-muted-foreground text-xs">
-                                {{ CHECK_MODES.find(m => m.value === checkMode)?.description }}
-                            </p>
-                        </Field>
-
-                        <Field v-if="checkMode === 'subset'">
-                            <FieldLabel for="check-subset">{{ t('destinationSheet.dataPercent') }}</FieldLabel>
-                            <Input id="check-subset" v-model="checkSubsetPercent" type="number" min="1" max="100"
-                                :class="checkSubsetPercentError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="checkSubsetPercentError">{{ checkSubsetPercentError }}</FieldError>
-                        </Field>
-
-                        <Field v-if="checkMode === 'rolling'">
-                            <FieldLabel for="check-rolling-parts">{{ t('destinationSheet.rollingParts') }}</FieldLabel>
-                            <Input id="check-rolling-parts" v-model="checkRollingParts" type="number" min="2" max="256"
-                                :class="checkRollingPartsError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="checkRollingPartsError">{{ checkRollingPartsError }}</FieldError>
-                            <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.rollingPartsHelp') }}</p>
-                        </Field>
-
-                        <p class="text-sm font-medium">{{ t('destinationSheet.schedule') }}</p>
-                        <div class="flex flex-wrap gap-1.5">
-                            <button v-for="preset in CHECK_SCHEDULE_PRESETS" :key="preset.value" type="button"
-                                class="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
-                                :class="checkSchedule === preset.value
-                                    ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-border hover:border-primary/50 hover:bg-muted'"
-                                @click="checkSchedule = preset.value">
-                                {{ preset.label }}
-                            </button>
-                        </div>
-                        <Field>
-                            <FieldLabel for="check-schedule">{{ t('destinationSheet.cronExpression') }}</FieldLabel>
-                            <Input id="check-schedule" v-model="checkSchedule" class="font-mono" :placeholder="DEFAULT_CHECK_SCHEDULE"
-                                :class="checkScheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="checkScheduleError">{{ checkScheduleError }}</FieldError>
-                            <CronHint v-else :expression="checkSchedule" />
-                        </Field>
-
-                        <StaleAlertField id="check-stale" v-model:mode="checkStaleMode" v-model:hours="checkStaleHours"
-                            :label="t('destinationSheet.checkStaleAlert')" :help="t('destinationSheet.checkStaleAlertHelp')"
-                            :limit-hours="savedAutoLimit('check')" :error="checkStaleHoursError" />
-                        <Field>
-                            <FieldLabel for="check-healthcheck-url">{{ t('destinationSheet.checkHealthchecks') }}</FieldLabel>
-                            <Input id="check-healthcheck-url" v-model="checkHealthcheckURL" placeholder="https://hc-ping.com/your-uuid"
-                                autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
-                                :class="checkHealthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                            <FieldError v-if="checkHealthcheckURLError">{{ checkHealthcheckURLError }}</FieldError>
-                            <p class="text-muted-foreground text-xs">{{ t('destinationSheet.checkHealthchecksHelp') }}</p>
-                        </Field>
-                    </template>
-
-                    <!-- Maintenance agent — runs both retention sweeps and integrity
-                         checks, so it is shown as soon as either is enabled. -->
-                    <Field v-if="needsMaintenanceAgent">
-                        <FieldLabel for="retention-agent">{{ t('destinationSheet.maintenanceAgent') }}</FieldLabel>
-                        <AsyncCombobox
-                            endpoint="/api/v1/agents"
-                            :model-value="retentionAgentId"
-                            :initial-label="props.destination?.retention_agent_name"
-                            :placeholder="t('destinationSheet.selectAgent')"
-                            :class="retentionAgentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
-                            @update:model-value="retentionAgentId = $event"
-                        />
-                        <p class="text-muted-foreground text-xs">
-                            {{ t('destinationSheet.maintenanceAgentHelp') }}
-                        </p>
-                        <FieldError v-if="retentionAgentError">{{ retentionAgentError }}</FieldError>
-                    </Field>
-
-                    <!-- Enabled toggle — edit and clone modes (clone copies the original's state) -->
-                    <template v-if="isEdit || isClone">
-                        <Separator />
-                        <div class="flex items-center justify-between">
-                            <div>
-                                <p class="text-sm font-medium">{{ t('destinationSheet.enabled') }}</p>
-                                <p class="text-muted-foreground text-xs">
-                                    {{ t('destinationSheet.enabledHelp') }}
-                                </p>
-                            </div>
-                            <Switch :model-value="enabled" @update:model-value="enabled = $event" />
-                        </div>
-                    </template>
-
-                    <!-- Import existing repository — plain create mode only (not clone) -->
-                    <template v-if="!isEdit && !isClone">
-                        <Separator />
-                        <div class="rounded-lg border p-4 space-y-3" :class="importEnabled ? 'bg-muted/30' : ''">
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="flex items-start gap-2.5">
-                                    <Archive class="size-4 mt-0.5 shrink-0 text-muted-foreground" />
-                                    <div>
-                                        <p class="text-sm font-medium leading-none">{{ t('destinationSheet.importRepository') }}</p>
-                                        <p class="text-muted-foreground text-xs mt-1.5">
-                                            {{ t('destinationSheet.importRepositoryHelp') }}
-                                        </p>
-                                    </div>
-                                </div>
-                                <Switch :model-value="importEnabled" @update:model-value="importEnabled = $event" />
-                            </div>
-
-                            <Transition
-                                enter-active-class="transition-all duration-200 overflow-hidden"
-                                enter-from-class="opacity-0 max-h-0"
-                                enter-to-class="opacity-100 max-h-96"
-                                leave-active-class="transition-all duration-150 overflow-hidden"
-                                leave-from-class="opacity-100 max-h-96"
-                                leave-to-class="opacity-0 max-h-0"
-                            >
-                                <div v-if="importEnabled" class="space-y-3 pt-1">
-                                    <Field>
-                                        <FieldLabel for="import-agent">{{ t('destinationSheet.agent') }}</FieldLabel>
-                                        <AsyncCombobox
-                                            endpoint="/api/v1/agents"
-                                            :model-value="importAgentId"
-                                            :placeholder="t('destinationSheet.selectAgent')"
-                                            :class="importAgentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
-                                            @update:model-value="importAgentId = $event"
-                                        />
-                                        <FieldError v-if="importAgentError">{{ importAgentError }}</FieldError>
-                                    </Field>
-                                    <Field>
-                                        <FieldLabel for="import-password">{{ t('destinationSheet.repoPassword') }}</FieldLabel>
-                                        <Input id="import-password" v-model="importRepoPassword" type="password"
-                                            autocomplete="off" :placeholder="t('destinationSheet.repoPasswordPlaceholder')"
-                                            :class="importPasswordError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                                        <FieldError v-if="importPasswordError">{{ importPasswordError }}</FieldError>
-                                    </Field>
-                                    <Transition enter-active-class="transition-all duration-200"
-                                        enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
-                                        leave-to-class="-translate-y-1 opacity-0">
-                                        <p v-if="importError" class="text-xs text-destructive flex items-start gap-1.5">
-                                            <AlertCircle class="size-3.5 mt-0.5 shrink-0" />
-                                            {{ importError }}
-                                        </p>
-                                    </Transition>
-                                    <p class="text-xs text-muted-foreground">
-                                        {{ t('destinationSheet.importTestNote') }}
+                                    <p class="text-sm font-medium">{{ t('destinationSheet.enabled') }}</p>
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.enabledHelp') }}
                                     </p>
                                 </div>
-                            </Transition>
-                        </div>
-                    </template>
+                                <Switch :model-value="enabled" @update:model-value="enabled = $event" />
+                            </div>
+                            </template>
+                        </FormSection>
 
-                    <!-- Alerts on snapshots removed outside Arkeep (see the
-                         server's internal/vanished): off for a repository
-                         pruned elsewhere on purpose. -->
-                    <Separator />
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <p class="text-sm font-medium">{{ t('destinationSheet.externalPruneExpected') }}</p>
-                            <p class="text-muted-foreground text-xs">
-                                {{ t('destinationSheet.externalPruneExpectedHelp') }}
-                            </p>
-                        </div>
-                        <Switch data-testid="external-prune-expected" :model-value="externalPruneExpected"
-                            @update:model-value="(v: boolean) => { externalPruneExpected = v }" />
+                        <!-- 2. Connection: the fields of the selected type -->
+                        <FormSection :id="sectionId('connection')" :title="t('destinationForm.connection')"
+                            :description="t('destinationForm.connectionHelp')" :icon="Plug" :invalid="isInvalid('connection')">
+                            <!-- ── Local ── -->
+                            <template v-if="selectedType === 'local'">
+                                <Field>
+                                    <FieldLabel for="local-path">{{ t('destinationSheet.path') }}</FieldLabel>
+                                    <Input id="local-path" v-model="localPath" :placeholder="t('destinationSheet.pathPlaceholder')" autocomplete="off"
+                                        :class="localPathError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="localPathError">{{ localPathError }}</FieldError>
+                                </Field>
+                            </template>
+
+                            <!-- ── S3 ── -->
+                            <template v-if="selectedType === 's3'">
+                                <Field>
+                                    <FieldLabel for="s3-provider">{{ t('destinationSheet.s3Provider') }}</FieldLabel>
+                                    <Select :model-value="s3Provider" @update:model-value="onProviderChange(String($event))">
+                                        <SelectTrigger id="s3-provider">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectGroup v-for="g in S3_PROVIDER_GROUPS" :key="g.key">
+                                                <SelectLabel>{{ g.label }}</SelectLabel>
+                                                <SelectItem v-for="p in g.providers" :key="p.id" :value="p.id">
+                                                    {{ providerLabel(p.id, p.name) }}
+                                                </SelectItem>
+                                            </SelectGroup>
+                                        </SelectContent>
+                                    </Select>
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.s3ProviderHelp') }}
+                                    </p>
+                                    <div v-if="s3ProviderFacts.length" data-testid="s3-provider-facts"
+                                        class="flex flex-col gap-1 rounded-lg border bg-muted/40 p-3 text-xs">
+                                        <p v-for="fact in s3ProviderFacts" :key="fact">{{ fact }}</p>
+                                        <p class="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-muted-foreground">
+                                            <a v-if="s3ProviderDef.docs_url" :href="s3ProviderDef.docs_url" target="_blank" rel="noopener noreferrer"
+                                                class="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">
+                                                {{ t('destinationSheet.s3Docs') }} <ExternalLink class="size-3" aria-hidden="true" />
+                                            </a>
+                                            <a v-if="s3ProviderDef.keys_url" :href="s3ProviderDef.keys_url" target="_blank" rel="noopener noreferrer"
+                                                class="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground">
+                                                {{ t('destinationSheet.s3Keys') }} <ExternalLink class="size-3" aria-hidden="true" />
+                                            </a>
+                                            <span>{{ t('destinationSheet.s3VerifiedOn', { date: s3ProviderDef.verified_on }) }}</span>
+                                        </p>
+                                    </div>
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="s3-bucket">{{ t('destinationSheet.bucket') }}</FieldLabel>
+                                    <Input id="s3-bucket" v-model="s3Bucket" :placeholder="t('destinationSheet.bucketPlaceholder')" autocomplete="off"
+                                        :class="s3BucketError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="s3BucketError">{{ s3BucketError }}</FieldError>
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="s3-endpoint">{{ t('destinationSheet.endpoint') }}</FieldLabel>
+                                    <Input id="s3-endpoint" v-model="s3Endpoint" autocomplete="off"
+                                        :placeholder="s3EndpointPlaceholder"
+                                        :class="s3EndpointError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="s3EndpointError">{{ s3EndpointError }}</FieldError>
+                                    <p v-else-if="s3ProviderDef.endpoints.length" class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.s3EndpointShapes', { shapes: endpointShapes(s3ProviderDef) }) }}
+                                    </p>
+                                    <p v-else class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.endpointHelp') }}
+                                    </p>
+                                </Field>
+                                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                    <Field>
+                                        <FieldLabel for="s3-region">
+                                            {{ t('destinationSheet.region') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                        </FieldLabel>
+                                        <Select v-if="s3ProviderDef.regions.length" :model-value="s3Region"
+                                            @update:model-value="s3Region = String($event)">
+                                            <SelectTrigger id="s3-region" class="w-full"
+                                                :class="s3RegionError ? 'border-destructive focus-visible:ring-destructive/30' : ''">
+                                                <SelectValue :placeholder="t('destinationSheet.s3RegionChoose')" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem v-for="r in s3ProviderDef.regions" :key="r" :value="r">{{ r }}</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                        <Input v-else id="s3-region" v-model="s3Region" :placeholder="s3ProviderDef.default_region || 'us-east-1'" autocomplete="off"
+                                            :class="s3RegionError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="s3RegionError">{{ s3RegionError }}</FieldError>
+                                    </Field>
+                                    <Field>
+                                        <FieldLabel for="s3-prefix">
+                                            {{ t('destinationSheet.prefix') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                        </FieldLabel>
+                                        <Input id="s3-prefix" v-model="s3Prefix" placeholder="backups/" autocomplete="off" />
+                                    </Field>
+                                </div>
+
+                                <FormAdvanced v-model:open="showS3Advanced" data-testid="s3-advanced" :title="t('destinationSheet.s3Advanced')"
+                                    :summary="s3AdvancedSummary" :invalid="!!(s3StorageClassError || s3CACertError)">
+                                    <Field>
+                                        <FieldLabel for="s3-bucket-lookup">{{ t('destinationSheet.s3BucketLookup') }}</FieldLabel>
+                                        <Select :model-value="s3BucketLookup" @update:model-value="s3BucketLookup = $event as BucketLookup">
+                                            <SelectTrigger id="s3-bucket-lookup" class="w-full">
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="auto">{{ t('destinationSheet.s3BucketLookupAuto') }}</SelectItem>
+                                                <SelectItem value="path">{{ t('destinationSheet.s3BucketLookupPath') }}</SelectItem>
+                                                <SelectItem value="dns">{{ t('destinationSheet.s3BucketLookupDns') }}</SelectItem>
+                                            </SelectContent>
+                                        </Select>
+                                        <p class="text-muted-foreground text-xs">{{ t('destinationSheet.s3BucketLookupHelp') }}</p>
+                                    </Field>
+                                    <Field>
+                                        <FieldLabel for="s3-storage-class">
+                                            {{ t('destinationSheet.s3StorageClass') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                        </FieldLabel>
+                                        <Input id="s3-storage-class" v-model="s3StorageClass" list="s3-storage-classes" placeholder="STANDARD" autocomplete="off"
+                                            class="font-mono"
+                                            :class="s3StorageClassError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <datalist id="s3-storage-classes">
+                                            <option v-for="c in s3ProviderDef.storage_classes" :key="c" :value="c" />
+                                        </datalist>
+                                        <FieldError v-if="s3StorageClassError">{{ s3StorageClassError }}</FieldError>
+                                        <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.s3StorageClassHelp') }}</p>
+                                    </Field>
+                                    <div class="flex items-center justify-between gap-4">
+                                        <div>
+                                            <p class="text-sm font-medium">{{ t('destinationSheet.s3ListObjectsV1') }}</p>
+                                            <p class="text-muted-foreground text-xs">{{ t('destinationSheet.s3ListObjectsV1Help') }}</p>
+                                        </div>
+                                        <Switch :model-value="s3ListObjectsV1" :aria-label="t('destinationSheet.s3ListObjectsV1')"
+                                            @update:model-value="s3ListObjectsV1 = $event" />
+                                    </div>
+                                    <Field>
+                                        <FieldLabel for="s3-ca-cert">
+                                            {{ t('destinationSheet.s3CACert') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                        </FieldLabel>
+                                        <textarea id="s3-ca-cert" v-model="s3CACert" rows="3"
+                                            placeholder="-----BEGIN CERTIFICATE-----"
+                                            class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full resize-none rounded-md border px-3 py-2 font-mono text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] dark:bg-input/30"
+                                            :class="s3CACertError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="s3CACertError">{{ s3CACertError }}</FieldError>
+                                        <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.s3CACertHelp') }}</p>
+                                    </Field>
+                                </FormAdvanced>
+
+                                <Separator />
+                                <p class="text-sm font-medium">{{ t('destinationSheet.credentials') }}</p>
+                                <p v-if="isEdit" class="text-muted-foreground text-xs -mt-2">
+                                    {{ t('destinationSheet.keepCredentials') }}
+                                </p>
+
+                                <Field>
+                                    <FieldLabel for="s3-access-key">{{ t('destinationSheet.accessKey') }}</FieldLabel>
+                                    <Input id="s3-access-key" v-model="s3AccessKey" autocomplete="off"
+                                        :class="s3AccessKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="s3AccessKeyError">{{ s3AccessKeyError }}
+                                    </FieldError>
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="s3-secret-key">{{ t('destinationSheet.secretKey') }}</FieldLabel>
+                                    <Input id="s3-secret-key" v-model="s3SecretKey" type="password" autocomplete="off"
+                                        :class="s3SecretKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="s3SecretKeyError">{{ s3SecretKeyError }}
+                                    </FieldError>
+                                </Field>
+                            </template>
+
+                            <!-- ── SFTP ── -->
+                            <template v-if="selectedType === 'sftp'">
+                                <div class="grid grid-cols-3 gap-3">
+                                    <Field class="col-span-2">
+                                        <FieldLabel for="sftp-host">{{ t('destinationSheet.host') }}</FieldLabel>
+                                        <Input id="sftp-host" v-model="sftpHost" :placeholder="t('destinationSheet.hostPlaceholder')" autocomplete="off"
+                                            :class="sftpHostError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="sftpHostError">{{ sftpHostError }}</FieldError>
+                                    </Field>
+                                    <Field>
+                                        <FieldLabel for="sftp-port">
+                                            {{ t('destinationSheet.port') }} <span class="text-muted-foreground font-normal">{{ t('destinationSheet.optionalShort') }}</span>
+                                        </FieldLabel>
+                                        <Input id="sftp-port" v-model="sftpPort" placeholder="22" autocomplete="off"
+                                            :class="sftpPortError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="sftpPortError">{{ sftpPortError }}</FieldError>
+                                    </Field>
+                                </div>
+                                <Field>
+                                    <FieldLabel for="sftp-user">{{ t('destinationSheet.username') }}</FieldLabel>
+                                    <Input id="sftp-user" v-model="sftpUser" :placeholder="t('destinationSheet.usernamePlaceholder')" autocomplete="off"
+                                        :class="sftpUserError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="sftpUserError">{{ sftpUserError }}</FieldError>
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="sftp-path">{{ t('destinationSheet.remotePath') }}</FieldLabel>
+                                    <Input id="sftp-path" v-model="sftpPath" :placeholder="t('destinationSheet.remotePathPlaceholder')" autocomplete="off"
+                                        :class="sftpPathError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="sftpPathError">{{ sftpPathError }}</FieldError>
+                                </Field>
+
+                                <Separator />
+                                <p class="text-sm font-medium">
+                                    {{ t('destinationSheet.authentication') }}
+                                    <span class="text-muted-foreground font-normal"> {{ t('destinationSheet.passwordOrKey') }}</span>
+                                </p>
+                                <p v-if="isEdit" class="text-muted-foreground text-xs -mt-2">
+                                    {{ t('destinationSheet.keepCredentials') }}
+                                </p>
+
+                                <Field>
+                                    <FieldLabel for="sftp-password">
+                                        {{ t('destinationSheet.passwordOptional') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                    </FieldLabel>
+                                    <Input id="sftp-password" v-model="sftpPassword" type="password" autocomplete="off"
+                                        :class="sftpPasswordError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="sftpPasswordError">{{ sftpPasswordError }}</FieldError>
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="sftp-key">
+                                        {{ t('destinationSheet.privateKey') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                    </FieldLabel>
+                                    <textarea id="sftp-key" v-model="sftpPrivateKey" rows="4"
+                                        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                                        class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono" />
+                                </Field>
+
+                                <Separator />
+                                <Field>
+                                    <FieldLabel for="sftp-host-key">
+                                        {{ t('destinationSheet.hostKey') }} <span class="text-muted-foreground font-normal">{{ t('destinationSheet.recommended') }}</span>
+                                    </FieldLabel>
+                                    <textarea id="sftp-host-key" v-model="sftpHostKey" rows="3"
+                                        placeholder="backup.example.com ssh-ed25519 AAAA…"
+                                        class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-xs transition-[color,box-shadow] focus-visible:ring-[3px] resize-none font-mono"
+                                        :class="sftpHostKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="sftpHostKeyError">{{ sftpHostKeyError }}</FieldError>
+                                    <p class="text-muted-foreground text-xs">
+                                        <i18n-t keypath="destinationSheet.hostKeyHelp" scope="global">
+                                            <template #command><code>ssh-keyscan -p {{ sftpPort || '22' }} {{ sftpHost || '<host>' }}</code></template>
+                                        </i18n-t>
+                                    </p>
+                                    <p v-if="!sftpHostKey.trim()" data-testid="sftp-host-key-warning"
+                                        class="text-status-warning text-xs">
+                                        {{ t('destinationSheet.hostKeyWarning') }}
+                                    </p>
+                                </Field>
+                            </template>
+
+                            <!-- ── REST ── -->
+                            <template v-if="selectedType === 'rest'">
+                                <Field>
+                                    <FieldLabel for="rest-url">{{ t('destinationSheet.restUrl') }}</FieldLabel>
+                                    <Input id="rest-url" v-model="restUrl" placeholder="https://rest.example.com/repo" autocomplete="off"
+                                        :class="restUrlError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="restUrlError">{{ restUrlError }}</FieldError>
+                                </Field>
+
+                                <Separator />
+                                <p class="text-sm font-medium">
+                                    {{ t('destinationSheet.credentials') }}
+                                    <span class="text-muted-foreground font-normal"> {{ t('common.optional') }}</span>
+                                </p>
+                                <p v-if="isEdit" class="text-muted-foreground text-xs -mt-2">
+                                    {{ t('destinationSheet.keepCredentials') }}
+                                </p>
+
+                                <Field>
+                                    <FieldLabel for="rest-user">{{ t('destinationSheet.username') }}</FieldLabel>
+                                    <Input id="rest-user" v-model="restUser" autocomplete="off" />
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="rest-password">{{ t('common.password') }}</FieldLabel>
+                                    <Input id="rest-password" v-model="restPassword" type="password" autocomplete="off" />
+                                </Field>
+                            </template>
+
+                            <!-- ── Rclone ── -->
+                            <template v-if="selectedType === 'rclone'">
+                                <Field>
+                                    <FieldLabel for="rclone-remote">{{ t('destinationSheet.rcloneRemote') }}</FieldLabel>
+                                    <Input id="rclone-remote" v-model="rcloneRemote" :placeholder="t('destinationSheet.rcloneRemotePlaceholder')" autocomplete="off"
+                                        :class="rcloneRemoteError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.rcloneRemoteHelp') }}
+                                    </p>
+                                    <FieldError v-if="rcloneRemoteError">{{ rcloneRemoteError }}</FieldError>
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="rclone-path">{{ t('destinationSheet.path') }}</FieldLabel>
+                                    <Input id="rclone-path" v-model="rclonePath" :placeholder="t('destinationSheet.rclonePathPlaceholder')" autocomplete="off"
+                                        :class="rclonePathError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="rclonePathError">{{ rclonePathError }}</FieldError>
+                                </Field>
+                            </template>
+
+                            <!-- Maintenance credentials (ADR 0030), s3 and rest only: a
+                                 second credential set that only the maintenance agent
+                                 receives, so the backup credentials can be ones that
+                                 cannot delete. -->
+                            <template v-if="supportsMaintenance">
+                                <Separator />
+                                <div class="flex flex-col gap-1">
+                                    <p class="text-sm font-medium">
+                                        {{ t('destinationSheet.maintenanceCredentials') }}
+                                        <span class="text-muted-foreground font-normal"> {{ t('common.optional') }}</span>
+                                    </p>
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.maintenanceCredentialsHelp') }}
+                                    </p>
+                                    <p v-if="hasStoredMaintenance && !removeMaintenance" data-testid="maintenance-credentials-stored"
+                                        class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.maintenanceCredentialsStored') }}
+                                    </p>
+                                </div>
+
+                                <template v-if="!removeMaintenance && selectedType === 's3'">
+                                    <Field>
+                                        <FieldLabel for="maint-s3-access-key">{{ t('destinationSheet.accessKey') }}</FieldLabel>
+                                        <Input id="maint-s3-access-key" v-model="maintS3AccessKey" autocomplete="off"
+                                            :class="maintS3AccessKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="maintS3AccessKeyError">{{ maintS3AccessKeyError }}</FieldError>
+                                    </Field>
+                                    <Field>
+                                        <FieldLabel for="maint-s3-secret-key">{{ t('destinationSheet.secretKey') }}</FieldLabel>
+                                        <Input id="maint-s3-secret-key" v-model="maintS3SecretKey" type="password" autocomplete="off"
+                                            :class="maintS3SecretKeyError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="maintS3SecretKeyError">{{ maintS3SecretKeyError }}</FieldError>
+                                    </Field>
+                                </template>
+
+                                <template v-if="!removeMaintenance && selectedType === 'rest'">
+                                    <Field>
+                                        <FieldLabel for="maint-rest-user">{{ t('destinationSheet.username') }}</FieldLabel>
+                                        <Input id="maint-rest-user" v-model="maintRestUser" autocomplete="off"
+                                            :class="maintRestUserError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="maintRestUserError">{{ maintRestUserError }}</FieldError>
+                                    </Field>
+                                    <Field>
+                                        <FieldLabel for="maint-rest-password">{{ t('common.password') }}</FieldLabel>
+                                        <Input id="maint-rest-password" v-model="maintRestPassword" type="password" autocomplete="off" />
+                                    </Field>
+                                    <Field>
+                                        <FieldLabel for="maint-rest-url">
+                                            {{ t('destinationSheet.maintenanceUrl') }} <span class="text-muted-foreground font-normal">{{ t('common.optional') }}</span>
+                                        </FieldLabel>
+                                        <Input id="maint-rest-url" v-model="maintRestUrl" placeholder="https://rest.example.com:8001/repo" autocomplete="off"
+                                            :class="maintRestUrlError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="maintRestUrlError">{{ maintRestUrlError }}</FieldError>
+                                        <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.maintenanceUrlHelp') }}</p>
+                                    </Field>
+                                </template>
+
+                                <div v-if="hasStoredMaintenance" class="flex items-center justify-between gap-4">
+                                    <div>
+                                        <p class="text-sm font-medium">{{ t('destinationSheet.removeMaintenanceCredentials') }}</p>
+                                        <p class="text-muted-foreground text-xs">
+                                            {{ t('destinationSheet.removeMaintenanceCredentialsHelp') }}
+                                        </p>
+                                    </div>
+                                    <Switch data-testid="remove-maintenance-credentials" :model-value="removeMaintenance"
+                                        :aria-label="t('destinationSheet.removeMaintenanceCredentials')"
+                                        @update:model-value="removeMaintenance = $event" />
+                                </div>
+
+                                <Alert v-if="backupCanDelete" data-testid="backup-can-delete-warning" variant="warning">
+                                    <AlertTriangle class="size-4" />
+                                    <AlertDescription class="text-xs">
+                                        {{ t('destinationSheet.backupCanDeleteWarning') }}
+                                    </AlertDescription>
+                                </Alert>
+                            </template>
+                        </FormSection>
+
+                        <!-- 3. Retention (issue #130): one configuration per destination,
+                             applied to every policy's own snapshot pool here, on its
+                             own schedule detached from any backup job. -->
+                        <FormSection :id="sectionId('retention')" :title="t('destinationForm.retention')"
+                            :description="t('destinationForm.retentionHelp')" :icon="Layers" :invalid="isInvalid('retention')">
+                            <div class="flex items-center justify-between">
+                                <div>
+                                    <p class="text-sm font-medium">{{ t('destinationSheet.appendOnly') }}</p>
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.appendOnlyHelp') }}
+                                    </p>
+                                </div>
+                                <Switch :model-value="appendOnly" @update:model-value="(v: boolean) => { appendOnly = v; if (v) retentionEnabled = false }" />
+                            </div>
+
+                            <Alert v-if="appendOnly" variant="warning">
+                                <AlertCircle class="h-4 w-4" />
+                                <AlertDescription class="text-xs">
+                                    {{ t('destinationSheet.appendOnlyWarning') }}
+                                </AlertDescription>
+                            </Alert>
+
+                            <template v-else>
+                                <Alert v-if="retentionNeedsReview" variant="destructive">
+                                    <AlertTriangle class="h-4 w-4" />
+                                    <AlertDescription class="text-xs">
+                                        {{ t('destinationSheet.needsReviewWarning') }}
+                                    </AlertDescription>
+                                </Alert>
+
+                                <div class="flex items-center justify-between">
+                                    <div>
+                                        <p class="text-sm font-medium">{{ t('destinationSheet.enableRetention') }}</p>
+                                        <p class="text-muted-foreground text-xs">
+                                            {{ t('destinationSheet.enableRetentionHelp') }}
+                                        </p>
+                                    </div>
+                                    <Switch :model-value="retentionEnabled" @update:model-value="retentionEnabled = $event" />
+                                </div>
+
+                                <template v-if="retentionEnabled">
+                                    <p class="text-sm font-medium">{{ t('destinationSheet.schedule') }}</p>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        <button v-for="preset in RETENTION_SCHEDULE_PRESETS" :key="preset.value" type="button"
+                                            class="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
+                                            :class="retentionSchedule === preset.value
+                                                ? 'border-primary bg-primary text-primary-foreground'
+                                                : 'border-border hover:border-primary/50 hover:bg-muted'"
+                                            @click="retentionSchedule = preset.value">
+                                            {{ preset.label }}
+                                        </button>
+                                    </div>
+                                    <Field>
+                                        <FieldLabel for="retention-schedule">{{ t('destinationSheet.cronExpression') }}</FieldLabel>
+                                        <Input id="retention-schedule" v-model="retentionSchedule" class="font-mono" placeholder="0 2 * * *"
+                                            :class="retentionScheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="retentionScheduleError">{{ retentionScheduleError }}</FieldError>
+                                        <CronHint v-else :expression="retentionSchedule" />
+                                    </Field>
+
+                                    <p class="text-sm font-medium">{{ t('destinationForm.keepRules') }}</p>
+                                    <p class="text-muted-foreground text-xs -mt-2">
+                                        {{ t('destinationSheet.retentionHelp') }}
+                                    </p>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <Field>
+                                            <FieldLabel for="ret-last" class="flex items-center gap-1">
+                                                {{ t('destinationSheet.retentionLast') }}
+                                                <Tooltip>
+                                                    <TooltipTrigger class="text-muted-foreground hover:text-foreground">
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent class="max-w-60">{{ t('destinationSheet.tipLast') }}</TooltipContent>
+                                                </Tooltip>
+                                            </FieldLabel>
+                                            <Input id="ret-last" v-model="retentionLast" type="number" min="0" :max="MAX_RETENTION_KEEP"
+                                                :class="retentionLastError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                            <FieldError v-if="retentionLastError">{{ retentionLastError }}</FieldError>
+                                        </Field>
+                                        <Field>
+                                            <FieldLabel for="ret-hourly" class="flex items-center gap-1">
+                                                {{ t('destinationSheet.retentionHourly') }}
+                                                <Tooltip>
+                                                    <TooltipTrigger class="text-muted-foreground hover:text-foreground">
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent class="max-w-60">{{ t('destinationSheet.tipHourly') }}</TooltipContent>
+                                                </Tooltip>
+                                            </FieldLabel>
+                                            <Input id="ret-hourly" v-model="retentionHourly" type="number" min="0" :max="MAX_RETENTION_KEEP"
+                                                :class="retentionHourlyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                            <FieldError v-if="retentionHourlyError">{{ retentionHourlyError }}</FieldError>
+                                        </Field>
+                                        <Field>
+                                            <FieldLabel for="ret-daily" class="flex items-center gap-1">
+                                                {{ t('destinationSheet.retentionDaily') }}
+                                                <Tooltip>
+                                                    <TooltipTrigger class="text-muted-foreground hover:text-foreground">
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent class="max-w-60">{{ t('destinationSheet.tipDaily') }}</TooltipContent>
+                                                </Tooltip>
+                                            </FieldLabel>
+                                            <Input id="ret-daily" v-model="retentionDaily" type="number" min="0" :max="MAX_RETENTION_KEEP"
+                                                :class="retentionDailyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                            <FieldError v-if="retentionDailyError">{{ retentionDailyError }}</FieldError>
+                                        </Field>
+                                        <Field>
+                                            <FieldLabel for="ret-weekly" class="flex items-center gap-1">
+                                                {{ t('destinationSheet.retentionWeekly') }}
+                                                <Tooltip>
+                                                    <TooltipTrigger class="text-muted-foreground hover:text-foreground">
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent class="max-w-60">{{ t('destinationSheet.tipWeekly') }}</TooltipContent>
+                                                </Tooltip>
+                                            </FieldLabel>
+                                            <Input id="ret-weekly" v-model="retentionWeekly" type="number" min="0" :max="MAX_RETENTION_KEEP"
+                                                :class="retentionWeeklyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                            <FieldError v-if="retentionWeeklyError">{{ retentionWeeklyError }}</FieldError>
+                                        </Field>
+                                        <Field>
+                                            <FieldLabel for="ret-monthly" class="flex items-center gap-1">
+                                                {{ t('destinationSheet.retentionMonthly') }}
+                                                <Tooltip>
+                                                    <TooltipTrigger class="text-muted-foreground hover:text-foreground">
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent class="max-w-60">{{ t('destinationSheet.tipMonthly') }}</TooltipContent>
+                                                </Tooltip>
+                                            </FieldLabel>
+                                            <Input id="ret-monthly" v-model="retentionMonthly" type="number" min="0" :max="MAX_RETENTION_KEEP"
+                                                :class="retentionMonthlyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                            <FieldError v-if="retentionMonthlyError">{{ retentionMonthlyError }}</FieldError>
+                                        </Field>
+                                        <Field>
+                                            <FieldLabel for="ret-yearly" class="flex items-center gap-1">
+                                                {{ t('destinationSheet.retentionYearly') }}
+                                                <Tooltip>
+                                                    <TooltipTrigger class="text-muted-foreground hover:text-foreground">
+                                                        <svg xmlns="http://www.w3.org/2000/svg" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent class="max-w-60">{{ t('destinationSheet.tipYearly') }}</TooltipContent>
+                                                </Tooltip>
+                                            </FieldLabel>
+                                            <Input id="ret-yearly" v-model="retentionYearly" type="number" min="0" :max="MAX_RETENTION_KEEP"
+                                                :class="retentionYearlyError || retentionKeepError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                            <FieldError v-if="retentionYearlyError">{{ retentionYearlyError }}</FieldError>
+                                        </Field>
+                                    </div>
+                                    <FieldError v-if="retentionKeepError">{{ retentionKeepError }}</FieldError>
+
+                                    <Separator />
+                                    <StaleAlertField id="retention-stale" v-model:mode="retentionStaleMode" v-model:hours="retentionStaleHours"
+                                        :label="t('destinationSheet.retentionStaleAlert')" :help="t('destinationSheet.retentionStaleAlertHelp')"
+                                        :limit-hours="savedAutoLimit('retention')" :error="retentionStaleHoursError" />
+                                    <Field>
+                                        <FieldLabel for="retention-healthcheck-url">{{ t('destinationSheet.retentionHealthchecks') }}</FieldLabel>
+                                        <Input id="retention-healthcheck-url" v-model="retentionHealthcheckURL" placeholder="https://hc-ping.com/your-uuid"
+                                            autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
+                                            :class="retentionHealthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                        <FieldError v-if="retentionHealthcheckURLError">{{ retentionHealthcheckURLError }}</FieldError>
+                                        <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.retentionHealthchecksHelp') }}</p>
+                                    </Field>
+                                    <DestinationRetentionOptions :older-agent="olderAgentWithOptions" />
+                                </template>
+                            </template>
+
+                            <!-- Alerts on snapshots removed outside Arkeep (see the
+                                 server's internal/vanished): off for a repository
+                                 pruned elsewhere on purpose. -->
+                            <Separator />
+                            <div class="flex items-center justify-between gap-4">
+                                <div>
+                                    <p class="text-sm font-medium">{{ t('destinationSheet.externalPruneExpected') }}</p>
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.externalPruneExpectedHelp') }}
+                                    </p>
+                                </div>
+                                <Switch data-testid="external-prune-expected" :model-value="externalPruneExpected"
+                                    :aria-label="t('destinationSheet.externalPruneExpected')"
+                                    @update:model-value="(v: boolean) => { externalPruneExpected = v }" />
+                            </div>
+                        </FormSection>
+
+                        <!-- 4. Integrity check (issue #307): restic check on its own
+                             schedule. Restic never re-reads stored data, so this is the
+                             only way damage surfaces before a restore needs it. -->
+                        <FormSection :id="sectionId('check')" :title="t('destinationForm.check')"
+                            :description="t('destinationForm.checkHelp')" :icon="ShieldCheck" :invalid="isInvalid('check')">
+                            <div class="flex items-center justify-between">
+                                <div>
+                                    <p class="text-sm font-medium">{{ t('destinationSheet.enableCheck') }}</p>
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ t('destinationSheet.enableCheckHelp') }}
+                                    </p>
+                                </div>
+                                <Switch :model-value="checkEnabled" @update:model-value="checkEnabled = $event" />
+                            </div>
+
+                            <template v-if="checkEnabled">
+                                <Field>
+                                    <FieldLabel for="check-mode">{{ t('destinationSheet.checkDepth') }}</FieldLabel>
+                                    <Select :model-value="checkMode" @update:model-value="checkMode = $event as CheckMode">
+                                        <SelectTrigger id="check-mode">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem v-for="m in CHECK_MODES" :key="m.value" :value="m.value">
+                                                {{ m.label }}
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                    <p class="text-muted-foreground text-xs">
+                                        {{ CHECK_MODES.find(m => m.value === checkMode)?.description }}
+                                    </p>
+                                </Field>
+
+                                <Field v-if="checkMode === 'subset'">
+                                    <FieldLabel for="check-subset">{{ t('destinationSheet.dataPercent') }}</FieldLabel>
+                                    <Input id="check-subset" v-model="checkSubsetPercent" type="number" min="1" max="100"
+                                        :class="checkSubsetPercentError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="checkSubsetPercentError">{{ checkSubsetPercentError }}</FieldError>
+                                </Field>
+
+                                <Field v-if="checkMode === 'rolling'">
+                                    <FieldLabel for="check-rolling-parts">{{ t('destinationSheet.rollingParts') }}</FieldLabel>
+                                    <Input id="check-rolling-parts" v-model="checkRollingParts" type="number" min="2" max="256"
+                                        :class="checkRollingPartsError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="checkRollingPartsError">{{ checkRollingPartsError }}</FieldError>
+                                    <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.rollingPartsHelp') }}</p>
+                                </Field>
+
+                                <p class="text-sm font-medium">{{ t('destinationSheet.schedule') }}</p>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button v-for="preset in CHECK_SCHEDULE_PRESETS" :key="preset.value" type="button"
+                                        class="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
+                                        :class="checkSchedule === preset.value
+                                            ? 'border-primary bg-primary text-primary-foreground'
+                                            : 'border-border hover:border-primary/50 hover:bg-muted'"
+                                        @click="checkSchedule = preset.value">
+                                        {{ preset.label }}
+                                    </button>
+                                </div>
+                                <Field>
+                                    <FieldLabel for="check-schedule">{{ t('destinationSheet.cronExpression') }}</FieldLabel>
+                                    <Input id="check-schedule" v-model="checkSchedule" class="font-mono" :placeholder="DEFAULT_CHECK_SCHEDULE"
+                                        :class="checkScheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="checkScheduleError">{{ checkScheduleError }}</FieldError>
+                                    <CronHint v-else :expression="checkSchedule" />
+                                </Field>
+
+                                <Separator />
+                                <StaleAlertField id="check-stale" v-model:mode="checkStaleMode" v-model:hours="checkStaleHours"
+                                    :label="t('destinationSheet.checkStaleAlert')" :help="t('destinationSheet.checkStaleAlertHelp')"
+                                    :limit-hours="savedAutoLimit('check')" :error="checkStaleHoursError" />
+                                <Field>
+                                    <FieldLabel for="check-healthcheck-url">{{ t('destinationSheet.checkHealthchecks') }}</FieldLabel>
+                                    <Input id="check-healthcheck-url" v-model="checkHealthcheckURL" placeholder="https://hc-ping.com/your-uuid"
+                                        autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
+                                        :class="checkHealthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="checkHealthcheckURLError">{{ checkHealthcheckURLError }}</FieldError>
+                                    <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.checkHealthchecksHelp') }}</p>
+                                </Field>
+                            </template>
+                        </FormSection>
+
+                        <!-- 5. Maintenance agent: runs both retention sweeps and
+                             integrity checks, so it is shown as soon as either is on. -->
+                        <FormSection v-if="needsMaintenanceAgent" :id="sectionId('agent')"
+                            :title="t('destinationSheet.maintenanceAgent')" :description="t('destinationSheet.maintenanceAgentHelp')"
+                            :icon="Server" :invalid="isInvalid('agent')">
+                            <Field>
+                                <FieldLabel for="retention-agent" class="sr-only">{{ t('destinationSheet.maintenanceAgent') }}</FieldLabel>
+                                <AsyncCombobox
+                                    endpoint="/api/v1/agents"
+                                    :model-value="retentionAgentId"
+                                    :initial-label="props.destination?.retention_agent_name"
+                                    :placeholder="t('destinationSheet.selectAgent')"
+                                    :class="retentionAgentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
+                                    @update:model-value="retentionAgentId = $event"
+                                />
+                                <FieldError v-if="retentionAgentError">{{ retentionAgentError }}</FieldError>
+                            </Field>
+                        </FormSection>
+
+                        <!-- 6. Import an existing repository: plain create mode only (not clone) -->
+                        <FormSection v-if="!isEdit && !isClone" :id="sectionId('import')"
+                            :title="t('destinationSheet.importRepository')" :description="t('destinationSheet.importRepositoryHelp')"
+                            :icon="Archive" :invalid="isInvalid('import')">
+                            <template #actions>
+                                <Switch :model-value="importEnabled" :aria-label="t('destinationSheet.importRepository')"
+                                    @update:model-value="importEnabled = $event" />
+                            </template>
+                            <template v-if="importEnabled" #default>
+                                <Field>
+                                    <FieldLabel for="import-agent">{{ t('destinationSheet.agent') }}</FieldLabel>
+                                    <AsyncCombobox
+                                        endpoint="/api/v1/agents"
+                                        :model-value="importAgentId"
+                                        :placeholder="t('destinationSheet.selectAgent')"
+                                        :class="importAgentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
+                                        @update:model-value="importAgentId = $event"
+                                    />
+                                    <FieldError v-if="importAgentError">{{ importAgentError }}</FieldError>
+                                </Field>
+                                <Field>
+                                    <FieldLabel for="import-password">{{ t('destinationSheet.repoPassword') }}</FieldLabel>
+                                    <Input id="import-password" v-model="importRepoPassword" type="password"
+                                        autocomplete="off" :placeholder="t('destinationSheet.repoPasswordPlaceholder')"
+                                        :class="importPasswordError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                                    <FieldError v-if="importPasswordError">{{ importPasswordError }}</FieldError>
+                                </Field>
+                                <Transition enter-active-class="transition-all duration-200"
+                                    enter-from-class="-translate-y-1 opacity-0" leave-active-class="transition-all duration-150"
+                                    leave-to-class="-translate-y-1 opacity-0">
+                                    <p v-if="importError" class="text-xs text-destructive flex items-start gap-1.5">
+                                        <AlertCircle class="size-3.5 mt-0.5 shrink-0" />
+                                        {{ importError }}
+                                    </p>
+                                </Transition>
+                                <p class="text-xs text-muted-foreground">
+                                    {{ t('destinationSheet.importTestNote') }}
+                                </p>
+                            </template>
+                        </FormSection>
                     </div>
+                </div>
 
-                    <SheetFooter class="mt-2 px-0">
-                        <Button type="button" variant="outline" :disabled="submitting" @click="onOpenChange(false)">
-                            {{ t('destinationSheet.cancel') }}
-                        </Button>
-                        <Button type="submit" :disabled="submitting">
-                            <Loader2 v-if="submitting" class="size-4 animate-spin" />
-                            {{ submitting ? (importEnabled ? t('destinationSheet.importing') : t('destinationSheet.saving')) : (isEdit ? t('destinationSheet.saveChanges') : (importEnabled ? t('destinationSheet.createAndImport') : t('destinationSheet.createDestination'))) }}
-                        </Button>
-                    </SheetFooter>
-
-                </FieldGroup>
+                <SheetFooter class="grid grid-cols-2 gap-2 border-t bg-background px-4 py-3 sm:flex sm:flex-row sm:justify-end sm:px-6">
+                    <Button type="button" variant="outline" :disabled="submitting" @click="onOpenChange(false)">
+                        {{ t('destinationSheet.cancel') }}
+                    </Button>
+                    <Button type="submit" :disabled="submitting">
+                        <Loader2 v-if="submitting" class="size-4 animate-spin" />
+                        {{ submitting ? (importEnabled ? t('destinationSheet.importing') : t('destinationSheet.saving')) : (isEdit ? t('destinationSheet.saveChanges') : (importEnabled ? t('destinationSheet.createAndImport') : t('destinationSheet.createDestination'))) }}
+                    </Button>
+                </SheetFooter>
             </form>
         </SheetContent>
     </Sheet>

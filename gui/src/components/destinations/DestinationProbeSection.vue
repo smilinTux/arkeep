@@ -16,7 +16,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { AlertTriangle, FlaskConical, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, ProbeDestinationRequest, ProbeDestinationResponse } from '@/types'
-import { formatBytes, formatDate } from '@/lib/jobUtils'
+import { formatBytes, formatDate } from '@/lib/format'
 import { isStale, orderedRoles, probeRows, probeStatusClass, probeWarnings } from '@/lib/destinationProbe'
 
 const { t } = useI18n()
@@ -77,9 +77,9 @@ async function runProbe() {
 </script>
 
 <template>
-    <div class="border rounded-md p-4 flex flex-col gap-4" data-testid="probe-section">
+    <div class="flex flex-col gap-4 rounded-xl border bg-card px-4 py-4 text-card-foreground shadow-xs sm:px-5" data-testid="probe-section">
         <div class="flex flex-col gap-1">
-            <h2 class="text-sm font-semibold">{{ t('destinationProbe.title') }}</h2>
+            <h2 class="text-base font-semibold">{{ t('destinationProbe.title') }}</h2>
             <p class="text-sm text-muted-foreground">{{ t('destinationProbe.help') }}</p>
         </div>
 

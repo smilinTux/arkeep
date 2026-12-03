@@ -56,6 +56,17 @@ const agent: Agent = {
 async function mountWith(a: Agent) {
   vi.mocked(api).mockImplementation(async (url: string) => {
     if (url.includes('/jobs')) return { data: { items: [], total: 0 } }
+    if (url.includes('/policies')) {
+      return {
+        data: {
+          items: [
+            { id: 'p1', name: 'nas files', agent_id: 'a1', schedule: '0 3 * * *', enabled: true, recent_jobs: [] },
+            { id: 'p2', name: 'web files', agent_id: 'a2', schedule: '0 3 * * *', enabled: true, recent_jobs: [] },
+          ],
+          total: 2,
+        },
+      }
+    }
     return { data: a }
   })
   const pinia = createPinia()
@@ -110,5 +121,13 @@ describe('AgentDetailPage', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('lists the policies that back up this agent on its Overview', async () => {
+    const wrapper = await mountWith(agent)
+    const rows = wrapper.findAll('[data-testid="agent-policy"]')
+    expect(rows).toHaveLength(1)
+    const link = rows[0]!.findComponent({ name: 'RouterLink' })
+    expect(link.props('to')).toEqual({ name: 'policy-detail', params: { id: 'p1' } })
   })
 })
