@@ -27,6 +27,16 @@ import {
     FieldLabel,
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
+import DestinationRetentionOptions from '@/components/destinations/DestinationRetentionOptions.vue'
+import {
+    hasWithinRule,
+    retentionOptionsBody,
+    retentionOptionsDefaults,
+    retentionOptionsFromDestination,
+    retentionOptionsIssues,
+    retentionOptionsSchema,
+    usesRetentionOptions,
+} from '@/lib/retentionOptions'
 import {
     Select,
     SelectContent,
@@ -207,6 +217,7 @@ function defaultValues() {
         check_schedule: DEFAULT_CHECK_SCHEDULE,
         check_mode: 'subset' as CheckMode,
         check_subset_percent: 5 as number | string,
+        ...retentionOptionsDefaults(),
     }
 }
 
@@ -292,6 +303,7 @@ const schema = toTypedSchema(
         // Checked in superRefine, only for a subset check. Not a z.union:
         // @vee-validate/zod reads zod 3 union errors and fails on zod 4 ones.
         check_subset_percent: z.unknown(),
+        ...retentionOptionsSchema,
     }).superRefine((v, ctx) => {
         const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
 
@@ -314,9 +326,13 @@ const schema = toTypedSchema(
         const retentionOn = v.retention_enabled && !v.append_only
         if (retentionOn) {
             if (!v.retention_schedule.trim()) issue('retention_schedule', t('destinationSheet.validation.scheduleRequired'))
-            // With no keep rule restic forget removes nothing.
-            if (RETENTION_KEEP_FIELDS.every((f) => Number(v[f]) === 0)) {
+            // With no keep rule restic forget removes nothing. A keep-within
+            // rule counts as one.
+            if (RETENTION_KEEP_FIELDS.every((f) => Number(v[f]) === 0) && !hasWithinRule(v as FormValues)) {
                 issue('retention_keep', t('destinationSheet.validation.keepRequired'))
+            }
+            for (const i of retentionOptionsIssues(v as FormValues)) {
+                issue(i.field, t(`retentionOptions.validation.${i.key}`))
             }
         }
 
@@ -398,6 +414,11 @@ const { value: checkMode } = useField<CheckMode>('check_mode')
 const { value: checkSubsetPercent, errorMessage: checkSubsetPercentError } = useField<number | string>('check_subset_percent')
 
 const retentionNeedsReview = ref(false)
+// The destination uses retention options its maintenance agent cannot apply.
+const olderAgentWithOptions = computed(() =>
+    !!props.destination && !props.destination.retention_options_available &&
+    !!props.destination.retention_agent_id && usesRetentionOptions(props.destination),
+)
 const submitError = ref<string | null>(null)
 const importError = ref<string | null>(null)
 const importResult = ref<ImportDestinationResponse | null>(null)
@@ -451,6 +472,7 @@ function valuesFromDestination(dest: Destination, asClone: boolean): FormValues 
         check_schedule: dest.check_schedule || DEFAULT_CHECK_SCHEDULE,
         check_mode: dest.check_mode,
         check_subset_percent: dest.check_subset_percent,
+        ...retentionOptionsFromDestination(dest),
     }
 
     switch (dest.type as DestType) {
@@ -535,6 +557,7 @@ const onSubmit = handleSubmit(async (formValues) => {
         check_schedule: values.check_schedule,
         check_mode: values.check_mode,
         check_subset_percent: Number(values.check_subset_percent),
+        ...retentionOptionsBody(values),
     }
 
     try {
@@ -1031,6 +1054,7 @@ function onOpenChange(value: boolean) {
                                 </Field>
                             </div>
                             <FieldError v-if="retentionKeepError">{{ retentionKeepError }}</FieldError>
+                            <DestinationRetentionOptions :older-agent="olderAgentWithOptions" />
                         </template>
                     </template>
 

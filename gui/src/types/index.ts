@@ -186,6 +186,29 @@ export interface Destination {
   // configuration to inherit unambiguously. Cleared once an admin explicitly
   // saves retention config for this destination.
   retention_needs_review: boolean
+  // More keep rules: restic durations such as '30d' or '1y6m' for
+  // --keep-within and --keep-within-{hourly,daily,...}, '' for no such rule,
+  // and tags whose snapshots are always kept (--keep-tag).
+  retention_within: string
+  retention_within_hourly: string
+  retention_within_daily: string
+  retention_within_weekly: string
+  retention_within_monthly: string
+  retention_within_yearly: string
+  retention_keep_tags: string[]
+  // prune_schedule: cron expression of the destination's own prune job; ''
+  // prunes with every retention run, as before. prune_max_unused is restic's
+  // --max-unused ('5%', '10G', 'unlimited'), '' for restic's default.
+  prune_schedule: string
+  prune_max_unused: string
+  // Most recent completed prune job: last_prune_status is '' when none has
+  // completed yet.
+  last_prune_at: string // RFC3339, '' if never
+  last_prune_status: '' | 'succeeded' | 'failed'
+  last_prune_job_id: string
+  // retention_options_available: the maintenance agent applies the options
+  // above; an older one does not, and the server refuses them for it.
+  retention_options_available: boolean
 
   // Integrity check (issue #307) — restic check on its own schedule, run by
   // retention_agent_id, the destination's maintenance agent.
