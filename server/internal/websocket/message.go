@@ -61,6 +61,11 @@ const (
 	// MsgJobLog is sent for each streamed log line during an active backup.
 	MsgJobLog MessageType = "job.log"
 
+	// MsgJobProgress is published on ChangesTopic with the progress of a
+	// running job (jobprogress.Event), at most once a second per job, so
+	// that job lists show it without following each job's own topic.
+	MsgJobProgress MessageType = "job.progress"
+
 	// MsgAgentStatus is sent when an agent connects, disconnects, or errors.
 	MsgAgentStatus MessageType = "agent.status"
 
@@ -101,6 +106,7 @@ type Message struct {
 	// Payload carries the event-specific data. The shape varies by Type:
 	//   - job.status:    {"status":"running","started_at":"..."}
 	//   - job.log:       {"level":"info","message":"...","timestamp":"..."}
+	//   - job.progress:  {"job_id":"...","percent_done":0.58,"bytes_done":...}
 	//   - agent.status:  {"status":"online","ip_address":"..."}
 	//   - agent.metrics: {"cpu_percent":12.5,"mem_percent":60.1,"disk_percent":45.0}
 	//   - notification:  {"id":"...","type":"...","title":"...","body":"..."}

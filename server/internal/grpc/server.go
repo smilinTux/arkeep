@@ -36,6 +36,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/agentmanager"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
@@ -77,8 +78,9 @@ type Server struct {
 	pendingDispatch PendingDispatcher // may be nil in tests that don't need it
 	queue           QueueNotifier     // may be nil in tests that don't need it
 	notifSvc        notification.Service
-	pinger          *healthcheck.Pinger // may be nil when not wired (tests)
-	metrics         *metrics.Metrics    // may be nil when metrics are disabled
+	pinger          *healthcheck.Pinger  // may be nil when not wired (tests)
+	metrics         *metrics.Metrics     // may be nil when metrics are disabled
+	progress        *jobprogress.Tracker // may be nil (tests)
 	logger          *zap.Logger
 	sharedSecret    string // shared secret agents must present in gRPC metadata
 	tlsCertFile     string
@@ -126,6 +128,9 @@ type Config struct {
 	// Metrics is the Prometheus metrics collector. Optional — if nil, no
 	// job metrics are recorded.
 	Metrics *metrics.Metrics
+	// Progress records the last progress of each running job from its log
+	// stream, for the job lists. Optional — if nil, lists show none.
+	Progress *jobprogress.Tracker
 }
 
 // New creates a new Server instance with the given dependencies.
@@ -153,6 +158,7 @@ func New(
 		notifSvc:          cfg.NotifService,
 		pinger:            cfg.Pinger,
 		metrics:           cfg.Metrics,
+		progress:          cfg.Progress,
 		logger:            logger.Named("grpc"),
 		sharedSecret:      cfg.SharedSecret,
 		tlsCertFile:       cfg.TLSCertFile,
@@ -696,6 +702,7 @@ func (s *Server) ReportJobStatus(ctx context.Context, req *proto.JobStatusReport
 	// elapsed-time display without waiting for a full REST fetch.
 	if dbStatus == "succeeded" || dbStatus == "failed" || dbStatus == "cancelled" {
 		wsPayload["finished_at"] = now.Format(time.RFC3339)
+		s.progress.Remove(req.JobId)
 
 		// Release any busy gate the job still holds (issue #283). Normally each
 		// destination's result releases its own, but a job that ends before
@@ -855,6 +862,22 @@ func isResticEvent(msg string) bool {
 	return len(msg) > 0 && msg[0] == '{' && strings.Contains(msg, `"message_type"`)
 }
 
+// recordProgress keeps the progress in a restic event of job jobID for the job
+// lists, and announces it to every client when it is due (at most once per
+// jobprogress.PublishInterval, so that a list of running jobs stays cheap).
+func (s *Server) recordProgress(jobID, msg string) {
+	p, ok := jobprogress.Parse(msg)
+	if !ok {
+		return
+	}
+	if p, due := s.progress.Update(jobID, p); due {
+		s.hub.Publish(websocket.ChangesTopic, websocket.Message{
+			Type:    websocket.MsgJobProgress,
+			Payload: jobprogress.Event{JobID: jobID, Progress: p},
+		})
+	}
+}
+
 func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 	var (
 		entries  []*proto.LogEntry
@@ -923,6 +946,9 @@ func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 			}
 			jobID = parsed
 			jobIDSet = true
+			// The stream ends with the job, or with the agent's connection:
+			// either way the job is no longer making progress.
+			defer s.progress.Remove(jobID.String())
 		}
 
 		// Publish each log line to WebSocket in real-time so the GUI can
@@ -947,6 +973,7 @@ func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 		// the GUI progress bar but never persisted — it is transient data already
 		// captured structurally via ReportJobStatus and ReportDestinationStatus.
 		if isResticEvent(entry.Message) {
+			s.recordProgress(entry.JobId, entry.Message)
 			continue
 		}
 

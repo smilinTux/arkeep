@@ -31,6 +31,7 @@ import (
 	grpcserver "github.com/arkeep-io/arkeep/server/internal/grpc"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/housekeeping"
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/jobreport"
 	"github.com/arkeep-io/arkeep/server/internal/logretention"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
@@ -479,6 +480,9 @@ func run(ctx context.Context, cfg *config) error {
 	background.Go(func() { agentWatchdogSvc.Start(ctx) })
 
 	// --- gRPC server ---
+	// jobProgress holds the last progress of running jobs: the gRPC server
+	// records it from the job logs, the API adds it to the jobs it returns.
+	jobProgress := jobprogress.New(jobprogress.PublishInterval)
 	grpcSrv := grpcserver.New(
 		grpcserver.Config{
 			SharedSecret:    cfg.agentSecret,
@@ -490,6 +494,7 @@ func run(ctx context.Context, cfg *config) error {
 			NotifService:    notifService,
 			Pinger:          hcPinger,
 			Metrics:         m,
+			Progress:        jobProgress,
 		},
 		agentMgr,
 		agentRepo,
@@ -526,6 +531,7 @@ func run(ctx context.Context, cfg *config) error {
 		AgentManager:       agentMgr,
 		Logger:             logger,
 		Hub:                wsHub,
+		Progress:           jobProgress,
 		Users:              userRepo,
 		Agents:             agentRepo,
 		Destinations:       destinationRepo,

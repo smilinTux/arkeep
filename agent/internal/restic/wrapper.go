@@ -261,6 +261,14 @@ type ProgressEvent struct {
 	TotalFiles  uint64  `json:"total_files"`
 	TotalBytes  uint64  `json:"total_bytes"`
 
+	// Status-only fields, carried to the GUI's live progress. restic omits
+	// SecondsRemaining until it can estimate it, and lists in CurrentFiles
+	// the files it is reading at the moment (one per worker).
+	SecondsElapsed   uint64   `json:"seconds_elapsed,omitempty"`
+	SecondsRemaining uint64   `json:"seconds_remaining,omitempty"`
+	ErrorCount       uint64   `json:"error_count,omitempty"`
+	CurrentFiles     []string `json:"current_files,omitempty"`
+
 	// Summary-only fields — only present when MessageType == "summary".
 	// SnapshotID is the full SHA256 ID of the snapshot created by this backup run.
 	// The other summary figures are decoded from Raw (see summaryInterceptor).
