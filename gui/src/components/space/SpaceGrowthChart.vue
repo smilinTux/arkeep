@@ -72,7 +72,9 @@ const template = (d: GrowthPoint, xv: number | Date) => {
     <div class="flex flex-col gap-2">
         <div class="h-48" role="img" :aria-label="ariaLabel">
             <ChartContainer :config="config" :cursor="true">
-                <VisXYContainer :data="points" :y-domain-min-constraint="[0, 0]">
+                <!-- No container data: it would replace each mark's own data, and
+                     the area would run on to the projection's end at zero. -->
+                <VisXYContainer :y-domain-min-constraint="[0, 0]">
                     <VisArea :data="actual" :x="x" :y="yStored" color="var(--color-stored)" :opacity="0.25" :line="true" />
                     <VisLine :data="projection" :x="x" :y="yProjected" color="var(--color-projected)"
                         :line-width="2" :line-dash-array="[5, 5]" />
@@ -80,7 +82,7 @@ const template = (d: GrowthPoint, xv: number | Date) => {
                         :grid-line="false" />
                     <VisAxis type="y" :num-ticks="4" :tick-format="(v: number) => formatBytes(v)" />
                     <ChartTooltip />
-                    <ChartCrosshair :template="template" color="var(--color-stored)" />
+                    <ChartCrosshair :data="points" :x="x" :y="[yStored, yProjected]" :template="template" color="var(--color-stored)" />
                 </VisXYContainer>
             </ChartContainer>
         </div>
