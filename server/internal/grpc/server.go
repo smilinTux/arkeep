@@ -848,12 +848,20 @@ func (s *Server) recordJobMetrics(ctx context.Context, jobID uuid.UUID, dbStatus
 
 // StreamLogs handles the client-streaming RPC for job log ingestion.
 // The agent streams log entries in real-time during job execution.
-// Entries are flushed to the database in batches of logFlushBatchSize so that
-// the GUI can show partial logs for in-progress jobs on page reload.
-// Any remaining entries are flushed when the stream closes.
+// Entries are flushed to the database in batches of logFlushBatchSize, or
+// logFlushInterval after the oldest unflushed one arrived, so that the GUI can
+// show partial logs for in-progress jobs on page reload. Any remaining entries
+// are flushed when the stream closes.
 //
 // See server/internal/repository/job.go for the BulkCreateLogs implementation.
-const logFlushBatchSize = 50
+const (
+	logFlushBatchSize = 50
+	// logFlushInterval bounds how long a log line waits for its batch. The
+	// restic events that keep a backup's stream busy are not stored, so a
+	// whole job often logs fewer lines than a batch: without it, a running
+	// job's log stayed empty on reload until the job ended.
+	logFlushInterval = 2 * time.Second
+)
 
 // isResticEvent reports whether a log message is a restic JSON telemetry event
 // (message_type: status/summary/error). These are broadcast live for the GUI
@@ -884,6 +892,8 @@ func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 		jobID    uuid.UUID
 		jobIDSet bool
 		flushed  int // index into entries up to which we have already persisted
+		// pendingSince is when the oldest entry not yet persisted arrived.
+		pendingSince time.Time
 	)
 
 	// flushBatch persists entries[flushed:end] to the DB.
@@ -974,14 +984,20 @@ func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 		// captured structurally via ReportJobStatus and ReportDestinationStatus.
 		if isResticEvent(entry.Message) {
 			s.recordProgress(entry.JobId, entry.Message)
-			continue
+		} else {
+			if len(entries) == flushed {
+				pendingSince = time.Now()
+			}
+			entries = append(entries, entry)
 		}
 
-		entries = append(entries, entry)
-
-		// Flush to DB every logFlushBatchSize entries so the GUI can show
-		// partial logs on page reload without waiting for stream completion.
-		if len(entries)-flushed >= logFlushBatchSize {
+		// Flush to DB every logFlushBatchSize entries, or once the oldest
+		// pending one has waited logFlushInterval, so the GUI can show partial
+		// logs on page reload without waiting for stream completion. Checked
+		// on every entry: during a backup, restic events arrive several times
+		// a second.
+		if pending := len(entries) - flushed; pending >= logFlushBatchSize ||
+			(pending > 0 && time.Since(pendingSince) >= logFlushInterval) {
 			flushBatch(len(entries))
 		}
 	}

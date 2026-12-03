@@ -91,3 +91,52 @@ func TestReportJobStatus_ForgetsProgressOfEndedJob(t *testing.T) {
 		t.Error("progress kept after the job succeeded")
 	}
 }
+
+// TestStreamLogs_StoresLinesOfARunningJob checks that the plain lines of a
+// job's log are stored while the job runs, within a few seconds, although
+// they are fewer than a batch: the restic events around them are not stored,
+// and the GUI reloads a running job's log from the database.
+func TestStreamLogs_StoresLinesOfARunningJob(t *testing.T) {
+	f := newReconcileFixture(t)
+	ctx := context.Background()
+
+	stream, err := f.agent.client.StreamLogs(ctx)
+	if err != nil {
+		t.Fatalf("StreamLogs: %v", err)
+	}
+	t.Cleanup(func() { _, _ = stream.CloseAndRecv() })
+	send := func(msg string) {
+		t.Helper()
+		if err := stream.Send(&proto.LogEntry{
+			JobId: f.jobID.String(), AgentId: f.agent.agentID, Level: proto.LogLevel_LOG_LEVEL_INFO,
+			Message: msg, Timestamp: timestamppb.Now(),
+		}); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+	}
+
+	send("backing up to destination " + f.destID.String())
+	status := `{"message_type":"status","percent_done":0.1,"destination_id":"` + f.destID.String() + `"}`
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		// restic keeps reporting while the line waits for its batch.
+		send(status)
+		logs, err := f.ts.jobRepo.GetLogs(ctx, f.jobID)
+		if err != nil {
+			t.Fatalf("GetLogs: %v", err)
+		}
+		if len(logs) == 1 {
+			if logs[0].Message != "backing up to destination "+f.destID.String() {
+				t.Errorf("stored %q", logs[0].Message)
+			}
+			return
+		}
+		if len(logs) > 1 {
+			t.Fatalf("stored %d lines, want only the plain one", len(logs))
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the line of the running job was not stored")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
