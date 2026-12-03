@@ -33,6 +33,7 @@ import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import { formatBytes, formatElapsed, formatShortDate } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -196,15 +197,11 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('dashboard.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('dashboard.subtitle') }}
-                </p>
-            </div>
-            <RefreshButton live :loading="loading" :refresh="fetchAll" />
-        </div>
+        <PageHeader :title="t('dashboard.title')" :description="t('dashboard.subtitle')">
+            <template #extra>
+                <RefreshButton live :loading="loading" :refresh="fetchAll" />
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

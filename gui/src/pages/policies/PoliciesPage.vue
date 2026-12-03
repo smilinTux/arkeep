@@ -56,6 +56,7 @@ import PolicySheet from '@/components/policies/PolicySheet.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 interface PolicyListResponse {
     items: Policy[]
@@ -248,21 +249,12 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('policies.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('policies.subtitle') }}
-                </p>
-            </div>
-            <div class="flex items-center gap-2">
+        <PageHeader :title="t('policies.title')" :description="t('policies.subtitle')"
+            :actions="[{ key: 'new-policy', label: t('policies.newPolicy'), icon: Plus, kind: 'primary', hidden: !authStore.isAdmin, onSelect: openCreate }]">
+            <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchPolicies" />
-                <Button v-if="authStore.isAdmin" @click="openCreate">
-                    <Plus class="w-4 h-4" />
-                    {{ t('policies.newPolicy') }}
-                </Button>
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

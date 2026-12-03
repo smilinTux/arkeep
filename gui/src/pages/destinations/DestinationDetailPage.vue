@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
@@ -26,12 +26,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-    ArrowLeft,
     RefreshCw,
     PencilLine,
     Trash2,
     Play,
-    Loader2,
     CalendarClock,
     AlertTriangle,
     RefreshCcw,
@@ -39,6 +37,9 @@ import {
     DatabaseBackup,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import type { PageAction } from '@/components/shared/pageActions'
+import { usePageTitle } from '@/composables/usePageTitle'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
@@ -70,6 +71,29 @@ const destinationId = route.params.id as string
 // ---------------------------------------------------------------------------
 
 const destination = ref<Destination | null>(null)
+
+usePageTitle(() => destination.value?.name)
+
+// Header actions: what runs on the repository first, then editing; starting
+// a new repository and deleting stay in the overflow menu.
+const headerActions = computed<PageAction[]>(() => {
+    const d = destination.value
+    const admin = authStore.isAdmin
+    if (!d || loading.value) return []
+    return [
+        { key: 'run-retention', label: t('destinationDetail.runRetentionNow'), icon: Play, busy: triggerLoading.value,
+            hidden: !admin || !d.retention_enabled || d.append_only, onSelect: triggerRetention },
+        { key: 'run-check', label: t('destinationDetail.runCheckNow'), icon: ShieldCheck, busy: checkLoading.value,
+            hidden: !admin || !d.retention_agent_id, onSelect: triggerCheck },
+        { key: 'sync-snapshots', label: t('destinationDetail.syncSnapshots'), icon: RefreshCcw, busy: syncLoading.value,
+            hidden: !admin, onSelect: syncSnapshots },
+        { key: 'edit', label: t('common.edit'), icon: PencilLine, hidden: !admin, onSelect: () => { editSheetOpen.value = true } },
+        { key: 'reset-repository', label: t('destinationDetail.newRepository'), icon: DatabaseBackup, kind: 'menu',
+            hidden: !admin || !d.repo_initialized_at, onSelect: () => { resetRepoDialogOpen.value = true } },
+        { key: 'delete', label: t('common.delete'), icon: Trash2, kind: 'destructive', hidden: !admin,
+            onSelect: () => { deleteDialogOpen.value = true } },
+    ]
+})
 const loading = ref(true)
 const error = ref<string | null>(null)
 
@@ -273,88 +297,40 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
     <div class="flex flex-col gap-6 p-6">
 
         <!-- ── Header ─────────────────────────────────────────────────────── -->
-        <div class="flex items-start justify-between gap-4">
-            <div class="flex items-center gap-3">
-                <Button variant="ghost" size="icon" :aria-label="t('destinationDetail.backToDestinations')" @click="router.push('/destinations')">
-                    <ArrowLeft class="w-4 h-4" />
-                </Button>
-                <div>
-                    <div v-if="loading" class="flex flex-col gap-1.5">
-                        <Skeleton class="w-48 h-6" />
-                        <Skeleton class="w-32 h-4" />
-                    </div>
-                    <template v-else-if="destination">
-                        <div class="flex items-center gap-2.5 flex-wrap">
-                            <h1 class="text-2xl font-semibold tracking-tight">{{ destination.name }}</h1>
-                            <StatusBadge v-if="!destination.enabled" status="idle" :label="t('common.disabled')" />
-                            <Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
-                            <StatusBadge v-if="destination.maintenance" status="warning"
-                                :label="t('destinationDetail.inMaintenance')" />
-                            <Badge v-if="destination.locks.length" variant="outline">{{ lockLabel(destination.locks) }}</Badge>
-                            <StatusBadge v-if="destination.retention_needs_review" status="warning"
-                                :label="t('destinations.retentionNeedsReview')" />
-                        </div>
-                        <p class="mt-0.5 text-sm text-muted-foreground">
-                            <i18n-t keypath="destinationDetail.type" scope="global">
-                                <template #type><span class="font-medium text-foreground uppercase">{{ typeLabel(destination.type) }}</span></template>
-                            </i18n-t>
-                            <span v-if="destination.policy_count > 0">
-                                · {{ t('destinationDetail.usedBy', destination.policy_count, { named: { n: destination.policy_count } }) }}
-                            </span>
-                            <span v-if="destination.locks.length">
-                                · {{ t('destinationDetail.inUseSince', { since: formatDateTime(destination.locks[0].since) }) }}
-                                <template v-for="(lock, i) in destination.locks" :key="lock.job_id">
-                                    <template v-if="i > 0">{{ t('common.listSeparator') }}</template>
-                                    <RouterLink :to="{ name: 'job-detail', params: { id: lock.job_id } }"
-                                        class="underline underline-offset-4 hover:text-foreground">
-                                        {{ destination.locks.length === 1 ? t('destinationDetail.thisJob') : t('destinationDetail.jobNumber', { n: i + 1 }) }}
-                                    </RouterLink>
-                                </template>
-                                — {{ lockExplanation(destination.locks) }}
-                            </span>
-                        </p>
-                    </template>
-                </div>
-            </div>
-
-            <!-- Actions -->
-            <div v-if="!loading && destination" class="flex items-center gap-2">
+        <PageHeader :title="destination?.name" :loading="loading" back="/destinations"
+            :back-label="t('destinationDetail.backToDestinations')" :actions="headerActions">
+            <template v-if="destination" #status>
+                <StatusBadge v-if="!destination.enabled" status="idle" :label="t('common.disabled')" />
+                <Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
+                <StatusBadge v-if="destination.maintenance" status="warning"
+                :label="t('destinationDetail.inMaintenance')" />
+                <Badge v-if="destination.locks.length" variant="outline">{{ lockLabel(destination.locks) }}</Badge>
+                <StatusBadge v-if="destination.retention_needs_review" status="warning"
+                :label="t('destinations.retentionNeedsReview')" />
+            </template>
+            <template v-if="destination" #description>
+                    <i18n-t keypath="destinationDetail.type" scope="global">
+                        <template #type><span class="font-medium text-foreground uppercase">{{ typeLabel(destination.type) }}</span></template>
+                    </i18n-t>
+                    <span v-if="destination.policy_count > 0">
+                        · {{ t('destinationDetail.usedBy', destination.policy_count, { named: { n: destination.policy_count } }) }}
+                    </span>
+                    <span v-if="destination.locks.length">
+                        · {{ t('destinationDetail.inUseSince', { since: formatDateTime(destination.locks[0].since) }) }}
+                        <template v-for="(lock, i) in destination.locks" :key="lock.job_id">
+                            <template v-if="i > 0">{{ t('common.listSeparator') }}</template>
+                            <RouterLink :to="{ name: 'job-detail', params: { id: lock.job_id } }"
+                                class="underline underline-offset-4 hover:text-foreground">
+                                {{ destination.locks.length === 1 ? t('destinationDetail.thisJob') : t('destinationDetail.jobNumber', { n: i + 1 }) }}
+                            </RouterLink>
+                        </template>
+                        — {{ lockExplanation(destination.locks) }}
+                    </span>
+            </template>
+            <template v-if="!loading && destination" #extra>
                 <RefreshButton live :loading="loading" :refresh="refreshAll" />
-                <Button v-if="authStore.isAdmin && destination.retention_enabled && !destination.append_only"
-                    variant="outline" size="sm" :disabled="triggerLoading" @click="triggerRetention">
-                    <Loader2 v-if="triggerLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <Play v-else class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.runRetentionNow') }}
-                </Button>
-                <Button v-if="authStore.isAdmin && destination.retention_agent_id"
-                    variant="outline" size="sm" :disabled="checkLoading" @click="triggerCheck">
-                    <Loader2 v-if="checkLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <ShieldCheck v-else class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.runCheckNow') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" :disabled="syncLoading"
-                    @click="syncSnapshots">
-                    <Loader2 v-if="syncLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <RefreshCcw v-else class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.syncSnapshots') }}
-                </Button>
-                <Button v-if="authStore.isAdmin && destination.repo_initialized_at" variant="outline" size="sm"
-                    data-testid="reset-repository" @click="resetRepoDialogOpen = true">
-                    <DatabaseBackup class="w-4 h-4 mr-1.5" />
-                    {{ t('destinationDetail.newRepository') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" @click="editSheetOpen = true">
-                    <PencilLine class="w-4 h-4 mr-1.5" />
-                    {{ t('common.edit') }}
-                </Button>
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm"
-                    class="text-destructive hover:text-destructive border-destructive/30 hover:bg-destructive/5"
-                    @click="deleteDialogOpen = true">
-                    <Trash2 class="w-4 h-4 mr-1.5" />
-                    {{ t('common.delete') }}
-                </Button>
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

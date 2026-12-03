@@ -211,6 +211,8 @@ const zhCN: MessageSchema = {
     disabled: '已禁用',
     copy: '复制',
     refresh: '刷新',
+    back: '返回',
+    moreActions: '更多操作',
     optional: '可选',
     server: '服务器',
     versionNotAvailable: '版本不可用',

@@ -58,6 +58,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { Destination, ApiResponse } from '@/types'
 import DestinationSheet from '@/components/destinations/DestinationSheet.vue'
 import ImportSnapshotsDialog from '@/components/destinations/ImportSnapshotsDialog.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 interface DestinationListResponse {
   items: Destination[]
@@ -242,21 +243,12 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
   <div class="flex flex-col gap-6 p-6">
 
     <!-- Header -->
-    <div class="flex items-center justify-between">
-      <div>
-        <h1 class="text-2xl font-semibold tracking-tight">{{ t('destinations.title') }}</h1>
-        <p class="mt-1 text-sm text-muted-foreground">
-          {{ t('destinations.subtitle') }}
-        </p>
-      </div>
-      <div class="flex items-center gap-2">
-        <RefreshButton live :loading="loading" :refresh="fetchDestinations" />
-        <Button v-if="authStore.isAdmin" @click="openCreate">
-          <Plus class="w-4 h-4" />
-          {{ t('destinations.newDestination') }}
-        </Button>
-      </div>
-    </div>
+    <PageHeader :title="t('destinations.title')" :description="t('destinations.subtitle')"
+        :actions="[{ key: 'new-destination', label: t('destinations.newDestination'), icon: Plus, kind: 'primary', hidden: !authStore.isAdmin, onSelect: openCreate }]">
+        <template #extra>
+            <RefreshButton live :loading="loading" :refresh="fetchDestinations" />
+        </template>
+    </PageHeader>
 
     <!-- Error banner -->
     <Alert v-if="error" variant="destructive">

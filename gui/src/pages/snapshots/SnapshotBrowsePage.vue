@@ -7,26 +7,27 @@
 // Admins can download a file, or a directory as a ZIP archive, and restore a
 // selection.
 
-import { onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArchiveRestore, ArrowLeft, Download, Loader2, RefreshCw } from '@lucide/vue'
+import { ArchiveRestore, Download, Loader2, RefreshCw } from '@lucide/vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotFileTree from '@/components/snapshots/SnapshotFileTree.vue'
 import { formatDateTime } from '@/lib/format'
 import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Snapshot, SnapshotBrowseResponse, SnapshotFileEntry } from '@/types'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import type { PageAction } from '@/components/shared/pageActions'
+import { usePageTitle } from '@/composables/usePageTitle'
 
 defineOptions({ inheritAttrs: false })
 
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
 const { t } = useI18n()
 const snapshotId = route.params.id as string
@@ -46,6 +47,23 @@ const selectedPaths = ref<string[]>([])
 
 const downloadError = ref<string | null>(null)
 const restoreOpen = ref(false)
+
+usePageTitle(() => snapshot.value?.restic_snapshot_id.slice(0, 8))
+
+// Restoring the selection is the page's main action.
+const headerActions = computed<PageAction[]>(() => {
+    const snap = snapshot.value
+    if (!snap || loading.value || !authStore.isAdmin || snap.destination_deleted) return []
+    return [
+        { key: 'download-all', label: t('snapshotBrowse.downloadAllZip'), icon: Download,
+            disabled: !agentId.value || browsing.value, onSelect: () => download(null) },
+        { key: 'restore-selected', kind: 'primary', icon: ArchiveRestore,
+            label: selectedPaths.value.length > 0
+                ? t('snapshotBrowse.restoreSelectedCount', { n: selectedPaths.value.length })
+                : t('snapshotBrowse.restoreSelected'),
+            disabled: selectedPaths.value.length === 0, onSelect: () => { restoreOpen.value = true } },
+    ]
+})
 
 async function fetchSnapshot() {
     loading.value = true
@@ -120,47 +138,19 @@ onMounted(fetchSnapshot)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- ── Header ─────────────────────────────────────────────────────── -->
-        <div class="flex items-start justify-between gap-4">
-            <div class="flex items-center gap-3">
-                <Button variant="ghost" size="icon" :aria-label="t('snapshotBrowse.backToSnapshots')" @click="router.push('/snapshots')">
-                    <ArrowLeft class="w-4 h-4" />
-                </Button>
-                <div>
-                    <div v-if="loading" class="flex flex-col gap-1.5">
-                        <Skeleton class="w-48 h-6" />
-                        <Skeleton class="w-32 h-4" />
-                    </div>
-                    <template v-else-if="snapshot">
-                        <div class="flex items-center gap-2.5 flex-wrap">
-                            <h1 class="text-2xl font-semibold tracking-tight">
-                                {{ t('snapshotBrowse.title', { id: snapshot.restic_snapshot_id.slice(0, 8) }) }}
-                            </h1>
-                            <Badge v-if="snapshot.is_imported" variant="outline">{{ t('snapshotBrowse.imported') }}</Badge>
-                            <Badge v-if="snapshot.destination_deleted" variant="outline">{{ t('snapshotBrowse.destinationDeleted') }}</Badge>
-                        </div>
-                        <p class="mt-0.5 text-sm text-muted-foreground">
-                            <span v-if="snapshot.policy_name">{{ snapshot.policy_name }} · </span>
-                            {{ snapshot.destination_name }} · {{ formatDateTime(snapshot.created_at) }}
-                            <span v-if="snapshot.hostname"> · {{ snapshot.hostname }}</span>
-                        </p>
-                    </template>
-                </div>
-            </div>
-
-            <div v-if="!loading && snapshot && authStore.isAdmin && !snapshot.destination_deleted" class="flex items-center gap-2">
-                <Button variant="outline" size="sm" :disabled="!agentId || browsing" @click="download(null)">
-                    <Download class="w-4 h-4 mr-1.5" />
-                    {{ t('snapshotBrowse.downloadAllZip') }}
-                </Button>
-                <Button variant="outline" size="sm" :disabled="selectedPaths.length === 0"
-                    @click="restoreOpen = true">
-                    <ArchiveRestore class="w-4 h-4 mr-1.5" />
-                    {{ selectedPaths.length > 0
-                        ? t('snapshotBrowse.restoreSelectedCount', { n: selectedPaths.length })
-                        : t('snapshotBrowse.restoreSelected') }}
-                </Button>
-            </div>
-        </div>
+        <PageHeader :title="snapshot ? t('snapshotBrowse.title', { id: snapshot.restic_snapshot_id.slice(0, 8) }) : undefined"
+            :loading="loading" back="/snapshots" :back-label="t('snapshotBrowse.backToSnapshots')"
+            :actions="headerActions">
+            <template v-if="snapshot" #status>
+                <Badge v-if="snapshot.is_imported" variant="outline">{{ t('snapshotBrowse.imported') }}</Badge>
+                <Badge v-if="snapshot.destination_deleted" variant="outline">{{ t('snapshotBrowse.destinationDeleted') }}</Badge>
+            </template>
+            <template v-if="snapshot" #description>
+                <span v-if="snapshot.policy_name">{{ snapshot.policy_name }} · </span>
+                {{ snapshot.destination_name }} · {{ formatDateTime(snapshot.created_at) }}
+                <span v-if="snapshot.hostname"> · {{ snapshot.hostname }}</span>
+            </template>
+        </PageHeader>
 
         <Alert v-if="error" variant="destructive">
             <AlertDescription>{{ error }}</AlertDescription>

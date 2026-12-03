@@ -31,6 +31,7 @@ import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import { formatElapsed } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -148,17 +149,11 @@ useLiveRefresh('jobs', fetchJobs)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('jobs.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('jobs.subtitle') }}
-                </p>
-            </div>
-            <div class="flex items-center gap-2">
+        <PageHeader :title="t('jobs.title')" :description="t('jobs.subtitle')">
+            <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchJobs" />
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

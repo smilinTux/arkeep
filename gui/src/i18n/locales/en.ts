@@ -217,6 +217,8 @@ const en = {
     disabled: 'Disabled',
     copy: 'Copy',
     refresh: 'Refresh',
+    back: 'Back',
+    moreActions: 'More actions',
     optional: 'Optional',
     server: 'Server',
     versionNotAvailable: 'Version not available',

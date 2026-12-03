@@ -28,6 +28,7 @@ import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, AuditLog } from '@/types'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 // ---------------------------------------------------------------------------
 // State
@@ -174,15 +175,11 @@ useLiveRefresh('audit', fetchEntries)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('audit.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('audit.subtitle') }}
-                </p>
-            </div>
-            <RefreshButton live :loading="loading" :refresh="fetchEntries" />
-        </div>
+        <PageHeader :title="t('audit.title')" :description="t('audit.subtitle')">
+            <template #extra>
+                <RefreshButton live :loading="loading" :refresh="fetchEntries" />
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

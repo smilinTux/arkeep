@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
     Table,
@@ -12,11 +12,9 @@ import {
 } from '@/components/ui/table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Progress } from '@/components/ui/progress'
 import {
-    ArrowLeft,
     FileText,
     Server,
     CalendarClock,
@@ -36,13 +34,14 @@ import { formatDateTime, formatElapsed, formatBytes, formatTime } from '@/lib/fo
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { formatParams } from '@/lib/repair'
+import PageHeader from '@/components/shared/PageHeader.vue'
+import type { PageAction } from '@/components/shared/pageActions'
 
 // ---------------------------------------------------------------------------
 // Route
 // ---------------------------------------------------------------------------
 
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
 const { t } = useI18n()
 const jobId = route.params.id as string
@@ -86,6 +85,14 @@ function logLevelVariant(level: string): 'secondary' | 'failing' | 'warning' {
 const isRunning = computed(() =>
     job.value?.status === 'running' || job.value?.status === 'pending' || job.value?.status === 'waiting',
 )
+
+// Cancelling is the one action of a running job: a button on wide screens,
+// in the overflow menu on phones.
+const headerActions = computed<PageAction[]>(() => [
+    { key: 'cancel-job', label: cancelling.value ? t('jobDetail.cancelling') : t('jobDetail.cancelJob'), icon: XCircle,
+        disabled: cancelling.value, hidden: loading.value || !isRunning.value || !authStore.isAdmin,
+        onSelect: cancelJob },
+])
 
 // ---------------------------------------------------------------------------
 // Data fetching
@@ -261,34 +268,18 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div class="flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                <Button variant="ghost" size="icon" :aria-label="t('jobDetail.backToJobs')" @click="router.push('/jobs')">
-                    <ArrowLeft class="w-4 h-4" />
-                </Button>
-                <div>
-                    <div class="flex items-center gap-2">
-                        <h1 class="text-2xl font-semibold tracking-tight">{{ t('jobDetail.title') }}</h1>
-                        <StatusBadge v-if="job" v-bind="jobBadge(job.status)" />
-                    </div>
-                    <p class="mt-0.5 text-xs text-muted-foreground font-mono">{{ jobId }}</p>
-                </div>
-            </div>
-            <div class="flex items-center gap-2">
-                <Button
-                    v-if="!loading && isRunning && authStore.isAdmin"
-                    variant="outline"
-                    size="sm"
-                    :disabled="cancelling"
-                    class="gap-1.5 text-destructive border-destructive/40 hover:bg-destructive/10"
-                    @click="cancelJob"
-                >
-                    <XCircle class="w-3.5 h-3.5" />
-                    {{ cancelling ? t('jobDetail.cancelling') : t('jobDetail.cancelJob') }}
-                </Button>
+        <PageHeader :title="t('jobDetail.title')" back="/jobs" :back-label="t('jobDetail.backToJobs')"
+            :actions="headerActions">
+            <template v-if="job" #status>
+                <StatusBadge v-bind="jobBadge(job.status)" />
+            </template>
+            <template #description>
+                <span class="font-mono text-xs">{{ jobId }}</span>
+            </template>
+            <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchJob" />
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Bell, Hourglass, KeyRound, KeySquare, Mail, RefreshCcw, ScrollText } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 const { t } = useI18n()
 </script>
@@ -9,12 +10,7 @@ const { t } = useI18n()
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div>
-            <h1 class="text-2xl font-semibold tracking-tight">{{ t('settings.title') }}</h1>
-            <p class="mt-1 text-sm text-muted-foreground">
-                {{ t('settings.subtitle') }}
-            </p>
-        </div>
+        <PageHeader :title="t('settings.title')" :description="t('settings.subtitle')" />
 
         <div class="flex gap-8 min-h-0">
 

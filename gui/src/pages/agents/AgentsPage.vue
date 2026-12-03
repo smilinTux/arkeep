@@ -43,6 +43,7 @@ import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
 import { useUpdateStore } from '@/stores/update'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 // The list endpoint returns { items, total } — not aligned with PaginatedResponse
 // in types/index.ts which reflects a different shape. We type it inline here.
@@ -252,15 +253,11 @@ useLiveRefresh('agents', fetchAgents)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('agents.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('agents.subtitle') }}
-                </p>
-            </div>
-            <RefreshButton live :loading="loading" :refresh="fetchAgents" />
-        </div>
+        <PageHeader :title="t('agents.title')" :description="t('agents.subtitle')">
+            <template #extra>
+                <RefreshButton live :loading="loading" :refresh="fetchAgents" />
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

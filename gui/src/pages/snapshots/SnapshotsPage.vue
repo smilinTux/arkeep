@@ -32,7 +32,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Camera, Info, Loader2, MoreHorizontal, RefreshCcw, RotateCcw, Trash2 } from '@lucide/vue'
+import { Camera, Info, MoreHorizontal, RefreshCcw, RotateCcw, Trash2 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
@@ -43,6 +43,7 @@ import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import SnapshotDetailsSheet from '@/components/snapshots/SnapshotDetailsSheet.vue'
 import { EMPTY_VALUE, formatBytes } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -264,24 +265,13 @@ useLiveRefresh('snapshots', fetchSnapshots)
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Page header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('snapshots.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('snapshots.subtitle') }}
-                </p>
-            </div>
-            <div class="flex items-center gap-2">
-                <Button v-if="authStore.isAdmin" variant="outline" size="sm" :disabled="syncLoading"
-                    :title="destinationFilter ? t('snapshots.syncThisTitle') : t('snapshots.syncAllTitle')"
-                    @click="syncSnapshots">
-                    <Loader2 v-if="syncLoading" class="w-4 h-4 mr-1.5 animate-spin" />
-                    <RefreshCcw v-else class="w-4 h-4 mr-1.5" />
-                    {{ destinationFilter ? t('snapshots.syncDestination') : t('snapshots.syncAll') }}
-                </Button>
+        <PageHeader :title="t('snapshots.title')" :description="t('snapshots.subtitle')"
+            :actions="[{ key: 'sync-snapshots', label: destinationFilter ? t('snapshots.syncDestination') : t('snapshots.syncAll'), icon: RefreshCcw, busy: syncLoading,
+            hint: destinationFilter ? t('snapshots.syncThisTitle') : t('snapshots.syncAllTitle'), hidden: !authStore.isAdmin, onSelect: syncSnapshots }]">
+            <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchSnapshots" />
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">

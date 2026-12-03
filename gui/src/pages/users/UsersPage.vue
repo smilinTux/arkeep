@@ -27,6 +27,7 @@ import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, User } from '@/types'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PageHeader from '@/components/shared/PageHeader.vue'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -222,21 +223,12 @@ async function confirmReset() {
     <div class="flex flex-col gap-6 p-6">
 
         <!-- Header -->
-        <div class="flex items-center justify-between">
-            <div>
-                <h1 class="text-2xl font-semibold tracking-tight">{{ t('users.title') }}</h1>
-                <p class="mt-1 text-sm text-muted-foreground">
-                    {{ t('users.subtitle') }}
-                </p>
-            </div>
-            <div class="flex items-center gap-2">
+        <PageHeader :title="t('users.title')" :description="t('users.subtitle')"
+            :actions="[{ key: 'new-user', label: t('users.newUser'), icon: Plus, kind: 'primary', onSelect: openCreate }]">
+            <template #extra>
                 <RefreshButton live :loading="loading" :refresh="fetchUsers" />
-                <Button @click="openCreate">
-                    <Plus class="w-4 h-4" />
-                    {{ t('users.newUser') }}
-                </Button>
-            </div>
-        </div>
+            </template>
+        </PageHeader>
 
         <!-- Error banner -->
         <Alert v-if="error" variant="destructive">
