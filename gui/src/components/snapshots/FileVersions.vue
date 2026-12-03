@@ -73,6 +73,10 @@ async function load() {
         if (mine !== seq) return
         data.value = res.data
         selectedKey.value = groupOf(groups.value, s.id)?.key ?? null
+        loading.value = false
+        // Focus the chosen point, so the arrow keys move along the timeline.
+        const at = groups.value.findIndex((g) => g.key === selectedKey.value)
+        if (at >= 0) void choose(at)
     } catch (e: unknown) {
         if (mine !== seq) return
         data.value = null
@@ -217,10 +221,8 @@ async function download(g: VersionGroup) {
                 <template v-else-if="data">
                     <div class="flex flex-col gap-1">
                         <p class="text-sm">
-                            <span class="font-medium">{{ t('fileVersions.versions', { n: formatCount(versionCount) }, versionCount) }}</span>
-                            <span class="text-muted-foreground">
-                                {{ t('fileVersions.inSnapshots', { n: formatCount(data.items.length) }, data.items.length) }}
-                            </span>
+                            <span class="font-medium">{{ t('fileVersions.versions', { n: formatCount(versionCount) }, versionCount) }}</span>{{ ' '
+                            }}<span class="text-muted-foreground">{{ t('fileVersions.inSnapshots', { n: formatCount(data.items.length) }, data.items.length) }}</span>
                         </p>
                         <p v-if="data.total > data.items.length" class="text-xs text-muted-foreground">
                             {{ t('fileVersions.truncated', { n: formatCount(data.items.length), total: formatCount(data.total) }) }}
@@ -228,13 +230,13 @@ async function download(g: VersionGroup) {
                     </div>
 
                     <!-- Timeline, oldest to newest -->
-                    <div class="-mx-4 overflow-x-auto px-4 pb-1">
+                    <div class="-mx-4 -my-1.5 overflow-x-auto px-4 py-1.5">
                         <div role="listbox" aria-orientation="horizontal" :aria-label="t('fileVersions.timelineLabel', { name })"
                             class="flex min-w-max" @keydown="onKeydown">
                             <div v-for="(g, i) in groups" :key="g.key" :ref="(el) => { if (el) options[i] = el as HTMLElement }"
                                 role="option" :aria-selected="g.key === selectedKey" :aria-label="pointLabel(g)"
                                 :tabindex="g.key === selectedKey ? 0 : -1" :data-change="g.change"
-                                class="group relative flex min-w-24 flex-1 cursor-pointer flex-col items-center gap-1 rounded-md px-1 pb-1 text-center outline-none select-none focus-visible:ring-2 focus-visible:ring-ring"
+                                class="group relative flex min-w-24 flex-1 cursor-pointer flex-col items-center gap-1 rounded-lg px-1 pb-1 text-center outline-none select-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                                 @click="choose(i)">
                                 <!-- The line through the points -->
                                 <span v-if="groups.length > 1" aria-hidden="true"

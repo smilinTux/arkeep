@@ -44,6 +44,7 @@ function answer(versions: unknown) {
 async function mountVersions() {
   const { wrapper } = await mountPage(FileVersions, {
     props: { open: true, snapshot, path: '/home/ana/documents/report.xlsx', agentId: 'a1' },
+    attachTo: document.body,
     // The test router has no named routes.
     stubs: { RouterLink: true },
   })
@@ -65,8 +66,7 @@ describe('FileVersions', () => {
 
     expect(vi.mocked(api).mock.calls[0]![0]).toBe('/api/v1/snapshots/s4/versions?path=%2Fhome%2Fana%2Fdocuments%2Freport.xlsx&agent_id=a1')
     expect(points(wrapper).map((p) => p.attributes('data-change'))).toEqual(['added', 'changed', 'deleted'])
-    expect(wrapper.text()).toContain('2 versions')
-    expect(wrapper.text()).toContain('in 6 snapshots')
+    expect(wrapper.text()).toContain('2 versions in 6 snapshots')
     expect(points(wrapper)[1]!.attributes('aria-label')).toContain('Changed, 140 B, 3 snapshots')
   })
 
@@ -74,6 +74,7 @@ describe('FileVersions', () => {
     const wrapper = await mountVersions()
 
     expect(chosen(wrapper).attributes('data-change')).toBe('changed')
+    expect(document.activeElement).toBe(chosen(wrapper).element)
     const detail = wrapper.find('[data-testid="version-detail"]').text()
     expect(detail).toContain('Version 2 of 2')
     expect(detail).toContain('+40 B from the previous version')
