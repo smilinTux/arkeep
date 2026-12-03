@@ -290,6 +290,7 @@ const en = {
   },
   // The six statuses of src/lib/status.ts, as a generic label.
   list: {
+    defaultOrder: 'Default order',
     sortBy: 'Sort by',
     sortAsc: '{label}, ascending',
     sortDesc: '{label}, descending',
@@ -1483,6 +1484,7 @@ const en = {
   settings: {
     title: 'Settings',
     subtitle: 'Manage authentication and notification configuration.',
+    section: 'Section',
   },
   settingsLogRetention: {
     title: 'Log Retention',

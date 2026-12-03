@@ -2,22 +2,31 @@
 // ApiTokensPage.vue — Every user's API tokens, for admins (ADR 0027). Users
 // create and revoke their own tokens on their profile; an admin can revoke any
 // of them here, for instance when a program's host is compromised.
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
-import {
-    Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from '@/components/ui/table'
 import ApiTokenRevokeDialog from '@/components/users/ApiTokenRevokeDialog.vue'
 import { AlertCircle, KeyRound } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
-import { formatDateTime } from '@/lib/format'
+import { formatDate } from '@/lib/format'
 import type { ApiResponse, ApiToken } from '@/types'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 const { t } = useI18n()
+
+// The token name leads; creation and last use give way first on narrow
+// tables, and Revoke always stays in reach.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'user', label: t('apiTokens.page.colUser'), class: 'text-sm' },
+    { key: 'name', label: t('common.name'), mobile: 'title', class: 'text-sm font-medium' },
+    { key: 'hint', label: t('apiTokens.page.colToken') },
+    { key: 'created', label: t('apiTokens.colCreated'), from: 'xl', mobile: 'hidden', class: 'text-sm text-muted-foreground whitespace-nowrap' },
+    { key: 'lastUsed', label: t('apiTokens.colLastUsed'), from: 'xl', mobileLabel: true, class: 'text-sm text-muted-foreground whitespace-nowrap' },
+    { key: 'expires', label: t('apiTokens.colExpires'), class: 'text-sm whitespace-nowrap' },
+])
 
 const tokens = ref<ApiToken[]>([])
 const loading = ref(true)
@@ -63,59 +72,39 @@ function isExpired(t: ApiToken): boolean {
             <AlertDescription>{{ loadError }}</AlertDescription>
         </Alert>
 
-        <!-- w-0 min-w-full: the table scrolls inside the page instead of widening it. -->
-        <div class="w-0 min-w-full border rounded-md overflow-x-auto">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-                        <TableHead>{{ t('apiTokens.page.colUser') }}</TableHead>
-                        <TableHead>{{ t('common.name') }}</TableHead>
-                        <TableHead>{{ t('apiTokens.page.colToken') }}</TableHead>
-                        <TableHead>{{ t('apiTokens.colCreated') }}</TableHead>
-                        <TableHead>{{ t('apiTokens.colLastUsed') }}</TableHead>
-                        <TableHead>{{ t('apiTokens.colExpires') }}</TableHead>
-                        <TableHead class="w-24"></TableHead>
-                    </TableRow>
-                </TableHeader>
-                <TableBody>
-                    <template v-if="loading">
-                        <TableRow v-for="n in 3" :key="n">
-                            <TableCell v-for="col in 7" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
+        <ResponsiveList :items="tokens" :columns="columns" :loading="loading" :skeleton-rows="3"
+            :label="t('apiTokens.title')">
+            <template #user="{ item: token }">{{ token.user_email }}</template>
+            <template #name="{ item: token }">{{ token.name }}</template>
+            <template #hint="{ item: token }"><code class="text-xs">{{ token.hint }}…</code></template>
+            <template #created="{ item: token }">
+                <TimeAgo :value="token.created_at" />
+            </template>
+            <template #lastUsed="{ item: token }">
+                <TimeAgo :value="token.last_used_at" :fallback="t('apiTokens.never')" />
+            </template>
+            <!-- Tokens expire at the end of the chosen day: the date is enough -->
+            <template #expires="{ item: token, card }">
+                <span :class="isExpired(token) ? 'text-destructive' : 'text-muted-foreground'">
+                    <template v-if="!token.expires_at">{{ card ? t('apiTokens.noExpiry') : t('apiTokens.never') }}</template>
+                    <template v-else-if="card">
+                        {{ t(isExpired(token) ? 'apiTokens.expiredOn' : 'apiTokens.expiresOn', { date: formatDate(token.expires_at) }) }}
                     </template>
-                    <TableRow v-else-if="tokens.length === 0">
-                        <TableCell colspan="7">
-                            <div class="flex flex-col items-center justify-center gap-3 py-12 text-center">
-                                <div class="p-4 rounded-full bg-muted">
-                                    <KeyRound class="w-8 h-8 text-muted-foreground" />
-                                </div>
-                                <p class="text-sm text-muted-foreground">{{ t('apiTokens.page.empty') }}</p>
-                            </div>
-                        </TableCell>
-                    </TableRow>
-                    <template v-else>
-                        <TableRow v-for="token in tokens" :key="token.id">
-                            <TableCell class="text-sm">{{ token.user_email }}</TableCell>
-                            <TableCell class="text-sm font-medium">{{ token.name }}</TableCell>
-                            <TableCell><code class="text-xs">{{ token.hint }}…</code></TableCell>
-                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap"><TimeAgo :value="token.created_at" /></TableCell>
-                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
-                                <TimeAgo :value="token.last_used_at" :fallback="t('apiTokens.never')" />
-                            </TableCell>
-                            <TableCell class="text-sm whitespace-nowrap"
-                                :class="isExpired(token) ? 'text-destructive' : 'text-muted-foreground'">
-                                {{ token.expires_at ? (isExpired(token) ? t('apiTokens.expiredPrefix') : '') + formatDateTime(token.expires_at) : t('apiTokens.never') }}
-                            </TableCell>
-                            <TableCell class="text-right">
-                                <Button variant="outline" size="sm" @click="revoking = token">{{ t('apiTokens.revoke') }}</Button>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-                </TableBody>
-            </Table>
-        </div>
+                    <template v-else>{{ (isExpired(token) ? t('apiTokens.expiredPrefix') : '') + formatDate(token.expires_at) }}</template>
+                </span>
+            </template>
+            <template #actions="{ item: token }">
+                <Button variant="outline" size="sm" @click="revoking = token">{{ t('apiTokens.revoke') }}</Button>
+            </template>
+            <template #empty>
+                <div class="flex flex-col items-center justify-center gap-3 py-12 text-center">
+                    <div class="p-4 rounded-full bg-muted">
+                        <KeyRound class="w-8 h-8 text-muted-foreground" />
+                    </div>
+                    <p class="text-sm text-muted-foreground">{{ t('apiTokens.page.empty') }}</p>
+                </div>
+            </template>
+        </ResponsiveList>
     </div>
 
     <ApiTokenRevokeDialog :token="revoking" endpoint="/api/v1/api-tokens"

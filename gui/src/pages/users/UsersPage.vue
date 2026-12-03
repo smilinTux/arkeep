@@ -2,9 +2,6 @@
 import { ref, computed, onMounted, useTemplateRef, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-    Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from '@/components/ui/table'
-import {
     DropdownMenu, DropdownMenuContent, DropdownMenuItem,
     DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -16,7 +13,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { KeyRound, MoreHorizontal, PencilLine, Plus, ShieldOff, Trash2, Users } from '@lucide/vue'
 import UserSheet from '@/components/users/UserSheet.vue'
 import SetPasswordDialog from '@/components/users/SetPasswordDialog.vue'
@@ -28,6 +24,8 @@ import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, User } from '@/types'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -41,6 +39,15 @@ interface UserListResponse { items: User[]; total: number }
 
 const users = ref<User[]>([])
 const { t } = useI18n()
+
+// On a phone: the user and whether the account is active on top, then role
+// and last sign-in.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'user', label: t('users.colUser'), mobile: 'title' },
+    { key: 'role', label: t('users.colRole') },
+    { key: 'status', label: t('users.colStatus'), mobile: 'status' },
+    { key: 'lastLogin', label: t('users.colLastLogin'), mobileLabel: true, class: 'text-sm text-muted-foreground' },
+])
 const total = ref(0)
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -235,115 +242,79 @@ async function confirmReset() {
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
 
-        <!-- Table -->
-        <div class="border rounded-md">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-                        <TableHead>{{ t('users.colUser') }}</TableHead>
-                        <TableHead>{{ t('users.colRole') }}</TableHead>
-                        <TableHead>{{ t('users.colStatus') }}</TableHead>
-                        <TableHead>{{ t('users.colLastLogin') }}</TableHead>
-                        <TableHead class="w-13" />
-                    </TableRow>
-                </TableHeader>
-                <TableBody>
-
-                    <!-- Loading -->
-                    <template v-if="loading">
-                        <TableRow v-for="n in 5" :key="n">
-                            <TableCell v-for="col in 5" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Empty -->
-                    <template v-else-if="users.length === 0">
-                        <TableRow>
-                            <TableCell colspan="5">
-                                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div class="p-4 rounded-full bg-muted">
-                                        <Users class="w-8 h-8 text-muted-foreground" />
-                                    </div>
-                                    <div>
-                                        <p class="font-medium">{{ t('users.empty') }}</p>
-                                        <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ t('users.emptyDetail') }}
-                                        </p>
-                                    </div>
-                                </div>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Rows -->
-                    <template v-else>
-                        <TableRow v-for="u in users" :key="u.id">
-                            <TableCell>
-                                <div class="flex items-center gap-3">
-                                    <Avatar class="w-8 h-8 rounded-lg shrink-0">
-                                        <AvatarFallback class="rounded-lg text-xs">
-                                            {{ initials(u.display_name) }}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <div>
-                                        <p class="text-sm font-medium leading-none">{{ u.display_name }}</p>
-                                        <p class="text-xs text-muted-foreground mt-0.5">{{ u.email }}</p>
-                                    </div>
-                                </div>
-                            </TableCell>
-                            <TableCell>
-                                <div class="flex items-center gap-1.5">
-                                    <Badge :variant="roleVariant(u.role)">{{ roleLabel(u.role) }}</Badge>
-                                    <Badge v-if="u.two_factor_enabled" variant="outline">2FA</Badge>
-                                    <Badge v-if="u.must_change_password" variant="outline">{{ t('users.passwordPending') }}</Badge>
-                                </div>
-                            </TableCell>
-                            <TableCell>
-                                <Badge :variant="u.is_active ? 'default' : 'secondary'">
-                                    {{ u.is_active ? t('users.active') : t('users.inactive') }}
-                                </Badge>
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                <TimeAgo :value="u.last_login_at" />
-                            </TableCell>
-                            <TableCell @click.stop>
-                                <DropdownMenu>
-                                    <DropdownMenuTrigger as-child>
-                                        <Button variant="ghost" size="icon" class="w-8 h-8">
-                                            <MoreHorizontal class="w-4 h-4" />
-                                            <span class="sr-only">{{ t('users.openActions') }}</span>
-                                        </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end">
-                                        <DropdownMenuItem @click="openEdit(u)">
-                                            <PencilLine class="w-4 h-4 mr-2" />
-                                            {{ t('common.edit') }}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem v-if="canSetPassword(u)" @click="openSetPassword(u)">
-                                            <KeyRound class="w-4 h-4 mr-2" />
-                                            {{ t('users.setPassword') }}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem v-if="u.two_factor_enabled" @click="openResetDialog(u)">
-                                            <ShieldOff class="w-4 h-4 mr-2" />
-                                            {{ t('users.reset2fa') }}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem class="text-destructive focus:text-destructive"
-                                            @click="openDeleteDialog(u)">
-                                            <Trash2 class="w-4 h-4 mr-2" />
-                                            {{ t('common.delete') }}
-                                        </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                </TableBody>
-            </Table>
-        </div>
+        <ResponsiveList :items="users" :columns="columns" :loading="loading" :label="t('users.title')">
+            <template #user="{ item: u }">
+                <div class="flex items-center gap-3">
+                    <Avatar class="w-8 h-8 rounded-lg shrink-0">
+                        <AvatarFallback class="rounded-lg text-xs">
+                            {{ initials(u.display_name) }}
+                        </AvatarFallback>
+                    </Avatar>
+                    <div class="min-w-0">
+                        <p class="text-sm font-medium leading-none">{{ u.display_name }}</p>
+                        <p class="text-xs text-muted-foreground mt-0.5 break-all">{{ u.email }}</p>
+                    </div>
+                </div>
+            </template>
+            <template #role="{ item: u }">
+                <div class="flex items-center gap-1.5">
+                    <Badge :variant="roleVariant(u.role)">{{ roleLabel(u.role) }}</Badge>
+                    <Badge v-if="u.two_factor_enabled" variant="outline">2FA</Badge>
+                    <Badge v-if="u.must_change_password" variant="outline">{{ t('users.passwordPending') }}</Badge>
+                </div>
+            </template>
+            <template #status="{ item: u }">
+                <Badge :variant="u.is_active ? 'default' : 'secondary'">
+                    {{ u.is_active ? t('users.active') : t('users.inactive') }}
+                </Badge>
+            </template>
+            <template #lastLogin="{ item: u }">
+                <TimeAgo :value="u.last_login_at" />
+            </template>
+            <template #actions="{ item: u }">
+                <DropdownMenu>
+                    <DropdownMenuTrigger as-child>
+                        <Button variant="ghost" size="icon" class="w-8 h-8">
+                            <MoreHorizontal class="w-4 h-4" />
+                            <span class="sr-only">{{ t('users.openActions') }}</span>
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuItem @click="openEdit(u)">
+                            <PencilLine class="w-4 h-4 mr-2" />
+                            {{ t('common.edit') }}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem v-if="canSetPassword(u)" @click="openSetPassword(u)">
+                            <KeyRound class="w-4 h-4 mr-2" />
+                            {{ t('users.setPassword') }}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem v-if="u.two_factor_enabled" @click="openResetDialog(u)">
+                            <ShieldOff class="w-4 h-4 mr-2" />
+                            {{ t('users.reset2fa') }}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem class="text-destructive focus:text-destructive"
+                            @click="openDeleteDialog(u)">
+                            <Trash2 class="w-4 h-4 mr-2" />
+                            {{ t('common.delete') }}
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </template>
+            <template #empty>
+                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                    <div class="p-4 rounded-full bg-muted">
+                        <Users class="w-8 h-8 text-muted-foreground" />
+                    </div>
+                    <div>
+                        <p class="font-medium">{{ t('users.empty') }}</p>
+                        <p class="mt-1 text-sm text-muted-foreground">
+                            {{ t('users.emptyDetail') }}
+                        </p>
+                    </div>
+                </div>
+            </template>
+        </ResponsiveList>
 
         <!-- Pagination -->
         <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">

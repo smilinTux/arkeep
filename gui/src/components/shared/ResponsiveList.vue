@@ -40,6 +40,8 @@ const props = withDefaults(defineProps<{
     to?: (item: T) => RouteLocationRaw
     /** What a row does when chosen, for rows that open no page. */
     select?: (item: T) => void
+    /** Whether a row can be chosen at all (default: every row). */
+    selectable?: (item: T) => boolean
     /** Accessible name of a row that opens a page or is chosen. */
     rowLabel?: (item: T) => string
     /** Whether the row shows its #detail slot under it. */
@@ -53,6 +55,7 @@ const props = withDefaults(defineProps<{
     skeletonRows: 5,
     to: undefined,
     select: undefined,
+    selectable: undefined,
     rowLabel: undefined,
     expanded: undefined,
     sort: undefined,
@@ -60,7 +63,8 @@ const props = withDefaults(defineProps<{
 })
 
 const slots = defineSlots<{
-    [column: string]: (props: { item: T }) => VNode[]
+    /** A cell; card is true when it is drawn on a phone card rather than in the table. */
+    [column: string]: (props: { item: T; card: boolean }) => VNode[]
 } & {
     /** Row actions, usually a DropdownMenu: last table column, top corner of a card. */
     actions?: (props: { item: T }) => VNode[]
@@ -90,28 +94,32 @@ const metaColumns = computed(() =>
     props.columns.filter((c) => c !== titleColumn.value && (c.mobile ?? 'meta') === 'meta'),
 )
 
-const interactive = computed(() => !!(props.to || props.select))
+function interactive(item: T): boolean {
+    return !!(props.to || props.select) && (props.selectable?.(item) ?? true)
+}
 
 function choose(item: T) {
+    if (!interactive(item)) return
     if (props.to) router.push(props.to(item))
     else props.select?.(item)
 }
 
 // ── Phone sort menu ──────────────────────────────────────────────────────────
 
-const sortOptions = computed(() =>
-    props.sort
-        ? props.columns
-            .filter((c) => c.sort)
-            .flatMap((c) => (['asc', 'desc'] as const).map((order) => ({
-                value: `${c.sort}:${order}`,
-                label: t(order === 'asc' ? 'list.sortAsc' : 'list.sortDesc', { label: c.label ?? c.key }),
-            })))
-        : [],
-)
+const sortOptions = computed(() => {
+    if (!props.sort) return []
+    const options = props.columns
+        .filter((c) => c.sort)
+        .flatMap((c) => (['asc', 'desc'] as const).map((order) => ({
+            value: `${c.sort}:${order}`,
+            label: t(order === 'asc' ? 'list.sortAsc' : 'list.sortDesc', { label: c.label ?? c.key }),
+        })))
+    // A list without a default sort column shows the server's order until one is chosen.
+    return props.sort.sortKey.value ? options : [{ value: '', label: t('list.defaultOrder') }, ...options]
+})
 
 const sortValue = computed({
-    get: () => (props.sort ? `${props.sort.sortKey.value}:${props.sort.sortOrder.value}` : ''),
+    get: () => (props.sort?.sortKey.value ? `${props.sort.sortKey.value}:${props.sort.sortOrder.value}` : ''),
     set: (value: string) => {
         const [key, order] = value.split(':')
         if (key && (order === 'asc' || order === 'desc')) props.sort?.set(key, order)
@@ -144,27 +152,27 @@ const sortValue = computed({
             <ul v-else class="divide-y" :aria-label="label">
                 <li v-for="item in items" :key="item.id" data-testid="list-card"
                     class="relative flex items-start gap-2 px-4 py-3 transition-colors"
-                    :class="{ 'hover:bg-muted/50 has-[[data-row-link]:focus-visible]:bg-muted/50': interactive }">
+                    :class="{ 'hover:bg-muted/50 has-[[data-row-link]:focus-visible]:bg-muted/50': interactive(item) }">
                     <div class="flex min-w-0 flex-1 flex-col gap-1">
                         <div class="flex items-start justify-between gap-2">
                             <div class="min-w-0 break-words font-medium" :class="titleColumn?.class">
                                 <!-- The link covers the whole card (after:inset-0); other controls sit above it -->
-                                <RouterLink v-if="to" :to="to(item)" data-row-link
+                                <RouterLink v-if="to && interactive(item)" :to="to(item)" data-row-link
                                     class="outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
                                     :aria-label="rowLabel?.(item)">
-                                    <slot :name="titleColumn!.key" :item="item">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
+                                    <slot :name="titleColumn!.key" :item="item" :card="true">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
                                 </RouterLink>
-                                <button v-else-if="select" type="button" data-row-link
+                                <button v-else-if="select && interactive(item)" type="button" data-row-link
                                     class="text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
                                     :aria-label="rowLabel?.(item)" :aria-expanded="expanded ? expanded(item) : undefined"
                                     @click="choose(item)">
-                                    <slot :name="titleColumn!.key" :item="item">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
+                                    <slot :name="titleColumn!.key" :item="item" :card="true">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
                                 </button>
-                                <slot v-else :name="titleColumn!.key" :item="item">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
+                                <slot v-else :name="titleColumn!.key" :item="item" :card="true">{{ (item as Record<string, unknown>)[titleColumn!.key] }}</slot>
                             </div>
                             <div v-for="c in statusColumns" :key="c.key"
                                 class="relative z-10 flex shrink-0 items-center gap-1.5 empty:hidden">
-                                <slot :name="c.key" :item="item" />
+                                <slot :name="c.key" :item="item" :card="true" />
                             </div>
                         </div>
                         <div v-if="metaColumns.length"
@@ -173,10 +181,10 @@ const sortValue = computed({
                                 class="flex min-w-0 items-center gap-1.5 not-first:before:content-['·']" :class="c.class">
                                 <!-- The trailing space keeps label and value apart for screen readers -->
                                 <span v-if="c.mobileLabel && c.label">{{ `${c.label} ` }}</span>
-                                <slot :name="c.key" :item="item">{{ (item as Record<string, unknown>)[c.key] }}</slot>
+                                <slot :name="c.key" :item="item" :card="true">{{ (item as Record<string, unknown>)[c.key] }}</slot>
                             </div>
                         </div>
-                        <div v-if="expanded?.(item) && $slots.detail" class="relative z-10 mt-1">
+                        <div v-if="expanded?.(item) && $slots.detail" class="relative z-10 mt-1 overflow-hidden rounded-md bg-muted/30">
                             <slot name="detail" :item="item" />
                         </div>
                     </div>
@@ -227,15 +235,15 @@ const sortValue = computed({
 
                 <template v-else>
                     <template v-for="item in items" :key="item.id">
-                        <TableRow :class="{ 'cursor-pointer': interactive }"
-                            :tabindex="interactive ? 0 : undefined"
-                            :role="to ? 'link' : select ? 'button' : undefined"
-                            :aria-label="interactive ? rowLabel?.(item) : undefined"
-                            :aria-expanded="select && expanded ? expanded(item) : undefined"
-                            @click="interactive && choose(item)"
-                            @keyup.enter.self="interactive && choose(item)">
+                        <TableRow :class="{ 'cursor-pointer': interactive(item) }"
+                            :tabindex="interactive(item) ? 0 : undefined"
+                            :role="!interactive(item) ? undefined : to ? 'link' : 'button'"
+                            :aria-label="interactive(item) ? rowLabel?.(item) : undefined"
+                            :aria-expanded="interactive(item) && select && expanded ? expanded(item) : undefined"
+                            @click="choose(item)"
+                            @keyup.enter.self="choose(item)">
                             <TableCell v-for="c in columns" :key="c.key" :class="cn(c.from && FROM[c.from], c.class)">
-                                <slot :name="c.key" :item="item">{{ (item as Record<string, unknown>)[c.key] }}</slot>
+                                <slot :name="c.key" :item="item" :card="false">{{ (item as Record<string, unknown>)[c.key] }}</slot>
                             </TableCell>
                             <!-- Row actions do not open the row -->
                             <TableCell v-if="hasActions" class="text-right" @click.stop @keyup.enter.stop>

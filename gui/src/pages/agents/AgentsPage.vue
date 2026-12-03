@@ -3,14 +3,6 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
-import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
@@ -19,7 +11,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
     MoreHorizontal,
     PencilLine,
@@ -39,11 +30,13 @@ import type { Agent, AgentStatus, ApiResponse } from '@/types'
 import AgentSheet from '@/components/agents/AgentSheet.vue'
 import AgentDeleteDialog from '@/components/agents/AgentDeleteDialog.vue'
 import UpgradeIndicator from '@/components/shared/UpgradeIndicator.vue'
-import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
 import { useUpdateStore } from '@/stores/update'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import { EMPTY_VALUE } from '@/lib/format'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 // The list endpoint returns { items, total } — not aligned with PaginatedResponse
 // in types/index.ts which reflects a different shape. We type it inline here.
@@ -70,7 +63,19 @@ const page = ref(1)
 const pageSize = 20
 
 // Server-side column sort, kept in the URL; by name when unset (issue #320).
-const { sortKey, sortOrder, queryParams: sortParams, toggle: toggleSort } = useListSort('agents', { keys: ['name', 'hostname', 'os', 'version', 'status', 'last_seen'], key: 'name' })
+const listSort = useListSort('agents', { keys: ['name', 'hostname', 'os', 'version', 'status', 'last_seen'], key: 'name' })
+const sortParams = listSort.queryParams
+
+// On a phone: name and connection on top, then host name, version and last
+// contact. Platform and version give way first on narrow tables.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'name', label: t('agents.colName'), sort: 'name', mobile: 'title', class: 'font-medium' },
+    { key: 'hostname', label: t('agents.colHostname'), sort: 'hostname', from: 'lg', class: 'font-mono text-sm text-muted-foreground' },
+    { key: 'os', label: t('agents.colOsArch'), sort: 'os', from: 'xl', mobile: 'hidden', class: 'text-sm text-muted-foreground' },
+    { key: 'version', label: t('agents.colVersion'), sort: 'version', from: 'lg', class: 'font-mono text-sm text-muted-foreground' },
+    { key: 'status', label: t('agents.colStatus'), sort: 'status', mobile: 'status' },
+    { key: 'lastSeen', label: t('agents.colLastSeen'), sort: 'last_seen', sortFirst: 'desc', mobileLabel: true, class: 'text-sm text-muted-foreground' },
+])
 
 // Tracks live status overrides received via WebSocket.
 // Keyed by agent ID so we only override the field that changed without
@@ -264,127 +269,75 @@ useLiveRefresh('agents', fetchAgents)
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
 
-        <!-- Table -->
-        <div class="border rounded-md overflow-x-auto">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-                        <SortableTableHead :label="t('agents.colName')" :active="sortKey === 'name'" :order="sortOrder"
-                            @toggle="toggleSort('name')" />
-                        <SortableTableHead :label="t('agents.colHostname')" :active="sortKey === 'hostname'" :order="sortOrder"
-                            @toggle="toggleSort('hostname')" />
-                        <SortableTableHead :label="t('agents.colOsArch')" :active="sortKey === 'os'" :order="sortOrder"
-                            @toggle="toggleSort('os')" />
-                        <SortableTableHead :label="t('agents.colVersion')" :active="sortKey === 'version'" :order="sortOrder"
-                            @toggle="toggleSort('version')" />
-                        <SortableTableHead :label="t('agents.colStatus')" :active="sortKey === 'status'" :order="sortOrder"
-                            @toggle="toggleSort('status')" />
-                        <SortableTableHead :label="t('agents.colLastSeen')" :active="sortKey === 'last_seen'" :order="sortOrder"
-                            @toggle="toggleSort('last_seen', 'desc')" />
-                        <TableHead class="w-13" />
-                    </TableRow>
-                </TableHeader>
-
-                <TableBody>
-                    <!-- Loading skeletons -->
-                    <template v-if="loading">
-                        <TableRow v-for="n in 5" :key="n">
-                            <TableCell v-for="col in 7" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Empty state -->
-                    <template v-else-if="mergedAgents.length === 0">
-                        <TableRow>
-                            <TableCell colspan="7">
-                                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div class="p-4 rounded-full bg-muted">
-                                        <Server class="w-10 h-10 text-muted-foreground" />
-                                    </div>
-                                    <div>
-                                        <p class="font-medium">{{ t('agents.empty') }}</p>
-                                        <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ t('agents.emptyDetail') }}
-                                        </p>
-                                    </div>
-                                </div>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Data rows -->
-                    <template v-else>
-                        <TableRow v-for="agent in mergedAgents" :key="agent.id"
-                            class="cursor-pointer hover:bg-muted/50"
-                            tabindex="0"
-                            role="link"
-                            :aria-label="t('agents.viewAgent', { name: agent.name })"
-                            @click="goToDetail(agent)"
-                            @keyup.enter="goToDetail(agent)">
-                            <TableCell class="font-medium">{{ agent.name }}</TableCell>
-                            <TableCell class="font-mono text-sm text-muted-foreground">
-                                {{ agent.hostname || '—' }}
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                <span v-if="agent.os || agent.arch">
-                                    {{ [agent.os, agent.arch].filter(Boolean).join(' / ') }}
-                                </span>
-                                <span v-else>—</span>
-                            </TableCell>
-                            <TableCell class="font-mono text-sm text-muted-foreground">
-                                <div class="flex items-center gap-1.5">
-                                    <span>{{ agent.version || '—' }}</span>
-                                    <UpgradeIndicator
-                                        v-if="agent.version"
-                                        :show="isAgentOutdated(agent.version)"
-                                        :version="updateStore.latestVersion"
-                                        tooltip-side="top"
-                                    />
-                                </div>
-                            </TableCell>
-                            <TableCell>
-                                <!-- Live status dot + badge -->
-                                <StatusBadge v-bind="agentBadge(agent.status)" />
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                <TimeAgo :value="agent.last_seen_at" />
-                            </TableCell>
-
-                            <!-- Actions dropdown — stopPropagation so row click doesn't fire -->
-                            <TableCell @click.stop>
-                                <DropdownMenu>
-                                    <DropdownMenuTrigger as-child>
-                                        <Button variant="ghost" size="icon" class="w-8 h-8">
-                                            <MoreHorizontal class="w-4 h-4" />
-                                            <span class="sr-only">{{ t('agents.openActions') }}</span>
-                                        </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end">
-                                        <DropdownMenuItem @click="goToDetail(agent)">
-                                            <Eye class="w-4 h-4 mr-2" />
-                                            {{ t('agents.view') }}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem v-if="authStore.isAdmin" @click="openEditSheet(agent)">
-                                            <PencilLine class="w-4 h-4 mr-2" />
-                                            {{ t('common.edit') }}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator v-if="authStore.isAdmin" />
-                                        <DropdownMenuItem v-if="authStore.isAdmin"
-                                            class="text-destructive focus:text-destructive"
-                                            @click="openDeleteDialog(agent)">
-                                            <Trash2 class="w-4 h-4 mr-2" />
-                                            {{ t('common.delete') }}
-                                        </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-                </TableBody>
-            </Table>
-        </div>
+        <ResponsiveList :items="mergedAgents" :columns="columns" :loading="loading" :sort="listSort"
+            :label="t('agents.title')" :to="(agent) => `/agents/${agent.id}`"
+            :row-label="(agent) => t('agents.viewAgent', { name: agent.name })">
+            <template #name="{ item: agent }">{{ agent.name }}</template>
+            <template #hostname="{ item: agent }">{{ agent.hostname || EMPTY_VALUE }}</template>
+            <template #os="{ item: agent }">
+                <span v-if="agent.os || agent.arch">
+                    {{ [agent.os, agent.arch].filter(Boolean).join(' / ') }}
+                </span>
+                <span v-else>{{ EMPTY_VALUE }}</span>
+            </template>
+            <template #version="{ item: agent }">
+                <div class="flex items-center gap-1.5">
+                    <span>{{ agent.version || EMPTY_VALUE }}</span>
+                    <UpgradeIndicator
+                        v-if="agent.version"
+                        :show="isAgentOutdated(agent.version)"
+                        :version="updateStore.latestVersion"
+                        tooltip-side="top"
+                    />
+                </div>
+            </template>
+            <template #status="{ item: agent }">
+                <StatusBadge v-bind="agentBadge(agent.status)" />
+            </template>
+            <template #lastSeen="{ item: agent }">
+                <TimeAgo :value="agent.last_seen_at" />
+            </template>
+            <template #actions="{ item: agent }">
+                <DropdownMenu>
+                    <DropdownMenuTrigger as-child>
+                        <Button variant="ghost" size="icon" class="w-8 h-8">
+                            <MoreHorizontal class="w-4 h-4" />
+                            <span class="sr-only">{{ t('agents.openActions') }}</span>
+                        </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuItem @click="goToDetail(agent)">
+                            <Eye class="w-4 h-4 mr-2" />
+                            {{ t('agents.view') }}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem v-if="authStore.isAdmin" @click="openEditSheet(agent)">
+                            <PencilLine class="w-4 h-4 mr-2" />
+                            {{ t('common.edit') }}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator v-if="authStore.isAdmin" />
+                        <DropdownMenuItem v-if="authStore.isAdmin"
+                            class="text-destructive focus:text-destructive"
+                            @click="openDeleteDialog(agent)">
+                            <Trash2 class="w-4 h-4 mr-2" />
+                            {{ t('common.delete') }}
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
+            </template>
+            <template #empty>
+                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                    <div class="p-4 rounded-full bg-muted">
+                        <Server class="w-10 h-10 text-muted-foreground" />
+                    </div>
+                    <div>
+                        <p class="font-medium">{{ t('agents.empty') }}</p>
+                        <p class="mt-1 text-sm text-muted-foreground">
+                            {{ t('agents.emptyDetail') }}
+                        </p>
+                    </div>
+                </div>
+            </template>
+        </ResponsiveList>
 
         <!-- Pagination -->
         <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">

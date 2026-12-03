@@ -2,14 +2,6 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import {
     DropdownMenu,
@@ -31,7 +23,6 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Camera, Info, MoreHorizontal, RefreshCcw, RotateCcw, Trash2 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -44,6 +35,8 @@ import SnapshotDetailsSheet from '@/components/snapshots/SnapshotDetailsSheet.vu
 import { EMPTY_VALUE, formatBytes } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -60,6 +53,17 @@ interface SnapshotListResponse {
 
 const authStore = useAuthStore()
 const { t } = useI18n()
+
+// On a phone: policy, then destination, snapshot ID, size and age; the size
+// added stays in the details.
+const columns = computed<ListColumn[]>(() => [
+    { key: 'policy', label: t('snapshots.colPolicy'), mobile: 'title', class: 'font-medium' },
+    { key: 'destination', label: t('snapshots.colDestination'), class: 'text-muted-foreground' },
+    { key: 'snapshotId', label: t('snapshots.colSnapshotId') },
+    { key: 'size', label: t('snapshots.colSize'), title: t('snapshots.colSizeTitle'), from: 'lg', class: 'text-sm text-muted-foreground' },
+    { key: 'added', label: t('snapshots.colAdded'), title: t('snapshots.colAddedTitle'), from: 'xl', mobile: 'hidden', class: 'text-sm text-muted-foreground' },
+    { key: 'created', label: t('snapshots.colCreated'), class: 'text-sm text-muted-foreground' },
+])
 
 const snapshots = ref<Snapshot[]>([])
 const total = ref(0)
@@ -304,123 +308,83 @@ useLiveRefresh('snapshots', fetchSnapshots)
             </span>
         </div>
 
-        <!-- Table -->
-        <div class="border rounded-md overflow-x-auto">
-            <Table>
-                <TableHeader>
-                    <TableRow>
-<TableHead>{{ t('snapshots.colPolicy') }}</TableHead>
-                        <TableHead>{{ t('snapshots.colDestination') }}</TableHead>
-                        <TableHead>{{ t('snapshots.colSnapshotId') }}</TableHead>
-                        <TableHead :title="t('snapshots.colSizeTitle')">{{ t('snapshots.colSize') }}</TableHead>
-                        <TableHead :title="t('snapshots.colAddedTitle')">{{ t('snapshots.colAdded') }}</TableHead>
-                        <TableHead>{{ t('snapshots.colCreated') }}</TableHead>
-                        <TableHead class="w-13" />
-                    </TableRow>
-                </TableHeader>
-
-                <TableBody>
-
-                    <!-- Loading skeletons -->
-                    <template v-if="loading">
-                        <TableRow v-for="n in 5" :key="n">
-                            <TableCell v-for="col in 7" :key="col">
-                                <Skeleton class="w-full h-4" />
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Empty state -->
-                    <template v-else-if="snapshots.length === 0">
-                        <TableRow>
-                            <TableCell colspan="7">
-                                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div class="p-4 rounded-full bg-muted">
-                                        <Camera class="w-10 h-10 text-muted-foreground" />
-                                    </div>
-                                    <div>
-                                        <p class="font-medium">{{ t('snapshots.empty') }}</p>
-                                        <p class="mt-1 text-sm text-muted-foreground">
-                                            {{ t('snapshots.emptyDetail') }}
-                                        </p>
-                                    </div>
-                                </div>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                    <!-- Data rows -->
-                    <template v-else>
-                        <TableRow v-for="snapshot in snapshots" :key="snapshot.id">
-                            <TableCell class="font-medium">{{ snapshot.policy_name }}</TableCell>
-                            <TableCell class="text-muted-foreground">
-                                <div class="flex items-center gap-2">
-                                    <span>{{ snapshot.destination_name }}</span>
-                                    <Badge v-if="snapshot.destination_deleted" variant="outline"
-                                        :title="t('snapshots.deletedTitle')">
-                                        {{ t('snapshots.deleted') }}
-                                    </Badge>
-                                </div>
-                            </TableCell>
-                            <TableCell>
-                                <span v-if="snapshot.destination_deleted" class="font-mono text-sm"
-                                    :title="t('snapshots.browseUnavailableTitle')">
-                                    {{ abbreviate(snapshot.restic_snapshot_id) }}
-                                </span>
-                                <span v-else-if="!authStore.isAdmin" class="font-mono text-sm">
-                                    {{ abbreviate(snapshot.restic_snapshot_id) }}
-                                </span>
-                                <RouterLink v-else :to="{ name: 'snapshot-browse', params: { id: snapshot.id } }"
-                                    class="font-mono text-sm underline-offset-4 hover:underline"
-                                    :title="t('snapshots.browseTitle', { id: snapshot.restic_snapshot_id })">
-                                    {{ abbreviate(snapshot.restic_snapshot_id) }}
-                                </RouterLink>
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                {{ snapshot.summary ? formatBytes(snapshot.summary.total_bytes_processed) : EMPTY_VALUE }}
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                {{ formatBytes(snapshot.size_bytes) }}
-                            </TableCell>
-                            <TableCell class="text-sm text-muted-foreground">
-                                <TimeAgo :value="snapshot.created_at" />
-                            </TableCell>
-
-                            <!-- Actions dropdown — details for everyone, restore/delete for admins -->
-                            <TableCell>
-                                <DropdownMenu>
-                                    <DropdownMenuTrigger as-child>
-                                        <Button variant="ghost" size="icon" class="w-8 h-8">
-                                            <MoreHorizontal class="w-4 h-4" />
-                                            <span class="sr-only">{{ t('snapshots.openActions') }}</span>
-                                        </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end">
-<DropdownMenuItem @click="openDetailsSheet(snapshot)">
-                                            <Info class="w-4 h-4 mr-2" />
-                                            {{ t('snapshots.details') }}
-                                        </DropdownMenuItem>
-                                        <template v-if="authStore.isAdmin">
-                                            <DropdownMenuItem @click="openRestoreSheet(snapshot)">
-                                                <RotateCcw class="w-4 h-4 mr-2" />
-                                                {{ t('snapshots.restore') }}
-                                            </DropdownMenuItem>
-                                            <DropdownMenuSeparator />
-                                            <DropdownMenuItem class="text-destructive focus:text-destructive"
-                                                @click="openDeleteDialog(snapshot)">
-                                                <Trash2 class="w-4 h-4 mr-2" />
-                                                {{ t('common.delete') }}
-                                            </DropdownMenuItem>
-                                        </template>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            </TableCell>
-                        </TableRow>
-                    </template>
-
-                </TableBody>
-            </Table>
-        </div>
+        <ResponsiveList :items="snapshots" :columns="columns" :loading="loading" :label="t('snapshots.title')">
+            <template #policy="{ item: snapshot }">{{ snapshot.policy_name }}</template>
+            <template #destination="{ item: snapshot }">
+                <div class="flex items-center gap-2">
+                    <span>{{ snapshot.destination_name }}</span>
+                    <Badge v-if="snapshot.destination_deleted" variant="outline"
+                        :title="t('snapshots.deletedTitle')">
+                        {{ t('snapshots.deleted') }}
+                    </Badge>
+                </div>
+            </template>
+            <template #snapshotId="{ item: snapshot }">
+                <span v-if="snapshot.destination_deleted" class="font-mono text-sm"
+                    :title="t('snapshots.browseUnavailableTitle')">
+                    {{ abbreviate(snapshot.restic_snapshot_id) }}
+                </span>
+                <span v-else-if="!authStore.isAdmin" class="font-mono text-sm">
+                    {{ abbreviate(snapshot.restic_snapshot_id) }}
+                </span>
+                <RouterLink v-else :to="{ name: 'snapshot-browse', params: { id: snapshot.id } }"
+                    class="font-mono text-sm underline-offset-4 hover:underline"
+                    :title="t('snapshots.browseTitle', { id: snapshot.restic_snapshot_id })">
+                    {{ abbreviate(snapshot.restic_snapshot_id) }}
+                </RouterLink>
+            </template>
+            <template #size="{ item: snapshot }">
+                {{ snapshot.summary ? formatBytes(snapshot.summary.total_bytes_processed) : EMPTY_VALUE }}
+            </template>
+            <template #added="{ item: snapshot }">
+                {{ formatBytes(snapshot.size_bytes) }}
+            </template>
+            <template #created="{ item: snapshot }">
+                <TimeAgo :value="snapshot.created_at" />
+            </template>
+            <!-- Details for everyone, restore and delete for admins -->
+            <template #actions="{ item: snapshot }">
+                                                <DropdownMenu>
+                                                    <DropdownMenuTrigger as-child>
+                                                        <Button variant="ghost" size="icon" class="w-8 h-8">
+                                                            <MoreHorizontal class="w-4 h-4" />
+                                                            <span class="sr-only">{{ t('snapshots.openActions') }}</span>
+                                                        </Button>
+                                                    </DropdownMenuTrigger>
+                                                    <DropdownMenuContent align="end">
+                <DropdownMenuItem @click="openDetailsSheet(snapshot)">
+                                                            <Info class="w-4 h-4 mr-2" />
+                                                            {{ t('snapshots.details') }}
+                                                        </DropdownMenuItem>
+                                                        <template v-if="authStore.isAdmin">
+                                                            <DropdownMenuItem @click="openRestoreSheet(snapshot)">
+                                                                <RotateCcw class="w-4 h-4 mr-2" />
+                                                                {{ t('snapshots.restore') }}
+                                                            </DropdownMenuItem>
+                                                            <DropdownMenuSeparator />
+                                                            <DropdownMenuItem class="text-destructive focus:text-destructive"
+                                                                @click="openDeleteDialog(snapshot)">
+                                                                <Trash2 class="w-4 h-4 mr-2" />
+                                                                {{ t('common.delete') }}
+                                                            </DropdownMenuItem>
+                                                        </template>
+                                                    </DropdownMenuContent>
+                                                </DropdownMenu>
+            </template>
+            <template #empty>
+                <div class="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                    <div class="p-4 rounded-full bg-muted">
+                        <Camera class="w-10 h-10 text-muted-foreground" />
+                    </div>
+                    <div>
+                        <p class="font-medium">{{ t('snapshots.empty') }}</p>
+                        <p class="mt-1 text-sm text-muted-foreground">
+                            {{ t('snapshots.emptyDetail') }}
+                        </p>
+                    </div>
+                </div>
+            </template>
+        </ResponsiveList>
 
         <!-- Pagination -->
         <div v-if="!loading && totalPages > 1" class="flex items-center justify-between text-sm text-muted-foreground">

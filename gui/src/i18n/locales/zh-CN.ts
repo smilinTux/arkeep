@@ -283,6 +283,7 @@ const zhCN: MessageSchema = {
     skipped: '已跳过',
   },
   list: {
+    defaultOrder: '默认顺序',
     sortBy: '排序方式',
     sortAsc: '{label}，升序',
     sortDesc: '{label}，降序',
@@ -1434,6 +1435,7 @@ const zhCN: MessageSchema = {
   settings: {
     title: '设置',
     subtitle: '管理身份验证和通知配置。',
+    section: '设置项',
   },
   settingsLogRetention: {
     title: '日志保留',
