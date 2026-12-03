@@ -10,7 +10,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Progress } from '@/components/ui/progress'
@@ -29,7 +29,9 @@ import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
-import { jobBadge, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { jobBadge, progressPercent, checkPhaseLabel, checkPercent, destinationNames, withDestinationNames } from '@/lib/jobUtils'
+import { describeMessage } from '@/lib/errors'
+import ErrorDetails from '@/components/shared/ErrorDetails.vue'
 import { formatDateTime, formatElapsed, formatBytes, formatTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
@@ -70,6 +72,13 @@ const jobId = route.params.id as string
 
 const job = ref<Job | null>(null)
 const logs = ref<JobLog[]>([])
+
+// The agent writes destination IDs in its log lines and errors: show names.
+const names = computed(() => destinationNames(job.value))
+function named(message: string): string {
+    return withDestinationNames(message, names.value)
+}
+const jobError = computed(() => describeMessage(named(job.value?.error ?? '')))
 const loading = ref(true)
 const error = ref<string | null>(null)
 
@@ -368,11 +377,15 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
         <!-- Error message (only for failed jobs) -->
         <Alert v-if="!loading && job?.status === 'failed' && job.error" variant="destructive">
             <XCircle class="w-4 h-4" />
-            <AlertDescription>{{ job.error }}</AlertDescription>
+            <AlertTitle v-if="jobError.kind">{{ jobError.summary }}</AlertTitle>
+            <AlertDescription>
+                <p>{{ jobError.kind ? jobError.hint : jobError.summary }}</p>
+                <ErrorDetails v-if="jobError.details" :text="jobError.details" />
+            </AlertDescription>
         </Alert>
         <Alert v-if="!loading && job?.status === 'cancelled'">
             <Ban class="w-4 h-4" />
-            <AlertDescription>{{ job.error || t('jobDetail.cancelledMessage') }}</AlertDescription>
+            <AlertDescription>{{ job.error ? named(job.error) : t('jobDetail.cancelledMessage') }}</AlertDescription>
         </Alert>
 
         <!-- ── Destinations ────────────────────────────────────────────────── -->
@@ -388,7 +401,14 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                 <template #added="{ item: dest }">{{ formatBytes(dest.size_bytes) }}</template>
                 <template #duration="{ item: dest }">{{ formatElapsed(dest.started_at, dest.ended_at) }}</template>
                 <template #detail="{ item: dest }">
-                    <p class="px-3 py-2 text-xs text-muted-foreground whitespace-pre-wrap break-words">{{ dest.error }}</p>
+                    <div class="flex flex-col gap-1 px-3 py-2 text-xs">
+                        <template v-if="describeMessage(dest.error).kind">
+                            <p class="font-medium">{{ describeMessage(dest.error).summary }}</p>
+                            <p class="text-muted-foreground">{{ describeMessage(dest.error).hint }}</p>
+                            <ErrorDetails :text="named(dest.error)" />
+                        </template>
+                        <p v-else class="text-muted-foreground whitespace-pre-wrap break-words">{{ named(dest.error) }}</p>
+                    </div>
                 </template>
                 <template #empty>
                     <div class="flex flex-col items-center justify-center gap-3 py-10 text-center">
@@ -521,7 +541,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                             'text-destructive': log.level === 'error',
                             'text-status-warning': log.level === 'warn',
                         }">
-                            {{ log.message }}
+                            {{ named(log.message) }}
                         </span>
                     </div>
                 </div>
