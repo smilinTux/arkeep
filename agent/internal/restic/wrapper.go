@@ -932,8 +932,10 @@ type RestorePreview struct {
 // PreviewRestore runs the restore as restic restore --dry-run -vv and reports
 // what it would do. Nothing is written, not even the target folder. sample
 // caps the files listed per action. A selection that matches nothing is not
-// an error here: the preview counts nothing.
+// an error here: the preview counts nothing. opts.Verify is left out: it does
+// not change what the restore does, and restic refuses it with --dry-run.
 func (w *Wrapper) PreviewRestore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string, opts RestoreOptions, sample int) (RestorePreview, error) {
+	opts.Verify = false
 	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, opts, runtime.GOOS)
 	// --no-lock: a dry run only reads the repository, like ls.
 	args = append([]string{args[0], "--dry-run", "-vv", "--no-lock"}, args[1:]...)

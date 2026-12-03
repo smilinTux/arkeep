@@ -126,14 +126,16 @@ func TestRestore_ReturnsSummary(t *testing.T) {
 }
 
 // TestPreviewRestore_InPlace damages the source, then previews an in-place
-// restore with --overwrite if-changed --delete: the damaged file is updated,
-// the extra file deleted, the rest unchanged, and nothing is written.
+// restore with --overwrite if-changed --delete --verify (restic refuses
+// --verify with --dry-run, so the preview must leave it out): the damaged
+// file is updated, the extra file deleted, the rest unchanged, and nothing is
+// written.
 func TestPreviewRestore_InPlace(t *testing.T) {
 	w, dest, src, id, _ := backedUp(t)
 	restictest.DamageTree(t, src)
 	before := restictest.Capture(t, src)
 
-	opts := restic.RestoreOptions{Overwrite: "if-changed", Delete: true}
+	opts := restic.RestoreOptions{Overwrite: "if-changed", Delete: true, Verify: true}
 	p, err := w.PreviewRestore(context.Background(), dest, id, "/", []string{src}, nil, "", opts, 50)
 	if err != nil {
 		t.Fatalf("preview: %v", err)
