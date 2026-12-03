@@ -4,14 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
-import {
     AlertDialog,
     AlertDialogAction,
     AlertDialogCancel,
@@ -26,26 +18,31 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
     ArrowLeft,
-    RefreshCw,
     PencilLine,
     Trash2,
     Play,
     Loader2,
-    FolderOpen,
-    Container,
-    Terminal,
-    CalendarClock,
+    LayoutDashboard,
+    Archive,
+    Settings2,
+    ListChecks,
 } from '@lucide/vue'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
+import PageTabsList from '@/components/shared/PageTabsList.vue'
+import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
+import ScopedSnapshotList from '@/components/snapshots/ScopedSnapshotList.vue'
+import PolicyOverviewTab from '@/components/policies/tabs/PolicyOverviewTab.vue'
+import PolicySettingsTab from '@/components/policies/tabs/PolicySettingsTab.vue'
+import { POLICY_TABS } from '@/components/policies/tabs/tabs'
+import { useTabQuery } from '@/composables/useTabQuery'
+import type { PageTab } from '@/lib/pageTabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import { jobBadge } from '@/lib/jobUtils'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
-import type { Policy, Job, ApiResponse } from '@/types'
+import type { Policy, Job, ApiResponse, Snapshot } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
-import { scheduleLabel } from '@/lib/cron'
-import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -75,6 +72,13 @@ interface JobListResponse { items: Job[]; total: number }
 
 const jobs = ref<Job[]>([])
 const jobsLoading = ref(true)
+
+// The number of snapshots this policy made, for the Overview and the tab bar.
+const snapshotTotal = ref<number | null>(null)
+const snapshotsLoading = ref(true)
+
+// The open tab lives in the URL (?tab=settings).
+const tab = useTabQuery(POLICY_TABS, 'overview')
 
 // ---------------------------------------------------------------------------
 // Edit / Delete / Trigger
@@ -119,22 +123,28 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
     }
 }
 
-// refreshAll reloads the policy and its latest jobs.
+async function fetchSnapshotCount({ quiet = false }: FetchOptions = {}) {
+    if (!quiet) snapshotsLoading.value = true
+    try {
+        const res = await api<ApiResponse<{ items: Snapshot[]; total: number }>>(
+            `/api/v1/snapshots?policy_id=${policyId}&limit=1&offset=0`
+        )
+        snapshotTotal.value = res.data.total
+    } catch {
+        // Non-fatal: the count stays unknown
+    } finally {
+        if (!quiet) snapshotsLoading.value = false
+    }
+}
+
+// refreshAll reloads the policy, its latest jobs and its snapshot count.
 function refreshAll(options: FetchOptions = {}) {
-    return Promise.all([fetchPolicy(options), fetchJobs(options)])
+    return Promise.all([fetchPolicy(options), fetchJobs(options), fetchSnapshotCount(options)])
 }
 
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
-
-// sourceTypeLabel names a source type as the policy form's type selector does.
-function sourceTypeLabel(type: string): string {
-    if (type === 'directory') return t('policySheet.directory')
-    if (type === 'docker-volume') return t('policySheet.dockerVolume')
-    if (type === 'command') return t('policySheet.commandStdin')
-    return type
-}
 
 async function triggerPolicy() {
     triggerLoading.value = true
@@ -171,29 +181,24 @@ function onSaved() {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Parses the sources JSON string into an array of source objects.
- * Returns an empty array on parse failure so the UI degrades gracefully.
- */
-const parsedSources = computed(() => {
-    if (!policy.value?.sources) return []
-    try {
-        const raw = typeof policy.value.sources === 'string'
-            ? JSON.parse(policy.value.sources)
-            : policy.value.sources
-        return raw as { type: string; path: string; label?: string }[]
-    } catch {
-        return []
-    }
-})
-
-
+const tabs = computed<PageTab[]>(() => [
+    { value: 'overview', label: t('policyTabs.tabs.overview'), icon: LayoutDashboard },
+    { value: 'snapshots', label: t('policyTabs.tabs.snapshots'), icon: Archive, count: snapshotTotal.value },
+    { value: 'settings', label: t('policyTabs.tabs.settings'), icon: Settings2 },
+    {
+        value: 'activity', label: t('policyTabs.tabs.activity'), icon: ListChecks,
+        status: jobs.value[0]?.status === 'failed' ? 'failing' : jobs.value[0]?.status === 'running' ? 'running' : null,
+        statusLabel: jobs.value[0]?.status === 'failed' ? t('policyTabs.health.failed') : t('policyTabs.health.running'),
+    },
+])
 
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
-onMounted(() => Promise.all([fetchPolicy(), fetchJobs()]))
+onMounted(() => Promise.all([fetchPolicy(), fetchJobs(), fetchSnapshotCount()]))
+
+useLiveRefresh('snapshots', fetchSnapshotCount)
 
 // Refresh the recent jobs in place when a job is created or changes on the
 // server.
@@ -267,166 +272,31 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
 
-        <!-- ── Info cards ──────────────────────────────────────────────────── -->
-        <div v-if="loading" class="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div v-for="n in 4" :key="n" class="p-4 border rounded-md">
-                <Skeleton class="w-16 h-3 mb-2" />
-                <Skeleton class="w-24 h-4" />
+        <!-- ── Tabs (Overview, Snapshots, Settings, Activity) ──────────────── -->
+        <div v-if="loading" class="flex flex-col gap-4">
+            <Skeleton class="h-10 w-full max-w-md" />
+            <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <Skeleton v-for="n in 4" :key="n" class="h-24 rounded-lg" />
             </div>
         </div>
-        <div v-else-if="policy" class="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div class="p-4 border rounded-md">
-                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.schedule') }}</p>
-                <p class="text-sm font-mono font-medium" :title="policy.schedule">{{ scheduleLabel(policy.schedule) }}</p>
-            </div>
-            <div class="p-4 border rounded-md">
-                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.lastRun') }}</p>
-                <p class="text-sm font-medium"><TimeAgo :value="policy.last_run_at" mode="absolute" /></p>
-            </div>
-            <div class="p-4 border rounded-md">
-                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.nextRun') }}</p>
-                <p class="text-sm font-medium"><TimeAgo :value="policy.next_run_at" mode="absolute" /></p>
-            </div>
-            <div class="p-4 border rounded-md">
-                <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('policyDetail.created') }}</p>
-                <p class="text-sm font-medium"><TimeAgo :value="policy.created_at" mode="absolute" /></p>
-            </div>
-        </div>
+        <Tabs v-else-if="policy" v-model="tab" class="gap-6">
+            <PageTabsList :tabs="tabs" :label="t('policyTabs.label')" />
 
-        <!-- ── Sources + Retention + Destinations ─────────────────────────── -->
-        <div v-if="!loading && policy" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-
-            <!-- Sources -->
-            <div class="border rounded-md p-4 flex flex-col gap-3">
-                <h2 class="text-sm font-semibold">{{ t('policyDetail.sources') }}</h2>
-                <div v-if="parsedSources.length === 0" class="text-sm text-muted-foreground">{{ t('policyDetail.noSources') }}
-                </div>
-                <div v-else class="flex flex-col gap-2">
-                    <div v-for="(src, idx) in parsedSources" :key="idx"
-                        class="flex items-start gap-2.5 rounded-md bg-muted/50 px-3 py-2">
-                        <Container v-if="src.type === 'docker-volume'"
-                            class="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" />
-                        <Terminal v-else-if="src.type === 'command'"
-                            class="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" />
-                        <FolderOpen v-else class="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" />
-                        <div class="min-w-0">
-                            <!-- The server sends a command source's command to admins only. -->
-                            <p v-if="src.type === 'command' && !src.path" class="text-sm italic text-muted-foreground"
-                                data-testid="command-hidden">{{ t('policyDetail.commandHidden') }}</p>
-                            <p v-else class="text-sm font-mono truncate">{{ src.path }}</p>
-                            <p v-if="src.label" class="text-xs text-muted-foreground">{{ src.label }}</p>
-                            <p v-else class="text-xs text-muted-foreground">{{ sourceTypeLabel(src.type) }}</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Destinations — retention moved to the destination itself
-                 (issue #130): a Destination now has one retention
-                 configuration, shared by every policy that writes to it, on
-                 its own independent schedule. See the destination's own
-                 detail page for its retention config and history. -->
-            <div class="border rounded-md p-4 flex flex-col gap-3">
-                <h2 class="text-sm font-semibold">{{ t('policyDetail.destinations') }}</h2>
-                <div v-if="!policy.destinations || policy.destinations.length === 0"
-                    class="text-sm text-muted-foreground">{{ t('policyDetail.noDestinations') }}</div>
-                <div v-else class="flex flex-col gap-1.5">
-                    <div v-for="dest in policy.destinations" :key="dest.destination_id"
-                        class="flex items-center gap-2 rounded-md bg-muted/50 px-3 py-1.5">
-                        <span class="text-xs font-mono text-muted-foreground w-5 shrink-0">
-                            {{ dest.priority }}.
-                        </span>
-                        <span class="text-sm flex-1 truncate">
-                            {{ dest.destination_name || dest.destination_id }}
-                        </span>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Skeletons for sources/retention while loading -->
-        <div v-else-if="loading" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div v-for="n in 2" :key="n" class="border rounded-md p-4 flex flex-col gap-3">
-                <Skeleton class="w-24 h-4" />
-                <Skeleton class="w-full h-8" />
-                <Skeleton class="w-full h-8" />
-            </div>
-        </div>
-
-        <!-- ── Recent Jobs ─────────────────────────────────────────────────── -->
-        <div class="flex flex-col gap-3">
-            <div class="flex items-center justify-between">
-                <h2 class="text-sm font-semibold">{{ t('policyDetail.recentJobs') }}</h2>
-                <Button variant="ghost" size="icon" class="w-7 h-7" :disabled="jobsLoading" @click="fetchJobs">
-                    <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': jobsLoading }" />
-                </Button>
-            </div>
-
-            <div class="border rounded-md">
-                <Table>
-                    <TableHeader>
-                        <TableRow>
-                            <TableHead>{{ t('policyDetail.colStatus') }}</TableHead>
-                            <TableHead>{{ t('policyDetail.colStarted') }}</TableHead>
-                            <TableHead>{{ t('policyDetail.colFinished') }}</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        <!-- Loading -->
-                        <template v-if="jobsLoading">
-                            <TableRow v-for="n in 3" :key="n">
-                                <TableCell v-for="col in 4" :key="col">
-                                    <Skeleton class="w-full h-4" />
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Empty -->
-                        <template v-else-if="jobs.length === 0">
-                            <TableRow>
-                                <TableCell colspan="4">
-                                    <div class="flex flex-col items-center justify-center gap-3 py-12 text-center">
-                                        <div class="p-3 rounded-full bg-muted">
-                                            <CalendarClock class="w-6 h-6 text-muted-foreground" />
-                                        </div>
-                                        <div>
-                                            <p class="font-medium text-sm">{{ t('policyDetail.noJobs') }}</p>
-                                            <p class="mt-1 text-xs text-muted-foreground">
-                                                {{ t('policyDetail.noJobsDetail') }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Rows -->
-                        <template v-else>
-                            <TableRow v-for="job in jobs" :key="job.id" class="cursor-pointer"
-                                @click="router.push(`/jobs/${job.id}`)">
-                                <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    <TimeAgo :value="job.started_at" />
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    <TimeAgo :value="job.ended_at" />
-                                </TableCell>
-                            </TableRow>
-                        </template>
-                    </TableBody>
-                </Table>
-                <div class="flex justify-end px-4 py-2 border-t">
-                    <RouterLink
-                        :to="{ name: 'jobs', query: { policy_id: policyId } }"
-                        class="text-sm text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                        {{ t('policyDetail.viewAllJobs') }}
-                    </RouterLink>
-                </div>
-            </div>
-        </div>
+            <TabsContent value="overview">
+                <PolicyOverviewTab :policy="policy" :jobs="jobs" :jobs-loading="jobsLoading"
+                    :snapshot-total="snapshotTotal" :snapshots-loading="snapshotsLoading" @navigate="tab = $event" />
+            </TabsContent>
+            <TabsContent value="snapshots">
+                <ScopedSnapshotList scope="policy" :id="policyId" />
+            </TabsContent>
+            <TabsContent value="settings">
+                <PolicySettingsTab :policy="policy" @edit="editSheetOpen = true" />
+            </TabsContent>
+            <TabsContent value="activity">
+                <RecentJobsCard :jobs="jobs" :loading="jobsLoading" :all-query="{ policy_id: policyId }"
+                    :show-for="false" :empty-detail="t('policyDetail.noJobsDetail')" @refresh="fetchJobs()" />
+            </TabsContent>
+        </Tabs>
 
     </div>
 
