@@ -934,6 +934,7 @@ type RestorePreview struct {
 // caps the files listed per action. A selection that matches nothing is not
 // an error here: the preview counts nothing. opts.Verify is left out: it does
 // not change what the restore does, and restic refuses it with --dry-run.
+// Paths under hostRoot are reported as host paths.
 func (w *Wrapper) PreviewRestore(ctx context.Context, dest Destination, snapshotID, targetDir string, includePaths []string, excludePaths []string, hostRoot string, opts RestoreOptions, sample int) (RestorePreview, error) {
 	opts.Verify = false
 	args := buildRestoreArgs(snapshotID, targetDir, includePaths, excludePaths, opts, runtime.GOOS)
@@ -946,6 +947,15 @@ func (w *Wrapper) PreviewRestore(ctx context.Context, dest Destination, snapshot
 	}
 	out := c.result()
 	out.Summary = summary
+	// restic names the files where the agent sees them; a Docker agent sees
+	// the host under hostRoot, and the user knows them by their host path.
+	if hostRoot != "" {
+		for i, it := range out.Items {
+			if rest, ok := strings.CutPrefix(it.Path, hostRoot); ok && strings.HasPrefix(rest, "/") {
+				out.Items[i].Path = rest
+			}
+		}
+	}
 	return out, nil
 }
 

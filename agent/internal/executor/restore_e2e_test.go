@@ -389,6 +389,12 @@ func TestPreviewRestoreE2E(t *testing.T) {
 		if p.Warnings == nil {
 			t.Error("warnings = nil, want an empty list")
 		}
+		// Items carry host paths, as the user picked them, also on Docker.
+		for _, it := range p.Items {
+			if !strings.HasPrefix(it.Path, env.path(e2eSource)+"/") {
+				t.Errorf("item %q is not under the host path %q", it.Path, env.path(e2eSource))
+			}
+		}
 		restictest.AssertTreeMatches(t, before, src)
 	})
 }
