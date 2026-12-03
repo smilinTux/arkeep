@@ -126,6 +126,49 @@ describe('FleetHealth', () => {
     expect(wrapper.get('[data-testid="fleet-headline"]').text()).toBe('2 of 3 machines need attention')
   })
 
+  it('shows overdue retention on the destination tile, the machine that runs it and the attention list', async () => {
+    const maint: MachineHealth = {
+      ...machine('web-01', 'stale', [policy({ policy_id: 'web', name: 'Web files' })]),
+      overdue_maintenance: [{ destination_id: 'offsite', name: 'Offsite S3', kind: 'retention', last_success_at: ago(24 * 9 + 1) }],
+    }
+    const withDestinations: FleetHealthResponse = {
+      ...fleet,
+      machines: [maint],
+      destinations: [
+        {
+          destination_id: 'offsite', name: 'Offsite S3', health: 'stale', agent_id: 'agent-web-01',
+          retention: { overdue: true, last_success_at: ago(24 * 9 + 1), stale_after_hours: 48, stale_since: ago(24 * 7) },
+          check: null,
+        },
+        {
+          destination_id: 'nas', name: 'Primary NAS', health: 'healthy', agent_id: 'agent-web-01', retention: null,
+          check: { overdue: false, last_success_at: ago(5), stale_after_hours: 48, stale_since: null },
+        },
+      ],
+    }
+    const { wrapper, router } = await mountAs('admin', { data: withDestinations })
+
+    expect(wrapper.get('[data-testid="machine-tile"] [data-testid="machine-reason"]').text()).toBe('No retention on Offsite S3 for 9 days')
+
+    const tiles = wrapper.findAll('[data-testid="destination-tile"]')
+    expect(tiles.map((t) => t.attributes('data-health'))).toEqual(['stale', 'healthy'])
+    expect(tiles[0]!.attributes('href')).toBe('/destinations/offsite')
+    expect(tiles[0]!.text()).toContain('Last retention')
+    expect(tiles[0]!.text()).toContain('overdue')
+    expect(tiles[1]!.text()).toContain('Last integrity check')
+    expect(tiles[1]!.text()).not.toContain('overdue')
+
+    const rows = wrapper.findAll('[data-testid="attention-list"] > li')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('Retention on Offsite S3')
+    expect(rows[0]!.text()).toContain('No retention on Offsite S3 for 9 days')
+    expect(rows[0]!.findAll('a[href="/destinations/offsite"]').map((a) => a.text())).toEqual(['Offsite S3', 'Open destination'])
+    await rows[0]!.get('button').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/destinations/offsite/trigger-retention', { method: 'POST' })
+    expect(router.push).toHaveBeenCalledWith('/jobs/new-job')
+  })
+
   it('shows twelve machines of a large fleet until asked for all', async () => {
     const many = Array.from({ length: 15 }, (_, i) => machine(`host-${String(i).padStart(2, '0')}`, 'healthy', [policy({})]))
     const { wrapper } = await mountAs('user', { data: { ...fleet, machines: many } })
