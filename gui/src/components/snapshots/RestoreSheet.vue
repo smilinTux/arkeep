@@ -648,7 +648,7 @@ const presetList = computed(() => (props.presetPaths ?? []).filter((p, _, all) =
 
                     <!-- 1. What -->
                     <template v-if="step === 1">
-                        <FieldSet class="gap-3">
+                        <FieldSet class="min-w-0 gap-3">
                             <FieldLegend variant="label" class="mb-0">{{ t('restoreSheet.what.snapshot') }}</FieldLegend>
                             <Select v-if="siblings.length > 1" :model-value="current?.id" @update:model-value="pickSnapshot">
                                 <SelectTrigger id="restore-snapshot" class="w-full" :aria-label="t('restoreSheet.what.snapshot')">
@@ -664,7 +664,7 @@ const presetList = computed(() => (props.presetPaths ?? []).filter((p, _, all) =
                             </FieldDescription>
                         </FieldSet>
 
-                        <FieldSet class="gap-3">
+                        <FieldSet class="min-w-0 gap-3">
                             <FieldLegend variant="label" class="mb-0">{{ t('restoreSheet.what.scope') }}</FieldLegend>
                             <div class="grid gap-2">
                                 <ChoiceCard v-model="scope" name="restore-scope" value="all"
@@ -733,7 +733,7 @@ const presetList = computed(() => (props.presetPaths ?? []).filter((p, _, all) =
                             <FieldError v-if="agentError">{{ agentError }}</FieldError>
                         </Field>
 
-                        <FieldSet class="gap-3">
+                        <FieldSet class="min-w-0 gap-3">
                             <FieldLegend variant="label" class="mb-0">{{ t('restoreSheet.where.restoreTo') }}</FieldLegend>
                             <div class="grid gap-2 sm:grid-cols-2">
                                 <ChoiceCard v-model="restoreMode" name="restore-mode" value="custom"
@@ -820,7 +820,7 @@ const presetList = computed(() => (props.presetPaths ?? []).filter((p, _, all) =
 
                     <!-- 3. How -->
                     <template v-else-if="step === 3">
-                        <FieldSet class="gap-3">
+                        <FieldSet class="min-w-0 gap-3">
                             <FieldLegend variant="label" class="mb-0">{{ t('restoreSheet.how.existing') }}</FieldLegend>
                             <div class="grid gap-2 sm:grid-cols-2">
                                 <ChoiceCard v-for="mode in OVERWRITE_MODES" :key="mode" v-model="overwrite"
@@ -830,7 +830,7 @@ const presetList = computed(() => (props.presetPaths ?? []).filter((p, _, all) =
                             </div>
                         </FieldSet>
 
-                        <FieldSet class="gap-4">
+                        <FieldSet class="min-w-0 gap-4">
                             <FieldLegend variant="label" class="mb-0">{{ t('restoreSheet.how.more') }}</FieldLegend>
                             <Field orientation="horizontal" :data-disabled="!canExactMatch || undefined">
                                 <Switch id="restore-exact" v-model="exactMatch" :disabled="!canExactMatch" />
