@@ -77,6 +77,17 @@ describe('describeError', () => {
     expect(describeError(fetchError(status), 'Could not save').kind).toBe(kind)
   })
 
+  it.each([502, 503, 504])('prefers the server message of an HTTP %i', (status) => {
+    const message = 'repository does not exist: unable to open config file: stat /srv/repo/config: no such file or directory'
+    const got = describeError(fetchError(status, message), 'Could not sync')
+    expect(got.kind).toBe('repoNotFound')
+    expect(got.details).toBe(message)
+  })
+
+  it('shows an unknown server message of an HTTP 503 as it is', () => {
+    expect(describeError(fetchError(503, 'snapshot sync is busy'), 'Could not sync')).toEqual({ kind: null, summary: 'snapshot sync is busy' })
+  })
+
   it('tells an unanswered request from a refused one', () => {
     expect(describeError(fetchError(), 'Could not save').kind).toBe('unreachable')
   })
