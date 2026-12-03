@@ -60,6 +60,8 @@ func (s *recordingSink) contains(substr string) bool {
 type destResult struct {
 	status string
 	errMsg string
+	// summary is the restic summary of the snapshot a backup made.
+	summary *restic.SnapshotSummary
 }
 
 type commandResult struct {
@@ -83,6 +85,8 @@ type fakeReporter struct {
 	commandResults   []commandResult
 	retentionResults []retentionTagResult
 	snapshotIDs      map[string]string
+	// repoSizes is the repository size reconciled per destination.
+	repoSizes map[string]int64
 }
 
 func (r *fakeReporter) ReportStatus(jobID, status, message string) {
@@ -94,7 +98,7 @@ func (r *fakeReporter) ReportDestinationResult(jobID, destinationID, status, sna
 	if r.destResults == nil {
 		r.destResults = make(map[string]destResult)
 	}
-	r.destResults[destinationID] = destResult{status: status, errMsg: errMsg}
+	r.destResults[destinationID] = destResult{status: status, errMsg: errMsg, summary: summary}
 	if r.snapshotIDs == nil {
 		r.snapshotIDs = make(map[string]string)
 	}
@@ -120,6 +124,10 @@ func (r *fakeReporter) ReportRetentionTagResult(jobID, destinationID, tag, statu
 }
 
 func (r *fakeReporter) ReportSnapshotReconcile(jobID, destinationID string, liveIDs []string, listedAt time.Time, repoSizeBytes int64) int64 {
+	if r.repoSizes == nil {
+		r.repoSizes = make(map[string]int64)
+	}
+	r.repoSizes[destinationID] = repoSizeBytes
 	return 0
 }
 

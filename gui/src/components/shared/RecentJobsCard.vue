@@ -10,12 +10,13 @@ import { useI18n } from 'vue-i18n'
 import { ArrowRight, CalendarClock, RefreshCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import SectionCard from '@/components/shared/SectionCard.vue'
-import StatusBadge from '@/components/shared/StatusBadge.vue'
+import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
+import { useNow } from '@/composables/useNow'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { jobTypeLabel } from '@/lib/jobUtils'
 import { EMPTY_VALUE, formatElapsed } from '@/lib/format'
 import type { Job } from '@/types'
 
@@ -33,6 +34,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ refresh: [] }>()
 
 const { t } = useI18n()
+// Ticks the duration of running jobs.
+const now = useNow()
 
 // On a phone: the job type leads, the status sits in the corner, then when
 // it started and how long it took.
@@ -64,11 +67,11 @@ function jobName(job: Job): string {
                 :label="t('jobsCard.title')" :to="(job) => ({ name: 'job-detail', params: { id: job.id } })"
                 :row-label="(job) => jobName(job)">
                 <template #type="{ item: job }">{{ jobName(job) }}</template>
-                <template #status="{ item: job }"><StatusBadge v-bind="jobBadge(job)" /></template>
+                <template #status="{ item: job }"><JobRunStatus :job="job" /></template>
                 <template #for="{ item: job }">{{ job.policy_name || job.agent_name || EMPTY_VALUE }}</template>
                 <template #started="{ item: job }"><TimeAgo :value="job.started_at || job.created_at" /></template>
                 <template #duration="{ item: job }">
-                    {{ job.started_at ? formatElapsed(job.started_at, job.ended_at) : EMPTY_VALUE }}
+                    {{ job.started_at ? formatElapsed(job.started_at, job.ended_at, now) : EMPTY_VALUE }}
                 </template>
                 <template #empty>
                     <EmptyState :icon="CalendarClock" :title="t('jobsCard.empty')"

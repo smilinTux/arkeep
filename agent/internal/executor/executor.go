@@ -806,12 +806,7 @@ func (e *Executor) executeBackup(ctx context.Context, job JobAssignment, sink Lo
 			Limits:    restic.Limits{UploadKiB: payload.LimitUploadKiB, DownloadKiB: payload.LimitDownloadKiB},
 		}
 
-		onProgress := func(ev restic.ProgressEvent) error {
-			if data, err := json.Marshal(ev); err == nil {
-				sink.SendLog(job.JobID, "info", string(data))
-			}
-			return nil
-		}
+		onProgress := progressLogger(sink, job.JobID, dest.DestinationID, "")
 
 		// Set once any restic invocation for this destination succeeds; the
 		// post-backup stats/snapshots calls below only make sense then.
@@ -884,7 +879,7 @@ func (e *Executor) executeBackup(ctx context.Context, job JobAssignment, sink Lo
 				Filename: cs.Name,
 				Tags:     cs.Tags,
 				Host:     e.hostname,
-			}, onProgress)
+			}, progressLogger(sink, job.JobID, dest.DestinationID, cs.Name))
 			if err != nil {
 				// A non-zero exit from the command cancels the backup — restic
 				// never stores a partial dump.
@@ -986,6 +981,28 @@ func (e *Executor) executeBackup(ctx context.Context, job JobAssignment, sink Lo
 
 	log("info", "backup completed successfully")
 	reporter.ReportStatus(job.JobID, "succeeded", "backup completed")
+}
+
+// progressEvent is a restic backup event as it goes to the job log: the
+// server relays it live to the GUI, which shows from it which destination is
+// being written (and which command source, for one of those) next to the
+// figures restic reports.
+type progressEvent struct {
+	restic.ProgressEvent
+	DestinationID string `json:"destination_id,omitempty"`
+	Source        string `json:"source,omitempty"`
+}
+
+// progressLogger returns the restic.ProgressFunc that sends the events of a
+// backup to destinationID (of command source source, "" for the regular
+// sources) to the job log as JSON.
+func progressLogger(sink LogSink, jobID, destinationID, source string) restic.ProgressFunc {
+	return func(ev restic.ProgressEvent) error {
+		if data, err := json.Marshal(progressEvent{ProgressEvent: ev, DestinationID: destinationID, Source: source}); err == nil {
+			sink.SendLog(jobID, "info", string(data))
+		}
+		return nil
+	}
 }
 
 // executeRetention runs a standalone retention sweep for one destination

@@ -498,7 +498,7 @@ export interface DestinationResults {
 
 // ─── Job ──────────────────────────────────────────────────────────────────────
 
-interface JobDestination {
+export interface JobDestination {
   id: string
   destination_id: string
   destination_name: string  // denormalized via JOIN in the API layer
@@ -572,6 +572,32 @@ export interface Job {
   // who started it, '' for scheduled jobs.
   params?: RepairParams | CheckParams | RestoreJobParams | null
   requested_by?: string
+  // progress: the last progress the agent reported, on running jobs only
+  // (absent until the first report, and after a server restart until the next).
+  progress?: JobProgress
+}
+
+// JobProgress is how far a running job is, from the last restic event of its
+// agent: progress on a running Job, and the payload of the job.progress
+// messages the server publishes on the changes topic (at most once a second
+// per job). percent_done is a 0 to 1 fraction: of the bytes for a backup, of
+// the items of the current phase for a check.
+export interface JobProgress {
+  destination_id?: string
+  source?: string // command source being run, absent for the regular sources
+  percent_done: number
+  bytes_done: number
+  total_bytes: number
+  files_done: number
+  total_files: number
+  seconds_elapsed: number
+  seconds_remaining?: number // absent while restic has no estimate
+  phase?: CheckProgressEvent['phase'] // integrity checks only
+  updated_at: string
+}
+
+export interface JobProgressPayload extends JobProgress {
+  job_id: string
 }
 
 // ─── Repository repair (ADR 0026) ─────────────────────────────────────────────
@@ -685,6 +711,82 @@ export interface FileVersionsResponse {
 }
 
 // ─── Snapshot ─────────────────────────────────────────────────────────────────
+
+// Space figures (GET /destinations/{id}/space and /policies/{id}/space).
+// Sizes come from restic: logical_bytes is total_bytes_processed (what a
+// restore writes), data_added and data_added_packed what snapshots added to
+// the repository before and after compression. A ratio of 0 means unknown.
+export interface SpaceTotals {
+  snapshot_count: number
+  summary_count: number
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+}
+
+export interface SpaceGrowth {
+  method: 'history' | 'backups'
+  bytes_per_day: number
+  basis_days: number
+}
+
+export interface SizeSample {
+  at: string
+  size_bytes: number
+}
+
+export interface SpaceDay {
+  day: string // YYYY-MM-DD, UTC
+  snapshots: number
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+}
+
+// SpaceShare is one policy's part of a destination or one destination's part
+// of a policy. id is empty for snapshots imported without a policy.
+export interface SpaceShare {
+  id: string
+  name: string
+  snapshot_count: number
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+  latest_logical_bytes: number
+  latest_at: string
+}
+
+export interface DestinationSpace extends SpaceTotals {
+  stored_bytes: number
+  stored_updated_at: string
+  dedup_ratio: number
+  compression_ratio: number
+  growth: SpaceGrowth | null
+  size_history: SizeSample[]
+  added_by_day: SpaceDay[]
+  policies: SpaceShare[]
+  window_days: number
+}
+
+export interface BackupSpace {
+  at: string
+  destination_id: string
+  destination_name: string
+  logical_bytes: number
+  data_added: number
+  data_added_packed: number
+  has_summary: boolean
+}
+
+export interface PolicySpace extends SpaceTotals {
+  dedup_ratio: number
+  compression_ratio: number
+  growth: SpaceGrowth | null
+  backups: BackupSpace[]
+  added_by_day: SpaceDay[]
+  destinations: SpaceShare[]
+  window_days: number
+}
 
 export interface Snapshot {
   id: string
@@ -996,6 +1098,17 @@ export interface ResticProgressEvent {
   snapshot_id?: string
   total_bytes_processed?: number
   data_added?: number
+  // Status events only: restic's own timing and estimate, the files it is
+  // reading now, and how many it could not read so far.
+  seconds_elapsed?: number
+  seconds_remaining?: number
+  current_files?: string[]
+  error_count?: number
+  // Added by the agent: the destination being written, and the command
+  // source being run (absent for the regular sources). Older agents send
+  // neither.
+  destination_id?: string
+  source?: string
 }
 
 // CheckProgressEvent is sent by the agent during an integrity check (#550) and

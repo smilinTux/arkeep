@@ -24,6 +24,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/db/dbtest"
 	grpcserver "github.com/arkeep-io/arkeep/server/internal/grpc"
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
@@ -52,6 +53,7 @@ type testServer struct {
 	policyRepo   repositories.PolicyRepository
 	snapshotRepo repositories.SnapshotRepository
 	destRepo     repositories.DestinationRepository
+	progress     *jobprogress.Tracker
 	cancel       context.CancelFunc // cancels the server context → graceful stop
 }
 
@@ -69,9 +71,10 @@ func newTestServer(t *testing.T) *testServer {
 	destinationRepo := repositories.NewDestinationRepository(gdb)
 	agentMgr := agentmanager.New(zap.NewNop())
 	hub := websocket.NewHub()
+	progress := jobprogress.New(jobprogress.PublishInterval)
 
 	srv := grpcserver.New(
-		grpcserver.Config{SharedSecret: testAgentSecret},
+		grpcserver.Config{SharedSecret: testAgentSecret, Progress: progress},
 		agentMgr,
 		agentRepo,
 		jobRepo,
@@ -99,6 +102,7 @@ func newTestServer(t *testing.T) *testServer {
 		policyRepo:   policyRepo,
 		snapshotRepo: snapshotRepo,
 		destRepo:     destinationRepo,
+		progress:     progress,
 		cancel:       cancel,
 	}
 

@@ -57,6 +57,7 @@ import DestinationRetentionTab from '@/components/destinations/tabs/DestinationR
 import DestinationIntegrityTab from '@/components/destinations/tabs/DestinationIntegrityTab.vue'
 import DestinationSettingsTab from '@/components/destinations/tabs/DestinationSettingsTab.vue'
 import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
+import DestinationSpaceSection from '@/components/space/DestinationSpaceSection.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -459,6 +460,8 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <DestinationOverviewTab :destination="destination" :jobs="jobs" :jobs-loading="jobsLoading"
                     :latest-snapshot="latestSnapshot" :snapshot-total="snapshotTotal"
                     :snapshots-loading="snapshotsLoading" @navigate="tab = $event" />
+                <!-- Storage: size, deduplication, growth -->
+                <DestinationSpaceSection :destination-id="destinationId" />
                 <!-- Backup calendar: a year of backups, a day opens its jobs -->
                 <BackupCalendar :destination-id="destinationId" live />
             </TabsContent>

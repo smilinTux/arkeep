@@ -13,6 +13,7 @@ import { useAuthStore } from '@/stores/auth'
 type MessageType =
   | 'job.status'
   | 'job.log'
+  | 'job.progress'
   | 'agent.status'
   | 'agent.metrics'
   | 'notification'

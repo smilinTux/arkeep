@@ -15,10 +15,11 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job } from '@/types'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { jobTypeLabel } from '@/lib/jobUtils'
 import { formatBytes, formatElapsed } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
-import StatusBadge from '@/components/shared/StatusBadge.vue'
+import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
+import { useNow } from '@/composables/useNow'
 import ActivityCharts from '@/components/dashboard/ActivityCharts.vue'
 import FleetHealth from '@/components/dashboard/FleetHealth.vue'
 import BackupCalendar from '@/components/shared/BackupCalendar.vue'
@@ -55,6 +56,8 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
+// Ticks the duration of running jobs.
+const now = useNow()
 
 // On a phone: policy and status on top, then type, agent, start and duration.
 const recentJobColumns = computed<ListColumn[]>(() => [
@@ -264,13 +267,13 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                     </template>
                     <template #agent="{ item: job }">{{ job.agent_name }}</template>
                     <template #status="{ item: job }">
-                        <StatusBadge v-bind="jobBadge(job)" />
+                        <JobRunStatus :job="job" />
                     </template>
                     <template #started="{ item: job }">
                         <TimeAgo :value="job.started_at" />
                     </template>
                     <template #duration="{ item: job }">
-                        {{ formatElapsed(job.started_at, job.ended_at) }}
+                        {{ formatElapsed(job.started_at, job.ended_at, now) }}
                     </template>
                     <template #empty>
                         <EmptyState :icon="BriefcaseBusiness" :title="t('dashboard.noJobs')" :description="t('dashboard.noJobsDetail')" compact />

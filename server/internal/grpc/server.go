@@ -37,6 +37,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/checkscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
@@ -78,8 +79,9 @@ type Server struct {
 	pendingDispatch PendingDispatcher // may be nil in tests that don't need it
 	queue           QueueNotifier     // may be nil in tests that don't need it
 	notifSvc        notification.Service
-	pinger          *healthcheck.Pinger // may be nil when not wired (tests)
-	metrics         *metrics.Metrics    // may be nil when metrics are disabled
+	pinger          *healthcheck.Pinger  // may be nil when not wired (tests)
+	metrics         *metrics.Metrics     // may be nil when metrics are disabled
+	progress        *jobprogress.Tracker // may be nil (tests)
 	logger          *zap.Logger
 	sharedSecret    string // shared secret agents must present in gRPC metadata
 	tlsCertFile     string
@@ -127,6 +129,9 @@ type Config struct {
 	// Metrics is the Prometheus metrics collector. Optional — if nil, no
 	// job metrics are recorded.
 	Metrics *metrics.Metrics
+	// Progress records the last progress of each running job from its log
+	// stream, for the job lists. Optional — if nil, lists show none.
+	Progress *jobprogress.Tracker
 }
 
 // New creates a new Server instance with the given dependencies.
@@ -154,6 +159,7 @@ func New(
 		notifSvc:          cfg.NotifService,
 		pinger:            cfg.Pinger,
 		metrics:           cfg.Metrics,
+		progress:          cfg.Progress,
 		logger:            logger.Named("grpc"),
 		sharedSecret:      cfg.SharedSecret,
 		tlsCertFile:       cfg.TLSCertFile,
@@ -708,6 +714,7 @@ func (s *Server) ReportJobStatus(ctx context.Context, req *proto.JobStatusReport
 	// elapsed-time display without waiting for a full REST fetch.
 	if dbStatus == "succeeded" || dbStatus == "failed" || dbStatus == "cancelled" {
 		wsPayload["finished_at"] = now.Format(time.RFC3339)
+		s.progress.Remove(req.JobId)
 
 		// Release any busy gate the job still holds (issue #283). Normally each
 		// destination's result releases its own, but a job that ends before
@@ -884,12 +891,20 @@ func (s *Server) recordJobMetrics(ctx context.Context, jobID uuid.UUID, dbStatus
 
 // StreamLogs handles the client-streaming RPC for job log ingestion.
 // The agent streams log entries in real-time during job execution.
-// Entries are flushed to the database in batches of logFlushBatchSize so that
-// the GUI can show partial logs for in-progress jobs on page reload.
-// Any remaining entries are flushed when the stream closes.
+// Entries are flushed to the database in batches of logFlushBatchSize, or
+// logFlushInterval after the oldest unflushed one arrived, so that the GUI can
+// show partial logs for in-progress jobs on page reload. Any remaining entries
+// are flushed when the stream closes.
 //
 // See server/internal/repository/job.go for the BulkCreateLogs implementation.
-const logFlushBatchSize = 50
+const (
+	logFlushBatchSize = 50
+	// logFlushInterval bounds how long a log line waits for its batch. The
+	// restic events that keep a backup's stream busy are not stored, so a
+	// whole job often logs fewer lines than a batch: without it, a running
+	// job's log stayed empty on reload until the job ended.
+	logFlushInterval = 2 * time.Second
+)
 
 // isResticEvent reports whether a log message is a restic JSON telemetry event
 // (message_type: status/summary/error). These are broadcast live for the GUI
@@ -898,12 +913,30 @@ func isResticEvent(msg string) bool {
 	return len(msg) > 0 && msg[0] == '{' && strings.Contains(msg, `"message_type"`)
 }
 
+// recordProgress keeps the progress in a restic event of job jobID for the job
+// lists, and announces it to every client when it is due (at most once per
+// jobprogress.PublishInterval, so that a list of running jobs stays cheap).
+func (s *Server) recordProgress(jobID, msg string) {
+	p, ok := jobprogress.Parse(msg)
+	if !ok {
+		return
+	}
+	if p, due := s.progress.Update(jobID, p); due {
+		s.hub.Publish(websocket.ChangesTopic, websocket.Message{
+			Type:    websocket.MsgJobProgress,
+			Payload: jobprogress.Event{JobID: jobID, Progress: p},
+		})
+	}
+}
+
 func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 	var (
 		entries  []*proto.LogEntry
 		jobID    uuid.UUID
 		jobIDSet bool
 		flushed  int // index into entries up to which we have already persisted
+		// pendingSince is when the oldest entry not yet persisted arrived.
+		pendingSince time.Time
 	)
 
 	// flushBatch persists entries[flushed:end] to the DB.
@@ -966,6 +999,9 @@ func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 			}
 			jobID = parsed
 			jobIDSet = true
+			// The stream ends with the job, or with the agent's connection:
+			// either way the job is no longer making progress.
+			defer s.progress.Remove(jobID.String())
 		}
 
 		// Publish each log line to WebSocket in real-time so the GUI can
@@ -990,14 +1026,21 @@ func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
 		// the GUI progress bar but never persisted — it is transient data already
 		// captured structurally via ReportJobStatus and ReportDestinationStatus.
 		if isResticEvent(entry.Message) {
-			continue
+			s.recordProgress(entry.JobId, entry.Message)
+		} else {
+			if len(entries) == flushed {
+				pendingSince = time.Now()
+			}
+			entries = append(entries, entry)
 		}
 
-		entries = append(entries, entry)
-
-		// Flush to DB every logFlushBatchSize entries so the GUI can show
-		// partial logs on page reload without waiting for stream completion.
-		if len(entries)-flushed >= logFlushBatchSize {
+		// Flush to DB every logFlushBatchSize entries, or once the oldest
+		// pending one has waited logFlushInterval, so the GUI can show partial
+		// logs on page reload without waiting for stream completion. Checked
+		// on every entry: during a backup, restic events arrive several times
+		// a second.
+		if pending := len(entries) - flushed; pending >= logFlushBatchSize ||
+			(pending > 0 && time.Since(pendingSince) >= logFlushInterval) {
 			flushBatch(len(entries))
 		}
 	}

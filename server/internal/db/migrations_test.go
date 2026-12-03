@@ -1571,3 +1571,64 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 		t.Errorf("limits after save = %d/%d, want 512/10240", reloaded.LimitUploadKiB, reloaded.LimitDownloadKiB)
 	}
 }
+
+// TestSQLiteMigration_DestinationSizeSamples checks that 000060 starts the
+// size history of each live destination with a measured size from that size,
+// and leaves unmeasured and deleted destinations without one.
+func TestSQLiteMigration_DestinationSizeSamples(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/samples.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(48); err != nil {
+		t.Fatalf("down 000060: %v", err)
+	}
+	if gdb.Migrator().HasTable(&DestinationSizeSample{}) {
+		t.Fatal("down migration kept destination_size_samples")
+	}
+
+	measuredAt := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
+	dests := map[string]*Destination{}
+	for _, name := range []string{"sized", "unsized", "deleted"} {
+		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
+		if name != "unsized" {
+			d.RepoSizeBytes = 4096
+			d.RepoSizeUpdatedAt = &measuredAt
+		}
+		if err := gdb.Omit(destinationColumnsAfter48...).Create(d).Error; err != nil {
+			t.Fatalf("create destination: %v", err)
+		}
+		dests[name] = d
+	}
+	if err := gdb.Delete(dests["deleted"]).Error; err != nil {
+		t.Fatalf("delete destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var samples []DestinationSizeSample
+	if err := gdb.Find(&samples).Error; err != nil {
+		t.Fatalf("load samples: %v", err)
+	}
+	if len(samples) != 1 {
+		t.Fatalf("got %d samples, want 1: %+v", len(samples), samples)
+	}
+	s := samples[0]
+	if s.DestinationID != dests["sized"].ID || s.SizeBytes != 4096 || !s.SampledAt.Equal(measuredAt) {
+		t.Errorf("sample = %+v, want the sized destination at 4096 bytes on %v", s, measuredAt)
+	}
+}

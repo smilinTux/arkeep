@@ -14,6 +14,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/agentmanager"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 )
@@ -25,7 +26,9 @@ type JobHandler struct {
 	hub    *websocket.Hub
 	pinger *healthcheck.Pinger // may be nil
 	queue  QueueNotifier       // may be nil
-	logger *zap.Logger
+	// progress holds the last progress of running jobs; may be nil.
+	progress *jobprogress.Tracker
+	logger   *zap.Logger
 }
 
 // QueueNotifier is told when a cancel may have freed a destination, so jobs
@@ -122,6 +125,9 @@ type jobResponse struct {
 	// email of the admin who started it, "" for scheduled jobs.
 	Params      json.RawMessage `json:"params"`
 	RequestedBy string          `json:"requested_by"`
+	// Progress is the last progress the agent reported for a running job,
+	// absent otherwise (and until the first report after a server restart).
+	Progress *jobprogress.Progress `json:"progress,omitempty"`
 }
 
 // destinationResultsResponse counts a job's results per destination.
@@ -429,6 +435,7 @@ func (h *JobHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	resp := jobToResponse(job, destinations, commandSources, retentionTags, logs)
 	resp.withDestinationResults(countDestinationResults(destinations))
 	resp.RequestedBy = requesterFor(r, resp.RequestedBy)
+	h.addProgress(&resp)
 	Ok(w, resp)
 }
 
@@ -508,8 +515,19 @@ func (h *JobHandler) writeJobList(w http.ResponseWriter, r *http.Request, jobs [
 		items[i] = jobToResponse(&jobs[i], nil, nil, nil, nil)
 		items[i].withDestinationResults(results[jobs[i].ID])
 		items[i].RequestedBy = requesterFor(r, items[i].RequestedBy)
+		h.addProgress(&items[i])
 	}
 	Ok(w, listJobsResponse{Items: items, Total: total})
+}
+
+// addProgress adds the last progress reported for a running job to resp.
+func (h *JobHandler) addProgress(resp *jobResponse) {
+	if resp.Status != "running" {
+		return
+	}
+	if p, ok := h.progress.Get(resp.ID); ok {
+		resp.Progress = &p
+	}
 }
 
 // Cancel handles POST /api/v1/jobs/{id}/cancel.

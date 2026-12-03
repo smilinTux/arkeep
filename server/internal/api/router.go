@@ -14,6 +14,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/checkscheduler"
 	grpccerts "github.com/arkeep-io/arkeep/server/internal/grpc"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
 	"github.com/arkeep-io/arkeep/server/internal/repairs"
@@ -41,6 +42,9 @@ type RouterConfig struct {
 	AgentManager   *agentmanager.Manager
 	Logger         *zap.Logger
 	Hub            *websocket.Hub
+	// Progress holds the last progress of running jobs, added to the jobs in
+	// the job responses. Optional: without it they carry none.
+	Progress *jobprogress.Tracker
 
 	// Repositories — used directly by handlers that do not need service-layer logic.
 	Users         repositories.UserRepository
@@ -53,6 +57,7 @@ type RouterConfig struct {
 	OIDCProviders repositories.OIDCProviderRepository
 	Settings      repositories.SettingsRepository
 	Dashboard     repositories.DashboardRepository
+	Space         repositories.SpaceRepository
 	Audit         repositories.AuditRepository
 	ResetTokens   repositories.PasswordResetTokenRepository
 	RefreshTokens repositories.RefreshTokenRepository
@@ -174,6 +179,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	destinationHandler := NewDestinationHandler(cfg.Destinations, cfg.Policies, cfg.Agents, cfg.AgentManager, cfg.RetentionScheduler, cfg.CheckScheduler, cfg.PruneScheduler, cfg.SnapshotSync, cfg.Audit, cfg.Logger)
 	policyHandler := NewPolicyHandler(cfg.Policies, cfg.Agents, cfg.Jobs, cfg.Destinations, cfg.Scheduler, cfg.Pinger, cfg.Audit, cfg.Logger)
 	jobHandler := NewJobHandler(cfg.Jobs, cfg.AgentManager, cfg.Hub, cfg.Pinger, cfg.Queue, cfg.Logger)
+	jobHandler.progress = cfg.Progress
 	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
 	userHandler := NewUserHandler(cfg.Users, cfg.RefreshTokens, cfg.APITokens, cfg.PasswordChanges, cfg.Audit, cfg.Logger)
 	notificationHandler := NewNotificationHandler(cfg.Notifications, cfg.Logger)
@@ -181,6 +187,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
 	dashboardHandler := NewDashboardHandler(cfg.Dashboard, cfg.Logger)
+	spaceHandler := NewSpaceHandler(cfg.Space, cfg.Destinations, cfg.Policies, cfg.Logger)
 	versionHandler := newVersionHandler(cfg.ServerVersion, cfg.UpdateCheck)
 	auditHandler := NewAuditHandler(cfg.Audit, cfg.Logger)
 	repairHandler := NewRepairHandler(cfg.Destinations,
@@ -311,6 +318,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.Get("/destinations", destinationHandler.List)
 			r.With(RequireRole("admin")).Post("/destinations", destinationHandler.Create)
 			r.Get("/destinations/{id}", destinationHandler.GetByID)
+			r.Get("/destinations/{id}/space", spaceHandler.Destination)
 			r.With(RequireRole("admin")).Patch("/destinations/{id}", destinationHandler.Update)
 			r.With(RequireRole("admin")).Delete("/destinations/{id}", destinationHandler.Delete)
 			r.With(RequireRole("admin")).Post("/destinations/{id}/import", destinationHandler.Import)
@@ -335,6 +343,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RequireRole("admin")).Post("/policies", policyHandler.Create)
 			r.With(RequireRole("admin")).Post("/policies/healthcheck/test", policyHandler.TestHealthcheck)
 			r.Get("/policies/{id}", policyHandler.GetByID)
+			r.Get("/policies/{id}/space", spaceHandler.Policy)
 			r.With(RequireRole("admin")).Patch("/policies/{id}", policyHandler.Update)
 			r.With(RequireRole("admin")).Delete("/policies/{id}", policyHandler.Delete)
 			r.With(RequireRole("admin")).Post("/policies/{id}/trigger", policyHandler.Trigger)

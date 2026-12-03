@@ -22,6 +22,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/db/dbtest"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/logretention"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
@@ -71,6 +72,7 @@ type testDeps struct {
 	settings        repositories.SettingsRepository
 	audit           repositories.AuditRepository
 	dash            repositories.DashboardRepository
+	space           repositories.SpaceRepository
 	resets          repositories.PasswordResetTokenRepository
 	challenges      repositories.TwoFactorChallengeRepository
 	recoveryCodes   repositories.RecoveryCodeRepository
@@ -98,6 +100,7 @@ func newTestDeps(t *testing.T) *testDeps {
 		settings:        repositories.NewSettingsRepository(gdb),
 		audit:           repositories.NewAuditRepository(gdb),
 		dash:            repositories.NewDashboardRepository(gdb),
+		space:           repositories.NewSpaceRepository(gdb),
 		resets:          repositories.NewPasswordResetTokenRepository(gdb),
 		challenges:      repositories.NewTwoFactorChallengeRepository(gdb),
 		recoveryCodes:   repositories.NewRecoveryCodeRepository(gdb),
@@ -177,6 +180,8 @@ type testEnv struct {
 	mailer  *fakeMailer
 	// jobReport counts the reschedules of the job report.
 	jobReport *fakeJobReport
+	// progress is the running jobs' progress the job responses carry.
+	progress *jobprogress.Tracker
 }
 
 // fakeJobReport is a test double for JobReportScheduler. Reload fails with
@@ -208,6 +213,7 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 	hub := websocket.NewHub()
 	mailer := &fakeMailer{configured: true}
 	jobReport := &fakeJobReport{}
+	progress := jobprogress.New(jobprogress.PublishInterval)
 
 	cfg := RouterConfig{
 		AuthService:     authSvc,
@@ -215,6 +221,7 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		AgentManager:    mgr,
 		Logger:          zap.NewNop(),
 		Hub:             hub,
+		Progress:        progress,
 		Users:           deps.users,
 		Agents:          deps.agents,
 		Destinations:    deps.dests,
@@ -228,6 +235,7 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		JobReport:       jobReport,
 		SnapshotSync:    snapshotsync.NewService(deps.dests, deps.snaps, deps.settings, mgr, zap.NewNop()),
 		Dashboard:       deps.dash,
+		Space:           deps.space,
 		Audit:           deps.audit,
 		ResetTokens:     deps.resets,
 		RefreshTokens:   deps.tokens,
@@ -261,6 +269,7 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		mgr:       mgr,
 		mailer:    mailer,
 		jobReport: jobReport,
+		progress:  progress,
 	}
 }
 

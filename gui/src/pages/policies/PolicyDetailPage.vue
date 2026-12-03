@@ -27,6 +27,7 @@ import {
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import PageTabsList from '@/components/shared/PageTabsList.vue'
 import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
+import PolicySpaceSection from '@/components/space/PolicySpaceSection.vue'
 import ScopedSnapshotList from '@/components/snapshots/ScopedSnapshotList.vue'
 import PolicyOverviewTab from '@/components/policies/tabs/PolicyOverviewTab.vue'
 import PolicySettingsTab from '@/components/policies/tabs/PolicySettingsTab.vue'
@@ -264,6 +265,8 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             <TabsContent value="overview" class="flex flex-col gap-6">
                 <PolicyOverviewTab :policy="policy" :jobs="jobs" :jobs-loading="jobsLoading"
                     :snapshot-total="snapshotTotal" :snapshots-loading="snapshotsLoading" @navigate="tab = $event" />
+                <!-- Storage: what this policy stores and how it grows -->
+                <PolicySpaceSection :policy-id="policyId" />
                 <!-- Backup calendar: a year of backups, a day opens its jobs -->
                 <BackupCalendar :policy-id="policyId" live />
             </TabsContent>

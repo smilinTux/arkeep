@@ -7,9 +7,10 @@
  */
 import { RouterLink } from 'vue-router'
 import { Skeleton } from '@/components/ui/skeleton'
-import StatusBadge from '@/components/shared/StatusBadge.vue'
+import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
+import { useNow } from '@/composables/useNow'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { jobTypeLabel } from '@/lib/jobUtils'
 import { formatDateTime, formatElapsed } from '@/lib/format'
 import type { Job } from '@/types'
 
@@ -26,6 +27,9 @@ withDefaults(defineProps<{
     /** A short note on a run, e.g. how much data a check read; '' for none. */
     detail?: (job: Job) => string
 }>(), { loading: false, showType: true, showTarget: true, rows: 3, detail: undefined })
+
+// Ticks the duration of running jobs.
+const now = useNow()
 </script>
 
 <template>
@@ -38,7 +42,7 @@ withDefaults(defineProps<{
             <RouterLink :to="{ name: 'job-detail', params: { id: job.id } }" data-testid="job-run"
                 class="flex min-h-10 items-center gap-3 rounded-md px-2 py-1.5 transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
                 <!-- A fixed column, so the text of every row starts at the same place. -->
-                <span class="flex min-w-26 shrink-0"><StatusBadge v-bind="jobBadge(job)" /></span>
+                <span class="flex min-w-26 shrink-0"><JobRunStatus :job="job" /></span>
                 <span class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
                     <span v-if="showType" class="text-sm font-medium">{{ jobTypeLabel(job.type) }}</span>
                     <span v-if="showTarget && (job.policy_name || job.agent_name)"
@@ -51,7 +55,7 @@ withDefaults(defineProps<{
                 </span>
                 <span class="flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground tabular-nums">
                     <span v-if="job.started_at" class="hidden sm:inline">
-                        {{ formatElapsed(job.started_at, job.ended_at) }}
+                        {{ formatElapsed(job.started_at, job.ended_at, now) }}
                     </span>
                     <TimeAgo :value="job.started_at || job.created_at" />
                 </span>

@@ -58,7 +58,7 @@ async function mountAs(role: 'admin' | 'user', dest: Destination = destination, 
   setActivePinia(pinia)
   useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role } as User
   const { wrapper, router } = await mountPage(DestinationDetailPage, {
-    pinia, path, stubs: { DestinationSheet: true, RouterLink: true, DestinationRepairSection: true },
+    pinia, path, stubs: { DestinationSheet: true, RouterLink: true, DestinationRepairSection: true, DestinationSpaceSection: true },
   })
   return Object.assign(wrapper, { router })
 }
@@ -90,6 +90,11 @@ describe('DestinationDetailPage', () => {
     await settle()
     const [toast] = useToast().toasts.value
     expect(toast).toMatchObject({ variant: 'destructive', description: 'You do not have permission to do this. Ask an administrator if you need it.' })
+  })
+
+  it('shows the storage section once the destination is loaded', async () => {
+    const wrapper = await mountAs('user')
+    expect(wrapper.findComponent({ name: 'DestinationSpaceSection' }).exists()).toBe(true)
   })
 
   it('lets an admin start a new repository after confirming', async () => {

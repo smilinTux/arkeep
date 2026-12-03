@@ -1,22 +1,25 @@
 <script setup lang="ts">
 import type { ProgressRootProps } from 'reka-ui'
 import { ProgressIndicator, ProgressRoot } from 'reka-ui'
+import { reactiveOmit } from '@vueuse/core'
 import { cn } from '@/lib/utils'
 
 const props = withDefaults(
-    defineProps<ProgressRootProps & { class?: string }>(),
+    defineProps<ProgressRootProps & { class?: string; indicatorClass?: string }>(),
     { modelValue: 0 },
 )
+
+const delegatedProps = reactiveOmit(props, 'class', 'indicatorClass')
 </script>
 
 <template>
     <ProgressRoot
         data-slot="progress"
         :class="cn('relative h-2 w-full overflow-hidden rounded-full bg-secondary', props.class)"
-        v-bind="props"
+        v-bind="delegatedProps"
     >
         <ProgressIndicator
-            class="h-full w-full flex-1 bg-primary transition-all duration-300"
+            :class="cn('h-full w-full flex-1 bg-primary motion-safe:transition-all motion-safe:duration-300', props.indicatorClass)"
             :style="{ transform: `translateX(-${100 - (props.modelValue ?? 0)}%)` }"
         />
     </ProgressRoot>

@@ -5,6 +5,7 @@ import CommandPalette from "@/components/shared/CommandPalette.vue"
 import CommandPaletteTrigger from "@/components/shared/CommandPaletteTrigger.vue"
 import NotificationBell from "@/components/shared/NotificationBell.vue"
 import ShortcutsDialog from "@/components/shared/ShortcutsDialog.vue"
+import RunningJobsIndicator from "@/components/jobs/RunningJobsIndicator.vue"
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -100,6 +101,7 @@ const breadcrumbs = computed<Crumb[]>(() => {
                 </Breadcrumb>
                 <div class="ml-auto flex items-center gap-2">
                     <CommandPaletteTrigger />
+                    <RunningJobsIndicator />
                     <NotificationBell v-if="auth.isAdmin" />
                 </div>
             </header>

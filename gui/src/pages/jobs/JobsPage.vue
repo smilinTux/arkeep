@@ -23,14 +23,15 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { destinationFailureSummary, isPartial, jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { destinationFailureSummary, isPartial, jobTypeLabel } from '@/lib/jobUtils'
 import { formatElapsed } from '@/lib/format'
 import { formatCalendarDate } from '@/lib/calendar'
-import StatusBadge from '@/components/shared/StatusBadge.vue'
+import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import { useNow } from '@/composables/useNow'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -55,6 +56,8 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 
 const pageSize = 50
+// Ticks the duration of running jobs.
+const now = useNow()
 
 // Initialise filters and page from the URL query string so that state is
 // preserved when the user navigates back from a job detail page, and a
@@ -260,7 +263,8 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
 
 // Re-fetch when filters change; reset to page 1.
 // A link to another filtered list while this page is open (the same route,
-// so the page is not mounted again) sets the filters it carries.
+// so the page is not mounted again, such as the running jobs indicator's
+// "View all running jobs") sets the filters it carries.
 let pageFromLink: number | null = null
 watch([statusFilter, typeFilter, policyIdFilter, agentIdFilter, destinationIdFilter, dateRange, dayFilter], () => {
     page.value = pageFromLink ?? 1
@@ -384,7 +388,7 @@ useLiveRefresh('jobs', fetchJobs)
             </template>
             <template #agent="{ item: job }">{{ job.agent_name }}</template>
             <template #status="{ item: job, card }">
-                <StatusBadge v-bind="jobBadge(job)" />
+                <JobRunStatus :job="job" />
                 <!-- A partial success says how many copies failed -->
                 <p v-if="isPartial(job) && !card" class="mt-1 text-xs text-muted-foreground" data-testid="partial-summary">
                     {{ destinationFailureSummary(job) }}
@@ -394,7 +398,7 @@ useLiveRefresh('jobs', fetchJobs)
                 <TimeAgo :value="job.started_at" />
             </template>
             <template #duration="{ item: job }">
-                {{ formatElapsed(job.started_at, job.ended_at) }}
+                {{ formatElapsed(job.started_at, job.ended_at, now) }}
             </template>
             <template #empty>
                 <EmptyState :icon="BriefcaseBusiness" :title="hasFilters ? t('jobFilters.noMatch') : t('jobs.empty')"
