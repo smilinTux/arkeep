@@ -29,11 +29,17 @@ const WITHIN: { field: RetentionWithinField; labelKey: string; id: string }[] = 
     { field: 'retention_within_monthly', labelKey: 'retentionOptions.withinMonthly', id: 'ret-within-monthly' },
     { field: 'retention_within_yearly', labelKey: 'retentionOptions.withinYearly', id: 'ret-within-yearly' },
 ]
-const within = WITHIN.map((w) => ({ ...w, input: useField<string>(w.field) }))
-const { value: keepTags, errorMessage: keepTagsError } = useField<string>('retention_keep_tags')
-const { value: pruneSeparate } = useField<boolean>('prune_separate')
-const { value: pruneSchedule, errorMessage: pruneScheduleError } = useField<string>('prune_schedule')
-const { value: maxUnused, errorMessage: maxUnusedError } = useField<string>('prune_max_unused')
+// The form hides this component while retention is off. vee-validate drops
+// the value of a field whose component unmounts, which would leave these
+// fields undefined: turning retention off would then fail validation on
+// fields nobody can see, and turning it back on would lose the stored
+// options. Keep the values instead.
+const keep = { keepValueOnUnmount: true }
+const within = WITHIN.map((w) => ({ ...w, input: useField<string>(w.field, undefined, keep) }))
+const { value: keepTags, errorMessage: keepTagsError } = useField<string>('retention_keep_tags', undefined, keep)
+const { value: pruneSeparate } = useField<boolean>('prune_separate', undefined, keep)
+const { value: pruneSchedule, errorMessage: pruneScheduleError } = useField<string>('prune_schedule', undefined, keep)
+const { value: maxUnused, errorMessage: maxUnusedError } = useField<string>('prune_max_unused', undefined, keep)
 
 const open = ref(
     within.some((w) => !!w.input.value.value) || !!keepTags.value || pruneSeparate.value || !!maxUnused.value || !!props.olderAgent,
