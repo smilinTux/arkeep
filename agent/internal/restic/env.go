@@ -40,6 +40,9 @@ var allowedDestEnv = map[string]bool{
 	sftpRcloneEnvPrefix + "KEY_PEM": true,
 	sftpRcloneEnvPrefix + "PASS":    true,
 	sftpKnownHostsEnv:               true,
+	// The host key algorithms of the pinned host keys, so the server presents
+	// one of them (destutil.HostKeyAlgorithms).
+	sftpRcloneEnvPrefix + "HOST_KEY_ALGORITHMS": true,
 	// S3 options: consumed by buildCmd (s3Options, RESTIC_CACERT), never
 	// passed to restic as variables.
 	s3provider.EnvBucketLookup:  true,
