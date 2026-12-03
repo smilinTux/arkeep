@@ -31,10 +31,11 @@ describe('destinationProbe', () => {
     expect(probeWarnings(unreachable, { append_only: true })).toEqual([])
   })
 
-  it('marks a probe older than the last edit as stale', () => {
-    const record = { agent_id: 'a1', agent_name: 'icarus', probed_at: '2026-12-01T10:00:00Z', result: result() }
-    expect(isStale(record, { updated_at: '2026-12-01T09:00:00Z' })).toBe(false)
-    expect(isStale(record, { updated_at: '2026-12-02T09:00:00Z' })).toBe(true)
+  it('marks a probe stale only when the server says what it tested changed', () => {
+    expect(isStale({ stale: true })).toBe(true)
+    expect(isStale({ stale: false })).toBe(false)
+    // A probe the API just returned carries no flag: it is current.
+    expect(isStale({})).toBe(false)
   })
 
   it('orders roles backup first', () => {

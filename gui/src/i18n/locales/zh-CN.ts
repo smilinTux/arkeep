@@ -785,6 +785,8 @@ const zhCN: MessageSchema = {
     roleMaintenance: "维护凭据",
     testedFrom: "由 {agent} 测试于 {when}",
     stale: "目标此后已更改",
+    credentialsRole: "要测试的凭据",
+    noMaintenanceCredentials: "此目标没有单独的维护凭据：保留、检查和修复都使用备份凭据，因此测试备份凭据即可覆盖所有任务。",
     checks: {
       reachable: "可访问",
       list: "列出",
