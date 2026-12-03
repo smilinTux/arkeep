@@ -315,6 +315,23 @@ type Destination struct {
 	MaintenanceSince *time.Time `gorm:"->"`
 	MaintenanceBy    string     `gorm:"->"`
 	MaintenanceJobID *uuid.UUID `gorm:"->;type:text"`
+
+	// Alerts on snapshots removed outside Arkeep (see internal/vanished).
+	// SnapshotsListedAt is when the snapshot records were last reconciled
+	// against a listing of the repository, nil before the first one.
+	// ExternalRemovalAt is when snapshots vanished, or the repository shrank,
+	// without an Arkeep retention sweep or repair to explain it, nil when
+	// there is no such alert or an admin acknowledged it: retention sweeps
+	// are held while it is set. Both are read-only for GORM, so that Save on
+	// a stale copy never touches them, and written only by the
+	// DestinationRepository methods of the same names.
+	SnapshotsListedAt *time.Time `gorm:"->"`
+	ExternalRemovalAt *time.Time `gorm:"->"`
+	// ExternalPruneExpected turns these alerts off for a repository pruned
+	// outside Arkeep on purpose (an append-only rest-server pruned by its
+	// owner, for instance). Read-only for GORM as well, written only by
+	// DestinationRepository.SetExternalPruneExpected.
+	ExternalPruneExpected bool `gorm:"->"`
 }
 
 // Destination lock modes (issue #319). A backup holds its destinations shared:

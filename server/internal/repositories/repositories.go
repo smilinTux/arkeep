@@ -268,8 +268,20 @@ type DestinationRepository interface {
 	// unless that is already recorded.
 	MarkRepoInitialized(ctx context.Context, id uuid.UUID, at time.Time) error
 	// ResetRepoInitialized forgets that the destination's repository exists,
-	// so the next backup creates one.
+	// so the next backup creates one. What was learned about the old
+	// repository goes with it: its size and the snapshot listing time.
 	ResetRepoInitialized(ctx context.Context, id uuid.UUID) error
+	// SetSnapshotsListedAt records that the snapshot records were reconciled
+	// against a repository listing taken at at. It never moves the time
+	// back, so a late report of an older listing changes nothing.
+	SetSnapshotsListedAt(ctx context.Context, id uuid.UUID, at time.Time) error
+	// SetExternalRemovalAt records (at non-nil) or clears (nil) the alert on
+	// snapshots removed outside Arkeep. Recording keeps an alert already
+	// recorded, with its time. It reports whether it changed anything.
+	SetExternalRemovalAt(ctx context.Context, id uuid.UUID, at *time.Time) (bool, error)
+	// SetExternalPruneExpected sets whether the repository is pruned outside
+	// Arkeep on purpose, which turns the external removal alerts off.
+	SetExternalPruneExpected(ctx context.Context, id uuid.UUID, expected bool) error
 	Delete(ctx context.Context, id uuid.UUID) error
 	List(ctx context.Context, opts ListOptions) ([]db.Destination, int64, error)
 	ListFiltered(ctx context.Context, filter DestinationFilter, opts ListOptions) ([]db.Destination, int64, error)
@@ -466,6 +478,14 @@ type JobRepository interface {
 	CreateRetentionTag(ctx context.Context, t *db.JobRetentionTag) error
 	UpdateRetentionTagStatus(ctx context.Context, jobID, destID uuid.UUID, tag, status string, startedAt, endedAt *time.Time, errMsg string) error
 	ListRetentionTagsByJob(ctx context.Context, jobID uuid.UUID) ([]db.JobRetentionTag, error)
+	// RetentionTagsSweptSince returns the distinct tags swept on the
+	// destination by retention jobs that had not ended before since: the
+	// snapshots Arkeep itself may have forgotten after that time.
+	RetentionTagsSweptSince(ctx context.Context, destinationID uuid.UUID, since time.Time) ([]string, error)
+	// HasJobRunSince reports whether a job of jobType against the destination
+	// started and had not ended before since (it ran at some point after
+	// it). Jobs still pending or waiting have not run and do not count.
+	HasJobRunSince(ctx context.Context, jobType string, destinationID uuid.UUID, since time.Time) (bool, error)
 
 	// JobLog
 	BulkCreateLogs(ctx context.Context, logs []db.JobLog) error
@@ -489,6 +509,9 @@ type SnapshotRepository interface {
 	GetByIDWithNames(ctx context.Context, id uuid.UUID) (*SnapshotWithNames, error)
 	Delete(ctx context.Context, id uuid.UUID) error
 	DeleteStaleByDestination(ctx context.Context, destinationID uuid.UUID, liveIDs []string, cutoff time.Time) (int64, error)
+	// ListStaleByDestination returns the records DeleteStaleByDestination
+	// would delete with the same arguments, oldest first.
+	ListStaleByDestination(ctx context.Context, destinationID uuid.UUID, liveIDs []string, cutoff time.Time) ([]db.Snapshot, error)
 	ExistsBySnapshotIDAndDestination(ctx context.Context, snapshotID string, destinationID uuid.UUID) (bool, error)
 	FillMissingSummary(ctx context.Context, destinationID uuid.UUID, snapshotID string, fileCount int64, summary db.SnapshotSummary) (bool, error)
 	List(ctx context.Context, opts ListOptions) ([]SnapshotWithNames, int64, error)

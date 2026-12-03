@@ -192,6 +192,15 @@ func (r *destinationRepository) ResetRepoInitialized(ctx context.Context, id uui
 	return r.after(id, r.DestinationRepository.ResetRepoInitialized(ctx, id))
 }
 
+func (r *destinationRepository) SetExternalRemovalAt(ctx context.Context, id uuid.UUID, at *time.Time) (bool, error) {
+	changed, err := r.DestinationRepository.SetExternalRemovalAt(ctx, id, at)
+	return r.afterIf(id, changed, err)
+}
+
+func (r *destinationRepository) SetExternalPruneExpected(ctx context.Context, id uuid.UUID, expected bool) error {
+	return r.after(id, r.DestinationRepository.SetExternalPruneExpected(ctx, id, expected))
+}
+
 func (r *destinationRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return r.after(id, r.DestinationRepository.Delete(ctx, id))
 }

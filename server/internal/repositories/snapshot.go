@@ -233,6 +233,31 @@ func (r *gormSnapshotRepository) FillMissingSummary(ctx context.Context, destina
 func (r *gormSnapshotRepository) DeleteStaleByDestination(
 	ctx context.Context, destinationID uuid.UUID, liveIDs []string, cutoff time.Time,
 ) (int64, error) {
+	result := r.staleQuery(ctx, destinationID, liveIDs, cutoff).Delete(&db.Snapshot{})
+	if result.Error != nil {
+		return 0, fmt.Errorf("snapshots: delete stale by destination: %w", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
+// ListStaleByDestination returns the records DeleteStaleByDestination would
+// delete with the same arguments, oldest first, so that the caller can tell
+// which snapshots vanished from the repository before their records go.
+func (r *gormSnapshotRepository) ListStaleByDestination(
+	ctx context.Context, destinationID uuid.UUID, liveIDs []string, cutoff time.Time,
+) ([]db.Snapshot, error) {
+	var stale []db.Snapshot
+	if err := r.staleQuery(ctx, destinationID, liveIDs, cutoff).
+		Order("snapshot_at ASC").
+		Find(&stale).Error; err != nil {
+		return nil, fmt.Errorf("snapshots: list stale by destination: %w", err)
+	}
+	return stale, nil
+}
+
+// staleQuery selects the records of the destination taken before cutoff whose
+// snapshot is not in liveIDs, see DeleteStaleByDestination.
+func (r *gormSnapshotRepository) staleQuery(ctx context.Context, destinationID uuid.UUID, liveIDs []string, cutoff time.Time) *gorm.DB {
 	q := r.db.WithContext(ctx).
 		Where("destination_id = ? AND snapshot_at < ?", destinationID, cutoff)
 	// GORM renders NOT IN with an empty slice as NOT IN (NULL), which matches
@@ -240,9 +265,5 @@ func (r *gormSnapshotRepository) DeleteStaleByDestination(
 	if len(liveIDs) > 0 {
 		q = q.Where("snapshot_id NOT IN ?", liveIDs)
 	}
-	result := q.Delete(&db.Snapshot{})
-	if result.Error != nil {
-		return 0, fmt.Errorf("snapshots: delete stale by destination: %w", result.Error)
-	}
-	return result.RowsAffected, nil
+	return q
 }

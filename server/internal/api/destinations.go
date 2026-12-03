@@ -128,6 +128,13 @@ type destinationResponse struct {
 	// RepairAvailable reports that the maintenance agent can run repairs: it
 	// reported the repair capability at its last registration.
 	RepairAvailable bool `json:"repair_available"`
+
+	// ExternalRemovalAt is when snapshots vanished from the repository, or it
+	// shrank, outside Arkeep, "" when there is no such alert or an admin
+	// acknowledged it; retention is held meanwhile (see internal/vanished).
+	// ExternalPruneExpected turns that alert off.
+	ExternalRemovalAt     string `json:"external_removal_at"`
+	ExternalPruneExpected bool   `json:"external_prune_expected"`
 }
 
 // destinationMaintenanceResponse describes a destination in maintenance. No
@@ -252,6 +259,10 @@ func destinationToResponse(d *db.Destination, policyCount int64, agent maintenan
 	if d.RetentionAgentID != nil {
 		resp.RetentionAgentID = d.RetentionAgentID.String()
 	}
+	if d.ExternalRemovalAt != nil {
+		resp.ExternalRemovalAt = d.ExternalRemovalAt.UTC().Format(time.RFC3339)
+	}
+	resp.ExternalPruneExpected = d.ExternalPruneExpected
 	return resp
 }
 
@@ -364,6 +375,9 @@ type createDestinationRequest struct {
 	RetentionEnabled  bool   `json:"retention_enabled"`
 	RetentionAgentID  string `json:"retention_agent_id"`
 	AppendOnly        bool   `json:"append_only"`
+	// ExternalPruneExpected: the repository is pruned outside Arkeep on
+	// purpose, so snapshots vanishing from it raise no alert.
+	ExternalPruneExpected bool `json:"external_prune_expected"`
 
 	// Integrity check — issue #307, all optional at creation. Omitting
 	// check_enabled turns the check on with defaultCheckSchedule, as the GUI
@@ -528,6 +542,14 @@ func (h *DestinationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		ErrInternal(w)
 		return
 	}
+	if req.ExternalPruneExpected {
+		if err := h.repo.SetExternalPruneExpected(ctx, dest.ID, true); err != nil {
+			h.logger.Error("failed to set external prune expected", zap.String("id", dest.ID.String()), zap.Error(err))
+			ErrInternal(w)
+			return
+		}
+		dest.ExternalPruneExpected = true
+	}
 
 	if h.retentionSched != nil {
 		if err := h.retentionSched.AddDestination(dest); err != nil {
@@ -603,6 +625,8 @@ type updateDestinationRequest struct {
 	// RetentionAgentID: "" clears the assignment.
 	RetentionAgentID *string `json:"retention_agent_id"`
 	AppendOnly       *bool   `json:"append_only"`
+	// ExternalPruneExpected: see createDestinationRequest.
+	ExternalPruneExpected *bool `json:"external_prune_expected"`
 
 	// Integrity check — issue #307. All optional; only non-nil values are
 	// applied.
@@ -796,6 +820,15 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		dest.RepoInitializedAt = nil
 	}
+	pruneExpectedChanged := req.ExternalPruneExpected != nil && *req.ExternalPruneExpected != dest.ExternalPruneExpected
+	if pruneExpectedChanged {
+		if err := h.repo.SetExternalPruneExpected(r.Context(), id, *req.ExternalPruneExpected); err != nil {
+			h.logger.Error("failed to set external prune expected", zap.String("id", id.String()), zap.Error(err))
+			ErrInternal(w)
+			return
+		}
+		dest.ExternalPruneExpected = *req.ExternalPruneExpected
+	}
 
 	if h.retentionSched != nil {
 		if err := h.retentionSched.UpdateDestination(dest); err != nil {
@@ -808,7 +841,11 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	logAudit(r, h.auditRepo, h.logger, "destination.update", "destination", id.String(), map[string]any{"name": dest.Name, "retention_updated": retentionTouched, "location_changed": repoMoved, "host": newHost})
+	details := map[string]any{"name": dest.Name, "retention_updated": retentionTouched, "location_changed": repoMoved, "host": newHost}
+	if pruneExpectedChanged {
+		details["external_prune_expected"] = dest.ExternalPruneExpected
+	}
+	logAudit(r, h.auditRepo, h.logger, "destination.update", "destination", id.String(), details)
 	Ok(w, h.singleDestinationResponse(r.Context(), dest))
 }
 

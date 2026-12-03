@@ -221,6 +221,17 @@ func ValidateProvider(s ProviderSettings) error {
 // eventTypes are the events a provider can be given a priority for.
 var eventTypes = []string{"job_success", "job_failure", "agent_offline", "agent_online"}
 
+// priorityEvent returns the event whose priority an event of eventType is sent
+// with. A provider has a priority for each of eventTypes only: snapshots or
+// data removed outside Arkeep are as urgent as a failed job.
+func priorityEvent(eventType string) string {
+	switch eventType {
+	case EventSnapshotsVanished, EventRepositoryShrunk:
+		return "job_failure"
+	}
+	return eventType
+}
+
 // providerSendTimeout bounds one delivery to a provider.
 const providerSendTimeout = 15 * time.Second
 
@@ -246,7 +257,7 @@ func SendProvider(ctx context.Context, s ProviderSettings, eventType, title, bod
 	} else {
 		message = title + "\n\n" + body
 	}
-	if p := s.Priorities[eventType]; p != "" {
+	if p := s.Priorities[priorityEvent(eventType)]; p != "" {
 		params["priority"] = p
 	}
 
