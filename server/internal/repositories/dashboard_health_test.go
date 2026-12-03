@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/arkeep-io/arkeep/server/internal/db"
 )
 
@@ -47,10 +49,100 @@ func TestJudgePolicy(t *testing.T) {
 		{"recent success", PolicyHealth{Enabled: true, LastSuccessAt: ago(20), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}}, HealthHealthy},
 		{"new, nothing due yet", PolicyHealth{Enabled: true, CreatedAt: now.Add(-time.Hour), StaleLimit: 48 * time.Hour}, HealthIdle},
 		{"unwatched schedule keeps its last verdict", PolicyHealth{Enabled: true, LastSuccessAt: ago(1000), LastJob: &HealthJob{Status: "succeeded"}}, HealthHealthy},
+		{"reported overdue, nothing since", PolicyHealth{Enabled: true, LastSuccessAt: ago(5), StaleLimit: 48 * time.Hour, StaleSince: ago(1), LastJob: &HealthJob{Status: "succeeded"}}, HealthStale},
+		{"reported overdue, saved since", PolicyHealth{Enabled: true, LastSuccessAt: ago(1), StaleLimit: 48 * time.Hour, StaleSince: ago(2), LastJob: &HealthJob{Status: "succeeded"}}, HealthHealthy},
+		{"failing outranks reported overdue", PolicyHealth{Enabled: true, LastSuccessAt: ago(5), StaleSince: ago(1), LastJob: &HealthJob{Status: "failed"}}, HealthFailing},
 	} {
 		if got := judgePolicy(&tc.p, now); got != tc.want {
 			t.Errorf("%s: judgePolicy = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestPolicyStaleLimit(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		setting  int
+		schedule string
+		want     time.Duration
+	}{
+		{1, "0 0 1 1 *", time.Hour},                 // its own limit, not the yearly schedule's
+		{db.StaleAuto, "0 2 * * *", 48 * time.Hour}, // derived from the schedule
+		{db.StaleOff, "0 2 * * *", 48 * time.Hour},  // alerts off: the dashboard still judges
+		{db.StaleAuto, "not a schedule", 0},
+	} {
+		if got := policyStaleLimit(tc.setting, tc.schedule, time.UTC, now); got != tc.want {
+			t.Errorf("policyStaleLimit(%d, %q) = %v, want %v", tc.setting, tc.schedule, got, tc.want)
+		}
+	}
+}
+
+// TestGetHealthHonoursThePolicyOverdueLimit: a policy on a yearly schedule
+// with its own one hour limit is stale two hours after its last copy, as the
+// overdue alerts say, and so is one the alerts already reported.
+func TestGetHealthHonoursThePolicyOverdueLimit(t *testing.T) {
+	gdb := newTestDB(t)
+	repo := NewDashboardRepository(gdb)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	twoHoursAgo := now.Add(-2 * time.Hour)
+
+	a := &db.Agent{Name: "host", Status: "online"}
+	if err := gdb.Create(a).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	d := &db.Destination{Name: "nas", Type: "local", Config: "{}", Enabled: true}
+	if err := gdb.Create(d).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	mk := func(name string, staleAfter int) *db.Policy {
+		t.Helper()
+		p := &db.Policy{Name: name, AgentID: a.ID, Schedule: "0 0 1 1 *", Enabled: true, Sources: `["/data"]`, StaleAfterHours: staleAfter}
+		p.CreatedAt = now.Add(-72 * time.Hour)
+		if err := gdb.Create(p).Error; err != nil {
+			t.Fatalf("create policy: %v", err)
+		}
+		j := &db.Job{PolicyID: &p.ID, AgentID: a.ID, Type: "backup", Status: "succeeded", StartedAt: &twoHoursAgo, EndedAt: &twoHoursAgo}
+		j.CreatedAt = twoHoursAgo
+		if err := gdb.Create(j).Error; err != nil {
+			t.Fatalf("create job: %v", err)
+		}
+		if err := gdb.Create(&db.JobDestination{JobID: j.ID, DestinationID: d.ID, Status: "succeeded", EndedAt: &twoHoursAgo}).Error; err != nil {
+			t.Fatalf("create job destination: %v", err)
+		}
+		return p
+	}
+	custom := mk("custom-limit", 1)
+	auto := mk("auto-limit", db.StaleAuto)
+	reported := mk("reported", db.StaleAuto)
+	since := now.Add(-time.Hour)
+	if _, err := NewPolicyRepository(gdb).SetStaleSince(ctx, reported.ID, &since); err != nil {
+		t.Fatalf("SetStaleSince: %v", err)
+	}
+
+	health, err := repo.GetHealth(ctx, now, time.UTC)
+	if err != nil {
+		t.Fatalf("GetHealth: %v", err)
+	}
+	if len(health.Machines) != 1 {
+		t.Fatalf("machines = %d, want 1", len(health.Machines))
+	}
+	m := health.Machines[0]
+	if m.Health != HealthStale {
+		t.Errorf("machine health = %q, want stale", m.Health)
+	}
+	got := map[uuid.UUID]PolicyHealth{}
+	for _, p := range m.Policies {
+		got[p.PolicyID] = p
+	}
+	if p := got[custom.ID]; p.Health != HealthStale || p.StaleLimit != time.Hour {
+		t.Errorf("custom-limit = %q, limit %v; want stale, 1h", p.Health, p.StaleLimit)
+	}
+	if p := got[auto.ID]; p.Health != HealthHealthy {
+		t.Errorf("auto-limit = %q, want healthy (yearly schedule)", p.Health)
+	}
+	if p := got[reported.ID]; p.Health != HealthStale || p.StaleSince == nil {
+		t.Errorf("reported = %q, stale since %v; want stale", p.Health, p.StaleSince)
 	}
 }
 
