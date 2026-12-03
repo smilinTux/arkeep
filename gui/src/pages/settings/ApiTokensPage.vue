@@ -11,6 +11,7 @@ import {
     Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import ApiTokenRevokeDialog from '@/components/users/ApiTokenRevokeDialog.vue'
+import AiAgentHint from '@/components/users/AiAgentHint.vue'
 import { AlertCircle, KeyRound } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { formatDate } from '@/lib/jobUtils'
@@ -56,6 +57,8 @@ function isExpired(t: ApiToken): boolean {
                 {{ t('apiTokens.page.description') }}
             </p>
         </div>
+
+        <AiAgentHint />
 
         <Alert v-if="loadError" variant="destructive">
             <AlertCircle class="size-4" />

@@ -19,6 +19,7 @@ import {
     Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import ApiTokenRevokeDialog from '@/components/users/ApiTokenRevokeDialog.vue'
+import AiAgentHint from '@/components/users/AiAgentHint.vue'
 import { AlertCircle, CalendarIcon, KeyRound, Loader2 } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import { formatDate } from '@/lib/jobUtils'
@@ -221,6 +222,8 @@ function isExpired(t: ApiToken): boolean {
             </ul>
 
             <Button variant="outline" @click="openCreateDialog">{{ t('apiTokens.section.create') }}</Button>
+
+            <AiAgentHint />
         </div>
     </div>
 
