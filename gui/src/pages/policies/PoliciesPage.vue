@@ -46,7 +46,8 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Policy, PolicyRecentJob, ApiResponse, TriggerResponse } from '@/types'
-import { formatDate, statusLabel } from '@/lib/jobUtils'
+import { statusLabel } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import { jobStatus } from '@/lib/status'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
@@ -54,6 +55,7 @@ import { scheduleLabel } from '@/lib/cron'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 interface PolicyListResponse {
     items: Policy[]
@@ -337,7 +339,7 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                 </span>
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground whitespace-nowrap" data-testid="last-run">
-                                {{ lastRunDate(policy) ? formatDate(lastRunDate(policy)) : t('policies.never') }}
+                                <TimeAgo :value="lastRunDate(policy)" :fallback="t('policies.never')" />
                             </TableCell>
                             <!-- Oldest to newest; each dot opens its job instead of the policy -->
                             <TableCell>
@@ -350,7 +352,7 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                                     data-testid="run-dot"
                                                     :data-status="run.status"
                                                     class="flex size-2.5 rounded-full transition-transform hover:scale-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                                    :aria-label="`${statusLabel(run.status)} — ${formatDate(run.started_at ?? run.created_at)}`"
+                                                    :aria-label="`${statusLabel(run.status)} — ${formatDateTime(run.started_at ?? run.created_at)}`"
                                                     @click.stop
                                                     @keyup.enter.stop>
                                                     <StatusDot :status="jobStatus(run.status)" :pulse="run.status === 'running'"
@@ -358,7 +360,7 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                                 </RouterLink>
                                             </TooltipTrigger>
                                             <TooltipContent>
-                                                {{ statusLabel(run.status) }} · {{ formatDate(run.started_at ?? run.created_at) }}
+                                                {{ statusLabel(run.status) }} · {{ formatDateTime(run.started_at ?? run.created_at) }}
                                             </TooltipContent>
                                         </Tooltip>
                                         <span v-else role="listitem" :aria-label="t('policies.noRun')" data-testid="run-dot-empty"

@@ -31,7 +31,8 @@ import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
-import { jobBadge, formatDate, formatDuration, formatBytes, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { jobBadge, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { formatDateTime, formatElapsed, formatBytes, formatTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { formatParams } from '@/lib/repair'
@@ -43,7 +44,7 @@ import { formatParams } from '@/lib/repair'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const jobId = route.params.id as string
 
 // ---------------------------------------------------------------------------
@@ -79,10 +80,6 @@ function logLevelVariant(level: string): 'secondary' | 'failing' | 'warning' {
     }
 }
 
-// formatTime returns just the time portion of an ISO timestamp for log lines.
-function formatTime(iso: string): string {
-    return new Date(iso).toLocaleTimeString(locale.value, { timeStyle: 'medium' })
-}
 
 // isRunning is true while the job has not yet reached a terminal state.
 // Used to decide whether to subscribe to live WebSocket updates.
@@ -335,7 +332,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                 <Skeleton v-if="loading" class="h-5 w-1/2" />
                 <div v-else class="flex items-center gap-2 text-sm font-medium font-mono">
                     <CalendarClock class="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>{{ formatDuration(job?.started_at, job?.ended_at) }}</span>
+                    <span>{{ formatElapsed(job?.started_at, job?.ended_at) }}</span>
                 </div>
             </div>
 
@@ -354,8 +351,8 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
 
         <!-- Started / Finished timestamps (full width, subtle) -->
         <div v-if="!loading && job" class="flex items-center gap-6 text-sm text-muted-foreground -mt-2">
-            <span>{{ t('jobDetail.started') }} <span class="text-foreground">{{ formatDate(job.started_at) }}</span></span>
-            <span>{{ t('jobDetail.finished') }} <span class="text-foreground">{{ formatDate(job.ended_at) }}</span></span>
+            <span>{{ t('jobDetail.started') }} <span class="text-foreground">{{ formatDateTime(job.started_at) }}</span></span>
+            <span>{{ t('jobDetail.finished') }} <span class="text-foreground">{{ formatDateTime(job.ended_at) }}</span></span>
         </div>
 
         <!-- Error message (only for failed jobs) -->
@@ -426,7 +423,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                                     {{ formatBytes(dest.size_bytes) }}
                                 </TableCell>
                                 <TableCell class="text-sm font-mono text-muted-foreground">
-                                    {{ formatDuration(dest.started_at, dest.ended_at) }}
+                                    {{ formatElapsed(dest.started_at, dest.ended_at) }}
                                 </TableCell>
                             </TableRow>
                         </template>
@@ -463,7 +460,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                                 {{ formatBytes(cmd.size_bytes) }}
                             </TableCell>
                             <TableCell class="text-sm font-mono text-muted-foreground">
-                                {{ formatDuration(cmd.started_at, cmd.ended_at) }}
+                                {{ formatElapsed(cmd.started_at, cmd.ended_at) }}
                             </TableCell>
                         </TableRow>
                     </TableBody>
@@ -494,7 +491,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                                 <StatusBadge v-bind="jobBadge(tag.status)" />
                             </TableCell>
                             <TableCell class="text-sm font-mono text-muted-foreground">
-                                {{ formatDuration(tag.started_at, tag.ended_at) }}
+                                {{ formatElapsed(tag.started_at, tag.ended_at) }}
                             </TableCell>
                         </TableRow>
                     </TableBody>
@@ -560,7 +557,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                     class="border rounded-md bg-muted/30 font-mono text-xs overflow-y-auto max-h-[50vh] min-h-32 p-3 flex flex-col gap-1">
                     <div v-for="log in logs" :key="log.id" class="flex items-start gap-2">
                         <span class="text-muted-foreground shrink-0 pt-px">
-                            {{ formatTime(log.timestamp) }}
+                            {{ formatTime(log.timestamp, { seconds: true }) }}
                         </span>
                         <Badge :variant="logLevelVariant(log.level)" class="text-[10px] px-1 py-0 h-4 shrink-0">
                             {{ log.level.toUpperCase() }}

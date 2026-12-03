@@ -29,7 +29,9 @@ import {
     componentToString,
     type ChartConfig,
 } from '@/components/ui/chart'
-import { jobBadge, formatDate, formatDuration, jobTypeLabel } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { formatBytes, formatElapsed, formatShortDate } from '@/lib/format'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 
 // ---------------------------------------------------------------------------
@@ -94,15 +96,10 @@ const sizeChartConfig = {
 // Chart helpers
 // ---------------------------------------------------------------------------
 
-// shortLabel converts "YYYY-MM-DD" → "DD/MM" for the x-axis.
-function shortLabel(iso: string): string {
-    const [, m, d] = iso.split('-')
-    return `${d}/${m}`
-}
 
 const jobsData = computed(() =>
     data.value?.job_activity.map(d => ({
-        date: shortLabel(d.date),
+        date: formatShortDate(d.date),
         succeeded: d.succeeded,
         failed: d.failed,
     })) ?? []
@@ -120,7 +117,7 @@ const sizeUnit = computed(() => {
 
 const sizeData = computed(() =>
     data.value?.size_activity.map(d => ({
-        date: shortLabel(d.date),
+        date: formatShortDate(d.date),
         size: parseFloat((d.size_bytes / sizeUnit.value.divisor).toFixed(2)),
     })) ?? []
 )
@@ -154,13 +151,7 @@ const sizeTooltip = componentToString(sizeChartConfig, ChartTooltipContent, {
 // Table helpers — imported from @/lib/jobUtils
 // ---------------------------------------------------------------------------
 
-function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B'
-    const k = 1024
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = Math.floor(Math.log(bytes) / Math.log(k))
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
-}
+
 
 // ---------------------------------------------------------------------------
 // Data fetching — dashboard aggregates + last 5 jobs in parallel
@@ -449,10 +440,10 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                                     <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.started_at) }}
+                                    <TimeAgo :value="job.started_at" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground font-mono">
-                                    {{ formatDuration(job.started_at, job.ended_at) }}
+                                    {{ formatElapsed(job.started_at, job.ended_at) }}
                                 </TableCell>
                             </TableRow>
                         </template>

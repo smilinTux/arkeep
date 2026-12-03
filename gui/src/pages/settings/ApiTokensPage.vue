@@ -13,7 +13,7 @@ import {
 import ApiTokenRevokeDialog from '@/components/users/ApiTokenRevokeDialog.vue'
 import { AlertCircle, KeyRound } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
-import { formatDate } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import type { ApiResponse, ApiToken } from '@/types'
 
 const { t } = useI18n()
@@ -99,13 +99,13 @@ function isExpired(t: ApiToken): boolean {
                             <TableCell class="text-sm">{{ token.user_email }}</TableCell>
                             <TableCell class="text-sm font-medium">{{ token.name }}</TableCell>
                             <TableCell><code class="text-xs">{{ token.hint }}…</code></TableCell>
-                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap">{{ formatDate(token.created_at) }}</TableCell>
+                            <TableCell class="text-sm text-muted-foreground whitespace-nowrap">{{ formatDateTime(token.created_at) }}</TableCell>
                             <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
-                                {{ token.last_used_at ? formatDate(token.last_used_at) : t('apiTokens.never') }}
+                                {{ token.last_used_at ? formatDateTime(token.last_used_at) : t('apiTokens.never') }}
                             </TableCell>
                             <TableCell class="text-sm whitespace-nowrap"
                                 :class="isExpired(token) ? 'text-destructive' : 'text-muted-foreground'">
-                                {{ token.expires_at ? (isExpired(token) ? t('apiTokens.expiredPrefix') : '') + formatDate(token.expires_at) : t('apiTokens.never') }}
+                                {{ token.expires_at ? (isExpired(token) ? t('apiTokens.expiredPrefix') : '') + formatDateTime(token.expires_at) : t('apiTokens.never') }}
                             </TableCell>
                             <TableCell class="text-right">
                                 <Button variant="outline" size="sm" @click="revoking = token">{{ t('apiTokens.revoke') }}</Button>

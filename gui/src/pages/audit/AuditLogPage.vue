@@ -27,13 +27,14 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, AuditLog } from '@/types'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
 
 const entries = ref<AuditLog[]>([])
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const total = ref(0)
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -82,9 +83,7 @@ function actionBadgeClass(action: string): string {
     return 'bg-muted text-muted-foreground border-border'
 }
 
-function formatDate(iso: string): string {
-    return new Date(iso).toLocaleString(locale.value, { dateStyle: 'medium', timeStyle: 'short' })
-}
+
 
 // Abbreviate a UUID for display: show first 8 chars followed by ellipsis.
 function shortID(id: string): string {
@@ -265,7 +264,7 @@ useLiveRefresh('audit', fetchEntries)
                                 @click="hasDetails(entry) && toggleExpand(entry.id)"
                             >
                                 <TableCell class="text-sm text-muted-foreground whitespace-nowrap">
-                                    {{ formatDate(entry.created_at) }}
+                                    <TimeAgo :value="entry.created_at" />
                                 </TableCell>
                                 <TableCell class="text-sm">{{ entry.user_email }}</TableCell>
                                 <TableCell>

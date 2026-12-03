@@ -45,7 +45,8 @@ import {
   Network,
   Cloud,
 } from '@lucide/vue'
-import { formatDate } from '@/lib/jobUtils'
+import { EMPTY_VALUE, formatBytes, formatDateTime } from '@/lib/format'
+import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { lockExplanation, lockLabel } from '@/lib/destinationLocks'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import { useListSort } from '@/composables/useListSort'
@@ -69,7 +70,7 @@ interface DestinationListResponse {
 
 const router = useRouter()
 const authStore = useAuthStore()
-const { t, te, locale } = useI18n()
+const { t, te } = useI18n()
 
 const destinations = ref<Destination[]>([])
 const total = ref(0)
@@ -126,13 +127,7 @@ function typeLabel(type: string): string {
   return te(key) ? t(key) : type
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '—'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
-}
+
 
 // A new sort starts again from the first page.
 watch(sortParams, () => {
@@ -369,7 +364,7 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                        to the oldest one (issues #290, #319). -->
                   <RouterLink v-if="dest.locks.length" :to="{ name: 'job-detail', params: { id: dest.locks[0].job_id } }"
                     :title="t('destinations.inUseSince', {
-                      since: formatDate(dest.locks[0].since),
+                      since: formatDateTime(dest.locks[0].since),
                       explanation: lockExplanation(dest.locks),
                     })"
                     @click.stop>
@@ -378,10 +373,10 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
                 </div>
               </TableCell>
               <TableCell class="text-sm tabular-nums" :class="dest.repo_size_bytes > 0 ? '' : 'text-muted-foreground'">
-                {{ formatBytes(dest.repo_size_bytes) }}
+                {{ dest.repo_size_bytes ? formatBytes(dest.repo_size_bytes) : EMPTY_VALUE }}
               </TableCell>
               <TableCell class="text-sm text-muted-foreground">
-                {{ new Date(dest.created_at).toLocaleDateString(locale) }}
+                <TimeAgo :value="dest.created_at" />
               </TableCell>
 
               <!-- Actions dropdown -->

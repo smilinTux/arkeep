@@ -27,7 +27,8 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { jobBadge, jobTypeLabel, formatDate, formatDuration } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { formatDateTime, formatElapsed } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 
 // ---------------------------------------------------------------------------
@@ -262,10 +263,10 @@ useLiveRefresh('jobs', fetchJobs)
                                 <StatusBadge v-bind="jobBadge(job.status)" />
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
-                                {{ formatDate(job.started_at) }}
+                                {{ formatDateTime(job.started_at) }}
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground font-mono">
-                                {{ formatDuration(job.started_at, job.ended_at) }}
+                                {{ formatElapsed(job.started_at, job.ended_at) }}
                             </TableCell>
                         </TableRow>
                     </template>

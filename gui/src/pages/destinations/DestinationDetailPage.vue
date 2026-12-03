@@ -42,7 +42,8 @@ import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
-import { jobBadge, jobTypeLabel, formatDate, formatBytes } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { formatDateTime, formatBytes } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { checkStatus } from '@/lib/status'
 import { summariseSync } from '@/lib/syncSummary'
@@ -300,7 +301,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                                 · {{ t('destinationDetail.usedBy', destination.policy_count, { named: { n: destination.policy_count } }) }}
                             </span>
                             <span v-if="destination.locks.length">
-                                · {{ t('destinationDetail.inUseSince', { since: formatDate(destination.locks[0].since) }) }}
+                                · {{ t('destinationDetail.inUseSince', { since: formatDateTime(destination.locks[0].since) }) }}
                                 <template v-for="(lock, i) in destination.locks" :key="lock.job_id">
                                     <template v-if="i > 0">{{ t('common.listSeparator') }}</template>
                                     <RouterLink :to="{ name: 'job-detail', params: { id: lock.job_id } }"
@@ -382,7 +383,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             </div>
             <div class="p-4 border rounded-md">
                 <p class="text-xs text-muted-foreground uppercase tracking-wide mb-1">{{ t('destinationDetail.created') }}</p>
-                <p class="text-sm font-medium">{{ formatDate(destination.created_at) }}</p>
+                <p class="text-sm font-medium">{{ formatDateTime(destination.created_at) }}</p>
             </div>
         </div>
 
@@ -475,7 +476,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                 <template v-if="destination.last_check_status">
                     <StatusBadge :status="checkStatus(destination.last_check_status)"
                         :label="destination.last_check_status === 'succeeded' ? t('destinationDetail.passed') : t('destinationDetail.failed')" />
-                    <span class="text-muted-foreground">{{ formatDate(destination.last_check_at) }}</span>
+                    <span class="text-muted-foreground">{{ formatDateTime(destination.last_check_at) }}</span>
                     <RouterLink v-if="destination.last_check_job_id"
                         :to="{ name: 'job-detail', params: { id: destination.last_check_job_id } }"
                         class="text-xs underline underline-offset-4 text-muted-foreground hover:text-foreground">
@@ -551,10 +552,10 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                                     <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.started_at) }}
+                                    {{ formatDateTime(job.started_at) }}
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
-                                    {{ formatDate(job.ended_at) }}
+                                    {{ formatDateTime(job.ended_at) }}
                                 </TableCell>
                             </TableRow>
                         </template>
