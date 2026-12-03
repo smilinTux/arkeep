@@ -19,6 +19,7 @@ import (
 
 	"github.com/arkeep-io/arkeep/agent/internal/childenv"
 	"github.com/arkeep-io/arkeep/shared/probe"
+	"github.com/arkeep-io/arkeep/shared/s3provider"
 )
 
 // probeTimeout bounds a whole probe. The server waits a little longer
@@ -414,9 +415,11 @@ var endpointRegionRe = regexp.MustCompile(`^s3[.-]([a-z0-9-]+)\.`)
 
 // s3ProbeEnv defines the synthetic rclone remote for an S3 destination from
 // the destination's own variables, the way restic's S3 backend reads them:
+// the destination's bucket lookup (s3provider.EnvBucketLookup), else
 // path-style requests except for AWS and Google, as restic's default bucket
-// lookup does, and no bucket creation or check, which a scoped key may not
-// be allowed.
+// lookup does; ListObjects V1 when the destination asks for it; and no bucket
+// creation or check, which a scoped key may not be allowed. The custom CA
+// is added by probeS3, which writes it to a file.
 func s3ProbeEnv(env map[string]string, loc s3Location) []string {
 	value := func(name string) string { return envLookup(env, name) }
 	host := strings.ToLower(loc.host)
@@ -424,6 +427,12 @@ func s3ProbeEnv(env map[string]string, loc s3Location) []string {
 		host = h
 	}
 	pathStyle := !strings.HasSuffix(host, "amazonaws.com") && !strings.HasSuffix(host, "googleapis.com")
+	switch value(s3provider.EnvBucketLookup) {
+	case s3provider.BucketLookupPath:
+		pathStyle = true
+	case s3provider.BucketLookupDNS:
+		pathStyle = false
+	}
 	region := value("AWS_DEFAULT_REGION")
 	if region == "" {
 		if m := endpointRegionRe.FindStringSubmatch(host); m != nil {
@@ -444,6 +453,9 @@ func s3ProbeEnv(env map[string]string, loc s3Location) []string {
 	if region != "" {
 		out = append(out, p+"REGION="+region)
 	}
+	if value(s3provider.EnvListObjectsV1) == "true" {
+		out = append(out, p+"LIST_VERSION=1")
+	}
 	return out
 }
 
@@ -461,9 +473,21 @@ func (w *Wrapper) probeS3(ctx context.Context, dest Destination) probe.Result {
 	if loc.prefix != "" {
 		root += "/" + loc.prefix
 	}
-	allowed, _ := filterDestEnv(dest.Env)
-	w.probeWithRclone(ctx, dest, &r, s3ProbeEnv(allowed, loc), root)
+	w.probeWithRclone(ctx, dest, &r, w.s3ProbeRemoteEnv(dest, loc), root)
 	return r
+}
+
+// s3ProbeRemoteEnv returns the rclone variables of an S3 probe: the synthetic
+// remote (s3ProbeEnv) and the custom CA of a self-hosted endpoint, written to
+// a private file as it is for restic (RESTIC_CACERT, which probeEnv leaves
+// out).
+func (w *Wrapper) s3ProbeRemoteEnv(dest Destination, loc s3Location) []string {
+	allowed, _ := filterDestEnv(dest.Env)
+	extra := s3ProbeEnv(allowed, loc)
+	if ca := envLookup(allowed, s3provider.EnvCACert); strings.TrimSpace(ca) != "" {
+		extra = append(extra, "RCLONE_CA_CERT="+w.caCertFile(ca))
+	}
+	return extra
 }
 
 // restHTTPClient is the client of REST probes. A variable so tests can

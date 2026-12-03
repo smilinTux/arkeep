@@ -120,3 +120,46 @@ func TestAPITokens_MaintenanceCredentialsTakeASession(t *testing.T) {
 	_ = resp.Body.Close()
 	assertStatus(t, resp, http.StatusOK)
 }
+
+// TestDestinationProbe_RoleCredentialsAndS3Options checks that a probe tests
+// the credentials of the role it names (ADR 0030) and carries the S3
+// provider options a job gets.
+func TestDestinationProbe_RoleCredentialsAndS3Options(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	dest := &db.Destination{Name: "minio", Type: "s3", Enabled: true,
+		Config:                 `{"bucket":"b","endpoint":"https://minio.lan:9000","bucket_lookup":"dns","list_objects_v1":"true","ca_cert":"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"}`,
+		Credentials:            db.EncryptedString(`{"access_key":"BACKUPKEY","secret_key":"backup-secret"}`),
+		MaintenanceCredentials: db.EncryptedString(`{"access_key":"MAINTENANCEKEY","secret_key":"maintenance-secret"}`)}
+	if err := e.deps.dests.Create(ctx, dest); err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	stream := &fakeAgentStream{probeResult: []byte(`{"backend":"s3","reachable":{"status":"allowed"}}`)}
+	agentID := connectDBFakeAgent(t, e, stream)
+	token := e.adminToken(t)
+
+	for i, tc := range []struct{ role, wantKey string }{
+		{"backup", "BACKUPKEY"},
+		{"maintenance", "MAINTENANCEKEY"},
+	} {
+		resp := e.post(t, "/api/v1/destinations/"+dest.ID.String()+"/probe", token, map[string]string{"agent_id": agentID, "role": tc.role})
+		assertStatus(t, resp, http.StatusOK)
+		_ = resp.Body.Close()
+		sent := stream.assignments()
+		if len(sent) != i+1 {
+			t.Fatalf("assignments = %d, want %d", len(sent), i+1)
+		}
+		var payload probePayload
+		if err := json.Unmarshal(sent[i].Payload, &payload); err != nil {
+			t.Fatalf("payload: %v", err)
+		}
+		if payload.Env["AWS_ACCESS_KEY_ID"] != tc.wantKey {
+			t.Errorf("%s probe: key %q, want %q", tc.role, payload.Env["AWS_ACCESS_KEY_ID"], tc.wantKey)
+		}
+		for _, name := range []string{"ARKEEP_S3_BUCKET_LOOKUP", "ARKEEP_S3_LIST_OBJECTS_V1", "ARKEEP_S3_CA_CERT"} {
+			if payload.Env[name] == "" {
+				t.Errorf("%s probe: %s missing from the env", tc.role, name)
+			}
+		}
+	}
+}

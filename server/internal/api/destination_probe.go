@@ -24,12 +24,14 @@ const (
 	probeRoleMaintenance = "maintenance"
 )
 
-// probeTarget returns the destination as a job of role gets it. Every job
-// uses the destination's one set of credentials today, so both roles probe
-// the same key. When destinations carry separate maintenance credentials,
-// this is where role picks them (destutil.ForRole).
-func probeTarget(dest *db.Destination, _ string) *db.Destination {
-	return dest
+// probeTarget returns the destination as a job of role gets it
+// (destutil.ForRole, ADR 0030): the maintenance role probes the maintenance
+// credentials when the destination has them, its own credentials otherwise.
+func probeTarget(dest *db.Destination, role string) *db.Destination {
+	if role == probeRoleMaintenance {
+		return destutil.ForRole(dest, destutil.RoleMaintenance)
+	}
+	return destutil.ForRole(dest, destutil.RoleBackup)
 }
 
 // probePayload is the JSON body of a JOB_TYPE_PROBE_DESTINATION assignment:
