@@ -78,11 +78,13 @@ describe('DestinationDetailPage', () => {
 
   describe('snapshots removed outside Arkeep', () => {
     const alerted = { ...destination, external_removal_at: '2026-12-01T03:00:00Z' } as Destination
+    const alertedWithRetention = { ...alerted, retention_enabled: true, retention_schedule: '0 4 * * *', retention_daily: 7 } as Destination
+    const held = 'Retention on this destination is held until you acknowledge this.'
 
     it('shows the alert and lets an admin acknowledge it', async () => {
-      const wrapper = await mountAs('admin', alerted)
+      const wrapper = await mountAs('admin', alertedWithRetention)
       expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(true)
-      expect(wrapper.text()).toContain('Retention on this destination is held until you acknowledge this.')
+      expect(wrapper.text()).toContain(held)
 
       await wrapper.find('[data-testid="acknowledge-external-removal"]').trigger('click')
       await settle()
@@ -95,6 +97,18 @@ describe('DestinationDetailPage', () => {
       const wrapper = await mountAs('user', alerted)
       expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(true)
       expect(wrapper.find('[data-testid="acknowledge-external-removal"]').exists()).toBe(false)
+    })
+
+    it('does not claim a hold on a destination without retention', async () => {
+      const wrapper = await mountAs('admin', alerted)
+      expect(wrapper.find('[data-testid="external-removal-alert"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="external-removal-held"]').exists()).toBe(false)
+      expect(wrapper.text()).not.toContain(held)
+    })
+
+    it('does not claim a hold on an append-only destination', async () => {
+      const wrapper = await mountAs('admin', { ...alertedWithRetention, append_only: true } as Destination)
+      expect(wrapper.find('[data-testid="external-removal-held"]').exists()).toBe(false)
     })
 
     it('shows nothing without an alert', async () => {

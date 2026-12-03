@@ -703,7 +703,8 @@ const zhCN: MessageSchema = {
     externalRemovalBadge: '在 Arkeep 之外被删除',
     externalRemovalTitle: '快照在 Arkeep 之外被删除',
     externalRemovalBody:
-      '{at}，此仓库中的快照消失了，或仓库大小骤降，但没有任何 Arkeep 保留清理或修复可以解释。在你确认之前，此目标存储的保留清理将被暂停。请先检查谁可以写入该存储：通知和审计日志中列出了相关快照。',
+      '{at}，此仓库中的快照消失了，或仓库大小骤降，但没有任何 Arkeep 保留清理或修复可以解释。请先检查谁可以写入该存储：通知和审计日志中列出了相关快照。',
+    externalRemovalHeld: '在你确认之前，此目标存储的保留清理将被暂停。',
     acknowledge: '确认',
     acknowledgeFailed: '确认告警失败',
   },

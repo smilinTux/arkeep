@@ -719,7 +719,8 @@ const en = {
     externalRemovalBadge: 'Removed outside Arkeep',
     externalRemovalTitle: 'Snapshots removed outside Arkeep',
     externalRemovalBody:
-      'On {at}, snapshots disappeared from this repository, or its size dropped sharply, without an Arkeep retention sweep or repair to explain it. Retention on this destination is held until you acknowledge this. Check who can write to the storage first: the notification and the audit log list the snapshots.',
+      'On {at}, snapshots disappeared from this repository, or its size dropped sharply, without an Arkeep retention sweep or repair to explain it. Check who can write to the storage first: the notification and the audit log list the snapshots.',
+    externalRemovalHeld: 'Retention on this destination is held until you acknowledge this.',
     acknowledge: 'Acknowledge',
     acknowledgeFailed: 'Failed to acknowledge the alert',
   },
