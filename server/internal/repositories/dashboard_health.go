@@ -88,6 +88,19 @@ func StaleLimit(schedule string, location *time.Location, now time.Time) time.Du
 	return max(limit, staleMinimum)
 }
 
+// policyStaleLimit is the staleness limit of a policy whose overdue alert
+// setting is setting (db.StaleOff, db.StaleAuto or hours): the hours it was
+// given, or else the limit derived from its schedule, which is also what
+// db.StaleAuto means for the alerts. The dashboard judges a policy whose
+// alert is off by its schedule too: off silences the alert, not the
+// dashboard.
+func policyStaleLimit(setting int, schedule string, location *time.Location, now time.Time) time.Duration {
+	if setting > 0 {
+		return time.Duration(setting) * time.Hour
+	}
+	return StaleLimit(schedule, location, now)
+}
+
 // FleetHealth is the health of every machine, worst first.
 type FleetHealth struct {
 	Machines []MachineHealth
@@ -122,8 +135,13 @@ type PolicyHealth struct {
 	// LastSuccessAt is when its latest run saved a copy on any destination,
 	// nil if none ever did.
 	LastSuccessAt *time.Time
-	// StaleLimit is how long it may go without a copy, 0 when not watched.
+	// StaleLimit is how long it may go without a copy, 0 when not watched:
+	// the policy's own overdue limit when it has one, else the limit
+	// derived from its schedule (see policyStaleLimit).
 	StaleLimit time.Duration
+	// StaleSince is when the staleness alerts reported the policy overdue
+	// (policies.stale_since), nil when they did not.
+	StaleSince *time.Time
 	// LastJob is its latest finished backup, nil if none finished.
 	LastJob *HealthJob
 	// FailingDestinations are the destinations whose runs of this policy
@@ -164,6 +182,12 @@ func judgePolicy(p *PolicyHealth, now time.Time) string {
 	if p.StaleLimit > 0 && now.Sub(reference) > p.StaleLimit {
 		return HealthStale
 	}
+	// The overdue alert fired and no copy was saved since: stale, even if
+	// the limit changed meanwhile. A success after it clears it here at once,
+	// before the alerts' own sweep does.
+	if p.StaleSince != nil && (p.LastSuccessAt == nil || p.LastSuccessAt.Before(*p.StaleSince)) {
+		return HealthStale
+	}
 	if p.LastJob != nil && p.LastJob.Partial {
 		return HealthWarning
 	}
@@ -196,14 +220,17 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 	}
 
 	var policies []struct {
-		ID        uuid.UUID
-		AgentID   uuid.UUID
-		Name      string
-		Schedule  string
-		Enabled   bool
-		CreatedAt time.Time
+		ID              uuid.UUID
+		AgentID         uuid.UUID
+		Name            string
+		Schedule        string
+		Enabled         bool
+		CreatedAt       time.Time
+		StaleAfterHours int
+		StaleSince      *time.Time
 	}
-	if err := d.Raw(`SELECT id, agent_id, name, schedule, enabled, created_at FROM policies WHERE deleted_at IS NULL`).
+	if err := d.Raw(`SELECT id, agent_id, name, schedule, enabled, created_at, stale_after_hours, stale_since
+		FROM policies WHERE deleted_at IS NULL`).
 		Scan(&policies).Error; err != nil {
 		return nil, fmt.Errorf("dashboard: health policies: %w", err)
 	}
@@ -303,7 +330,8 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 			CreatedAt: p.CreatedAt,
 		}
 		if p.Enabled {
-			ph.StaleLimit = StaleLimit(p.Schedule, location, now)
+			ph.StaleLimit = policyStaleLimit(p.StaleAfterHours, p.Schedule, location, now)
+			ph.StaleSince = p.StaleSince
 		}
 		byPolicy[p.ID] = ph
 		byAgent[p.AgentID] = append(byAgent[p.AgentID], ph)
