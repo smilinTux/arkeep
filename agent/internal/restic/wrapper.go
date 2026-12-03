@@ -2131,6 +2131,20 @@ func killAndWait(cmd *exec.Cmd) {
 	_ = cmd.Wait()
 }
 
+// rcloneProgramOption returns the value of restic's "-o" flag that points the
+// rclone backend at the binary bin. Two parsers read it, so it is quoted twice:
+//   - restic reads "-o" as a string slice flag, which parses its value as CSV;
+//     a field holding a double quote must itself be quoted, inner quotes doubled.
+//   - restic then splits the rclone.program value like a shell command line
+//     (internal/backend/shell_split.go): outside quotes a backslash or a space
+//     separates arguments, so an unquoted Windows path such as
+//     C:\ProgramData\Arkeep\rclone.exe runs "C:", and a path with a space
+//     breaks on every platform. Inside double quotes neither splits.
+func rcloneProgramOption(bin string) string {
+	value := `rclone.program="` + bin + `"`
+	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+}
+
 // buildCmd constructs the exec.Cmd for a restic invocation.
 // It sets RESTIC_REPOSITORY, RESTIC_PASSWORD, and any backend-specific
 // environment variables from dest.Env. For rclone destinations it also
@@ -2153,7 +2167,7 @@ func (w *Wrapper) buildCmd(ctx context.Context, dest Destination, args []string)
 	// SFTP destinations are also routed through rclone, so key off the repo URL
 	// prefix rather than the destination type.
 	if strings.HasPrefix(dest.RepoURL, "rclone:") {
-		args = append([]string{"-o", "rclone.program=" + w.rcloneBin}, args...)
+		args = append([]string{"-o", rcloneProgramOption(w.rcloneBin)}, args...)
 	}
 	// The destination's typed S3 options, as global flags like the above.
 	args = append(w.s3Options(dest), args...)
