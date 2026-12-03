@@ -141,7 +141,7 @@ type snapshotRepository struct {
 // listing is authoritative (see the wrapped method), so its cutoff becomes the
 // destination's latest listing time.
 func (r *snapshotRepository) DeleteStaleByDestination(ctx context.Context, destinationID uuid.UUID, liveIDs []string, cutoff time.Time) (int64, error) {
-	stale, listErr := r.SnapshotRepository.ListStaleByDestination(ctx, destinationID, liveIDs, cutoff)
+	stale, listErr := r.ListStaleByDestination(ctx, destinationID, liveIDs, cutoff)
 	n, err := r.SnapshotRepository.DeleteStaleByDestination(ctx, destinationID, liveIDs, cutoff)
 	if err != nil {
 		return n, err
@@ -163,7 +163,7 @@ type destinationRepository struct {
 // UpdateRepoSize records the size as the wrapped repository does, then checks
 // it against the previous measurement.
 func (r *destinationRepository) UpdateRepoSize(ctx context.Context, id uuid.UUID, sizeBytes int64, at time.Time) error {
-	before, getErr := r.DestinationRepository.GetByID(ctx, id)
+	before, getErr := r.GetByID(ctx, id)
 	if err := r.DestinationRepository.UpdateRepoSize(ctx, id, sizeBytes, at); err != nil {
 		return err
 	}
