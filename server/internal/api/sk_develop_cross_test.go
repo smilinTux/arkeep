@@ -163,3 +163,72 @@ func TestDestinationProbe_RoleCredentialsAndS3Options(t *testing.T) {
 		}
 	}
 }
+
+// TestDestinationProbe_StaleFollowsTheRoleCredentials: with maintenance
+// credentials (ADR 0030) each role's probe fingerprints the credentials that
+// role uses, so a change of the maintenance key marks only the maintenance
+// probe stale, and a change of the backup key only the backup probe.
+func TestDestinationProbe_StaleFollowsTheRoleCredentials(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	dest := &db.Destination{Name: "minio", Type: "s3", Enabled: true,
+		Config:                 `{"bucket":"backups","endpoint":"https://minio.example.com:9000"}`,
+		Credentials:            db.EncryptedString(`{"access_key":"BACKUPKEY","secret_key":"backup-secret"}`),
+		MaintenanceCredentials: db.EncryptedString(`{"access_key":"MAINTENANCEKEY","secret_key":"maintenance-secret"}`)}
+	if err := e.deps.dests.Create(ctx, dest); err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	stream := &fakeAgentStream{probeResult: []byte(`{"backend":"s3","reachable":{"status":"allowed"}}`)}
+	agentID := connectDBFakeAgent(t, e, stream)
+	token := e.adminToken(t)
+	for _, role := range []string{"backup", "maintenance"} {
+		resp := e.post(t, "/api/v1/destinations/"+dest.ID.String()+"/probe", token, map[string]string{"agent_id": agentID, "role": role})
+		assertStatus(t, resp, http.StatusOK)
+		_ = resp.Body.Close()
+	}
+
+	stale := func() map[string]bool {
+		t.Helper()
+		var detail struct {
+			HasMaintenanceCredentials bool `json:"has_maintenance_credentials"`
+			ProbeResults              map[string]struct {
+				Stale bool `json:"stale"`
+			} `json:"probe_results"`
+		}
+		decodeData(t, e.get(t, "/api/v1/destinations/"+dest.ID.String(), token), &detail)
+		if !detail.HasMaintenanceCredentials {
+			t.Fatal("has_maintenance_credentials = false")
+		}
+		return map[string]bool{"backup": detail.ProbeResults["backup"].Stale, "maintenance": detail.ProbeResults["maintenance"].Stale}
+	}
+	edit := func(mutate func(*db.Destination)) {
+		t.Helper()
+		d, err := e.deps.dests.GetByID(ctx, dest.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		mutate(d)
+		if err := e.deps.dests.Update(ctx, d); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+	}
+
+	if got := stale(); got["backup"] || got["maintenance"] {
+		t.Fatalf("fresh probes stale: %v", got)
+	}
+	edit(func(d *db.Destination) {
+		d.MaintenanceCredentials = db.EncryptedString(`{"access_key":"NEWMAINTENANCEKEY","secret_key":"new-secret"}`)
+	})
+	if got := stale(); got["backup"] || !got["maintenance"] {
+		t.Fatalf("after a maintenance key change: %v, want only maintenance stale", got)
+	}
+	resp := e.post(t, "/api/v1/destinations/"+dest.ID.String()+"/probe", token, map[string]string{"agent_id": agentID, "role": "maintenance"})
+	assertStatus(t, resp, http.StatusOK)
+	_ = resp.Body.Close()
+	edit(func(d *db.Destination) {
+		d.Credentials = db.EncryptedString(`{"access_key":"NEWBACKUPKEY","secret_key":"new-secret"}`)
+	})
+	if got := stale(); !got["backup"] || got["maintenance"] {
+		t.Fatalf("after a backup key change: %v, want only backup stale", got)
+	}
+}
