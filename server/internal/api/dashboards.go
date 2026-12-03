@@ -31,10 +31,13 @@ func NewDashboardHandler(repo repositories.DashboardRepository, logger *zap.Logg
 // -----------------------------------------------------------------------------
 
 // dayJobActivityResponse is the per-day job counts for the activity chart.
+// Partial counts the failed jobs that still succeeded on at least one
+// destination; it is part of Failed.
 type dayJobActivityResponse struct {
 	Date      string `json:"date"` // "YYYY-MM-DD"
 	Succeeded int64  `json:"succeeded"`
 	Failed    int64  `json:"failed"`
+	Partial   int64  `json:"partial"`
 }
 
 // daySizeActivityResponse is the per-day backed-up size for the size chart.
@@ -149,6 +152,7 @@ func activityResponses(jobs []repositories.DayJobActivity, size []repositories.D
 			Date:      d.Date,
 			Succeeded: d.Succeeded,
 			Failed:    d.Failed,
+			Partial:   d.Partial,
 		}
 	}
 

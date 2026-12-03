@@ -28,7 +28,7 @@ func TestGetActivity(t *testing.T) {
 
 	// job creates a job of status daysAgo days back, and its destination run
 	// with size bytes added when the job succeeded.
-	job := func(daysAgo int, status string, size int64) {
+	job := func(daysAgo int, status string, size int64) *db.Job {
 		t.Helper()
 		when := at(daysAgo)
 		j := &db.Job{AgentID: agent.ID, Type: "backup", Status: status}
@@ -43,10 +43,21 @@ func TestGetActivity(t *testing.T) {
 		if err := gdb.Create(jd).Error; err != nil {
 			t.Fatalf("create job destination: %v", err)
 		}
+		return j
 	}
 
 	job(0, "succeeded", 100)
 	job(0, "failed", 0)
+	// A failed job that still landed on a second destination: partial.
+	partial := job(0, "failed", 0)
+	other := &db.Destination{Name: "activity-other", Type: "local", Config: "{}", Enabled: true}
+	if err := NewDestinationRepository(gdb).Create(ctx, other); err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	ended := at(0)
+	if err := gdb.Create(&db.JobDestination{JobID: partial.ID, DestinationID: other.ID, Status: "succeeded", SizeBytes: 7, EndedAt: &ended}).Error; err != nil {
+		t.Fatalf("create job destination: %v", err)
+	}
 	job(0, "running", 0) // not finished: not counted
 	job(2, "succeeded", 50)
 	job(2, "succeeded", 25)
@@ -72,18 +83,18 @@ func TestGetActivity(t *testing.T) {
 		}
 	}
 
-	check := func(i int, succeeded, failed, size int64) {
+	check := func(i int, succeeded, failed, partial, size int64) {
 		t.Helper()
 		j, s := activity.Jobs[i], activity.Size[i]
-		if j.Succeeded != succeeded || j.Failed != failed || s.SizeBytes != size {
-			t.Errorf("%s: succeeded %d, failed %d, size %d; want %d, %d, %d",
-				j.Date, j.Succeeded, j.Failed, s.SizeBytes, succeeded, failed, size)
+		if j.Succeeded != succeeded || j.Failed != failed || j.Partial != partial || s.SizeBytes != size {
+			t.Errorf("%s: succeeded %d, failed %d, partial %d, size %d; want %d, %d, %d, %d",
+				j.Date, j.Succeeded, j.Failed, j.Partial, s.SizeBytes, succeeded, failed, partial, size)
 		}
 	}
-	check(13, 1, 1, 100) // today
-	check(11, 2, 0, 75)  // two days ago
-	check(0, 0, 1, 0)    // 13 days ago: first day of the window
-	check(5, 0, 0, 0)    // a day without jobs
+	check(13, 1, 2, 1, 107) // today: one partial among the two failed
+	check(11, 2, 0, 0, 75)  // two days ago
+	check(0, 0, 1, 0, 0)    // 13 days ago: first day of the window
+	check(5, 0, 0, 0, 0)    // a day without jobs
 
 	// The 7-day window of GetStats is the tail of the same series.
 	stats, err := repo.GetStats(ctx)

@@ -39,11 +39,14 @@ type DashboardStats struct {
 	SizeActivity []DaySizeActivity
 }
 
-// DayJobActivity holds the succeeded and failed job counts for a single calendar day.
+// DayJobActivity holds the succeeded and failed job counts for a single
+// calendar day. Partial counts the failed jobs that still succeeded on at
+// least one destination; it is part of Failed, not added to it.
 type DayJobActivity struct {
 	Date      string // "YYYY-MM-DD"
 	Succeeded int64
 	Failed    int64
+	Partial   int64
 }
 
 // DaySizeActivity holds the total bytes backed up for a single calendar day,
@@ -245,6 +248,28 @@ func (r *gormDashboardRepository) GetActivity(ctx context.Context, days int) (*D
 		jobMap[row.Date] = c
 	}
 
+	// Failed jobs with at least one successful destination: partial
+	// successes, counted within the failed ones.
+	var partialRows []struct {
+		Date  string
+		Count int64
+	}
+	if err := d.Raw(fmt.Sprintf(`
+		SELECT %s AS date,
+		       COUNT(*) AS count
+		FROM jobs
+		WHERE created_at >= ?
+		  AND status = 'failed'
+		  AND EXISTS (SELECT 1 FROM job_destinations jd WHERE jd.job_id = jobs.id AND jd.status = 'succeeded')
+		GROUP BY %s
+	`, dateExpr, dateExpr), start).Scan(&partialRows).Error; err != nil {
+		return nil, fmt.Errorf("dashboard: partial activity: %w", err)
+	}
+	partialMap := make(map[string]int64, len(partialRows))
+	for _, row := range partialRows {
+		partialMap[row.Date] = row.Count
+	}
+
 	activity := &DashboardActivity{
 		Jobs: make([]DayJobActivity, days),
 		Size: make([]DaySizeActivity, days),
@@ -252,7 +277,7 @@ func (r *gormDashboardRepository) GetActivity(ctx context.Context, days int) (*D
 	for i := 0; i < days; i++ {
 		day := dayAt(i)
 		c := jobMap[day]
-		activity.Jobs[i] = DayJobActivity{Date: day, Succeeded: c.succeeded, Failed: c.failed}
+		activity.Jobs[i] = DayJobActivity{Date: day, Succeeded: c.succeeded, Failed: c.failed, Partial: partialMap[day]}
 	}
 
 	// ── Bytes added ──────────────────────────────────────────────────────────

@@ -985,3 +985,66 @@ func TestListEndedBetween(t *testing.T) {
 		t.Errorf("job without destinations = %+v, want no bytes and no destination", r)
 	}
 }
+
+// TestCountDestinationResults: per-job counts of succeeded and failed
+// destinations, in one query; jobs without destination rows are absent.
+func TestCountDestinationResults(t *testing.T) {
+	gormDB := newTestDB(t)
+	repo := NewJobRepository(gormDB)
+	f := newJobFixture(t, gormDB)
+	ctx := context.Background()
+
+	second := &db.Destination{Name: "second", Type: "local"}
+	if err := gormDB.WithContext(ctx).Create(second).Error; err != nil {
+		t.Fatalf("Create destination: %v", err)
+	}
+	newJob := func(status string, destStatuses ...string) *db.Job {
+		t.Helper()
+		job := &db.Job{PolicyID: &f.policyID, AgentID: f.agentID, Type: "backup", Status: status}
+		if err := repo.Create(ctx, job); err != nil {
+			t.Fatalf("Create job: %v", err)
+		}
+		for i, s := range destStatuses {
+			dest := f.destID
+			if i == 1 {
+				dest = second.ID
+			}
+			if err := repo.CreateDestination(ctx, &db.JobDestination{JobID: job.ID, DestinationID: dest, Status: s}); err != nil {
+				t.Fatalf("CreateDestination: %v", err)
+			}
+		}
+		return job
+	}
+	partial := newJob("failed", "succeeded", "failed")
+	running := newJob("running", "succeeded", "running")
+	bare := newJob("failed")
+
+	got, err := repo.CountDestinationResults(ctx, []uuid.UUID{partial.ID, running.ID, bare.ID})
+	if err != nil {
+		t.Fatalf("CountDestinationResults: %v", err)
+	}
+	if want := (DestinationResults{Total: 2, Succeeded: 1, Failed: 1}); got[partial.ID] != want {
+		t.Errorf("partial job = %+v, want %+v", got[partial.ID], want)
+	}
+	if want := (DestinationResults{Total: 2, Succeeded: 1}); got[running.ID] != want {
+		t.Errorf("running job = %+v, want %+v", got[running.ID], want)
+	}
+	if _, ok := got[bare.ID]; ok {
+		t.Errorf("job without destinations is in the result: %+v", got[bare.ID])
+	}
+
+	if !got[partial.ID].Partial("failed") {
+		t.Error("a failed job with a successful destination is not partial")
+	}
+	if got[running.ID].Partial("running") {
+		t.Error("a running job is partial")
+	}
+	if (DestinationResults{Total: 2, Failed: 2}).Partial("failed") {
+		t.Error("a job that failed everywhere is partial")
+	}
+
+	empty, err := repo.CountDestinationResults(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Errorf("CountDestinationResults(nil) = %v, %v; want empty", empty, err)
+	}
+}
