@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fieldRoot, invalidSections } from './formSections'
+import { fieldRoot, invalidSections, sectionMessages } from './formSections'
 
 const SECTION: Record<string, string> = { name: 'basics', sources: 'sources', hook_pre: 'advanced' }
 const sectionOf = (field: string) => SECTION[fieldRoot(field)]
@@ -12,6 +12,23 @@ describe('invalidSections', () => {
 
     it('ignores cleared errors and fields outside any section', () => {
         expect(invalidSections({ name: undefined, other: 'x' }, sectionOf, ['basics'])).toEqual([])
+    })
+})
+
+describe('sectionMessages', () => {
+    it('groups distinct messages by section, fields outside any section under ""', () => {
+        const errors = {
+            name: 'Name is required',
+            'sources[0].path': 'Path is required',
+            'sources[1].path': 'Path is required',
+            other: 'Expected string, received undefined',
+            hook_pre: undefined,
+        }
+        expect(Object.fromEntries(sectionMessages(errors, sectionOf))).toEqual({
+            basics: ['Name is required'],
+            sources: ['Path is required'],
+            '': ['Expected string, received undefined'],
+        })
     })
 })
 
