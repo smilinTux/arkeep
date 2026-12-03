@@ -58,7 +58,10 @@ describe('AppLayout page view', () => {
   })
   let listCreated = 0
 
-  async function mountWithRouter() {
+  // The detail routes of the app whose pages read their id once.
+  const SECTIONS = ['agents', 'policies', 'destinations'] as const
+
+  async function mountWithRouter(start = '/policies/a') {
     const pinia = createPinia()
     setActivePinia(pinia)
     useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role: 'admin' } as User
@@ -67,15 +70,16 @@ describe('AppLayout page view', () => {
       routes: [{
         path: '/',
         component: AppLayout,
-        children: [
-          { path: 'policies', children: [
-            { path: '', name: 'policies', component: ListPage },
-            { path: ':id', name: 'policy-detail', component: DetailPage },
-          ] },
-        ],
+        children: SECTIONS.map((section) => ({
+          path: section,
+          children: [
+            { path: '', name: section, component: ListPage },
+            { path: ':id', name: `${section}-detail`, component: DetailPage },
+          ],
+        })),
       }],
     })
-    await router.push('/policies/a')
+    await router.push(start)
     await router.isReady()
     const wrapper = mount({ render: () => h(RouterView) }, {
       global: { plugins: [router, i18n, pinia], stubs: { AppSidebar: true, NotificationBell: true } },
@@ -84,11 +88,18 @@ describe('AppLayout page view', () => {
     return { wrapper, router }
   }
 
-  it('shows the new object when only the id of the route changes', async () => {
-    const { wrapper, router } = await mountWithRouter()
+  it.each(SECTIONS)('shows the new object when only the id changes (%s)', async (section) => {
+    const { wrapper, router } = await mountWithRouter(`/${section}/a`)
     expect(wrapper.find('.detail').text()).toBe('object a')
 
-    await router.push('/policies/b')
+    await router.push(`/${section}/b`)
+    await flushPromises()
+    expect(wrapper.find('.detail').text()).toBe('object b')
+  })
+
+  it.each(SECTIONS)('shows the new object when a link from a tab opens another one (%s)', async (section) => {
+    const { wrapper, router } = await mountWithRouter(`/${section}/a?tab=activity`)
+    await router.push(`/${section}/b?tab=activity`)
     await flushPromises()
     expect(wrapper.find('.detail').text()).toBe('object b')
   })
