@@ -286,13 +286,13 @@ useLiveRefresh('snapshots', fetchSnapshots)
         </Alert>
 
         <!-- Filter bar -->
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
             <AsyncCombobox
                 endpoint="/api/v1/policies"
                 :model-value="policyFilter"
                 :placeholder="t('snapshots.allPolicies')"
                 allow-clear
-                class="w-44"
+                class="w-full sm:w-44"
                 @update:model-value="policyFilter = $event"
             />
             <AsyncCombobox
@@ -300,7 +300,7 @@ useLiveRefresh('snapshots', fetchSnapshots)
                 :model-value="destinationFilter"
                 :placeholder="t('snapshots.allDestinations')"
                 allow-clear
-                class="w-48"
+                class="w-full sm:w-48"
                 @update:model-value="destinationFilter = $event"
             />
             <span v-if="!loading" class="text-sm text-muted-foreground">

@@ -3,15 +3,6 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { VisXYContainer, VisArea, VisAxis } from '@unovis/vue'
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
     AlertDialog,
@@ -57,6 +48,9 @@ import { formatRelative } from '@/lib/format'
 import { useNow } from '@/composables/useNow'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import { Skeleton } from '@/components/ui/skeleton'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 import type { PageAction } from '@/components/shared/pageActions'
 import { usePageTitle } from '@/composables/usePageTitle'
 
@@ -97,6 +91,14 @@ const mergedAgent = computed(() => {
 interface JobListResponse { items: Job[]; total: number }
 
 const jobs = ref<Job[]>([])
+
+// On a phone: policy and status on top, then start and end.
+const jobColumns = computed<ListColumn[]>(() => [
+    { key: 'policy', label: t('agentDetail.colPolicy'), mobile: 'title', class: 'font-medium' },
+    { key: 'status', label: t('agentDetail.colStatus'), mobile: 'status' },
+    { key: 'started', label: t('agentDetail.colStarted'), mobileLabel: true, class: 'text-sm text-muted-foreground' },
+    { key: 'finished', label: t('agentDetail.colFinished'), mobileLabel: true, class: 'text-sm text-muted-foreground' },
+])
 const jobsLoading = ref(true)
 
 // ---------------------------------------------------------------------------
@@ -427,70 +429,34 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
         <!-- Recent jobs -->
         <div class="flex flex-col gap-3">
             <p class="text-sm font-medium">{{ t('agentDetail.recentJobs') }}</p>
-            <div class="border rounded-md overflow-x-auto">
-                <Table>
-                    <TableHeader>
-                        <TableRow>
-                            <TableHead>{{ t('agentDetail.colPolicy') }}</TableHead>
-                            <TableHead>{{ t('agentDetail.colStatus') }}</TableHead>
-                            <TableHead>{{ t('agentDetail.colStarted') }}</TableHead>
-                            <TableHead>{{ t('agentDetail.colFinished') }}</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        <!-- Loading -->
-                        <template v-if="jobsLoading">
-                            <TableRow v-for="n in 5" :key="n">
-                                <TableCell v-for="col in 4" :key="col">
-                                    <Skeleton class="w-full h-4" />
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Empty -->
-                        <template v-else-if="jobs.length === 0">
-                            <TableRow>
-                                <TableCell colspan="4">
-                                    <div class="flex flex-col items-center justify-center gap-3 py-10 text-center">
-                                        <div class="p-4 rounded-full bg-muted">
-                                            <ClipboardList class="w-10 h-10 text-muted-foreground" />
-                                        </div>
-                                        <div>
-                                            <p class="font-medium">{{ t('agentDetail.noJobs') }}</p>
-                                            <p class="mt-1 text-sm text-muted-foreground">
-                                                {{ t('agentDetail.noJobsDetail') }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Rows -->
-                        <template v-else>
-                            <TableRow v-for="job in jobs" :key="job.id"
-                                class="cursor-pointer hover:bg-muted/50"
-                                tabindex="0"
-                                role="link"
-                                :aria-label="t('agentDetail.viewJob', { name: (job as any).policy_name || job.policy_id })"
-                                @click="router.push(`/jobs/${job.id}`)"
-                                @keyup.enter="router.push(`/jobs/${job.id}`)">
-                                <TableCell class="font-medium">
-                                    {{ (job as any).policy_name || job.policy_id }}
-                                </TableCell>
-                                <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    <TimeAgo :value="(job as any).started_at" />
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    <TimeAgo :value="(job as any).finished_at ?? (job as any).ended_at" />
-                                </TableCell>
-                            </TableRow>
-                        </template>
-                    </TableBody>
-                </Table>
+            <div class="border rounded-md">
+                <ResponsiveList :items="jobs" :columns="jobColumns" :loading="jobsLoading" flush
+                    :label="t('agentDetail.recentJobs')" :to="(job) => `/jobs/${job.id}`"
+                    :row-label="(job) => t('agentDetail.viewJob', { name: (job as any).policy_name || job.policy_id })">
+                    <template #policy="{ item: job }">{{ (job as any).policy_name || job.policy_id }}</template>
+                    <template #status="{ item: job }">
+                        <StatusBadge v-bind="jobBadge(job.status)" />
+                    </template>
+                    <template #started="{ item: job }">
+                        <TimeAgo :value="(job as any).started_at" />
+                    </template>
+                    <template #finished="{ item: job }">
+                        <TimeAgo :value="(job as any).finished_at ?? (job as any).ended_at" />
+                    </template>
+                    <template #empty>
+                        <div class="flex flex-col items-center justify-center gap-3 py-10 text-center">
+                            <div class="p-4 rounded-full bg-muted">
+                                <ClipboardList class="w-10 h-10 text-muted-foreground" />
+                            </div>
+                            <div>
+                                <p class="font-medium">{{ t('agentDetail.noJobs') }}</p>
+                                <p class="mt-1 text-sm text-muted-foreground">
+                                    {{ t('agentDetail.noJobsDetail') }}
+                                </p>
+                            </div>
+                        </div>
+                    </template>
+                </ResponsiveList>
                 <div class="flex justify-end px-4 py-2 border-t">
                     <RouterLink
                         :to="{ name: 'jobs', query: { agent_id: agentId } }"

@@ -203,9 +203,10 @@ useLiveRefresh('jobs', fetchJobs)
 
         <ResponsiveList :items="jobs" :columns="columns" :loading="loading" :label="t('jobs.title')"
             :to="(job) => `/jobs/${job.id}`" :row-label="(job) => t('jobs.viewJob', { name: job.policy_name })">
-            <template #policy="{ item: job }">{{ job.policy_name }}</template>
-            <template #type="{ item: job }">
-                <Badge variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
+            <!-- A maintenance job has no policy: its card is titled by its type -->
+            <template #policy="{ item: job, card }">{{ job.policy_name || (card ? jobTypeLabel(job.type) : '') }}</template>
+            <template #type="{ item: job, card }">
+                <Badge v-if="!card || job.policy_name" variant="outline">{{ jobTypeLabel(job.type) }}</Badge>
             </template>
             <template #agent="{ item: job }">{{ job.agent_name }}</template>
             <template #status="{ item: job }">

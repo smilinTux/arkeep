@@ -34,6 +34,11 @@ describe('TimeAgo', () => {
     expect(w.get('time').attributes('title')).toBe('3h ago')
   })
 
+  it('keeps a short relative time on one line but lets a full date wrap in a narrow card', () => {
+    expect(render({ value: '2026-12-03T09:00:00Z' }).get('time').classes()).toContain('whitespace-nowrap')
+    expect(render({ value: '2026-12-03T09:00:00Z', mode: 'absolute' }).get('time').classes()).not.toContain('whitespace-nowrap')
+  })
+
   it('keeps counting on the shared clock', async () => {
     const w = render({ value: '2026-12-03T11:59:30Z' })
     expect(w.text()).toBe('30s ago')

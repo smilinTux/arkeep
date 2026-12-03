@@ -1,18 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
 import { VisXYContainer, VisGroupedBar, VisAxis, VisArea } from '@unovis/vue'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Server, ShieldCheck, BriefcaseBusiness, Camera, AlertCircle, CheckCircle, XCircle } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
@@ -34,6 +24,9 @@ import { formatBytes, formatElapsed, formatShortDate } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import { Skeleton } from '@/components/ui/skeleton'
+import ResponsiveList from '@/components/shared/ResponsiveList.vue'
+import type { ListColumn } from '@/components/shared/listColumns'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -72,12 +65,21 @@ interface DashboardData {
 // State
 // ---------------------------------------------------------------------------
 
-const router = useRouter()
 const { t } = useI18n()
 const loading = ref(true)
 const error = ref<string | null>(null)
 const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
+
+// On a phone: policy and status on top, then type, agent, start and duration.
+const recentJobColumns = computed<ListColumn[]>(() => [
+    { key: 'policy', label: t('dashboard.policy'), mobile: 'title', class: 'font-medium' },
+    { key: 'type', label: t('dashboard.type') },
+    { key: 'agent', label: t('dashboard.agent'), class: 'text-muted-foreground' },
+    { key: 'status', label: t('dashboard.status'), mobile: 'status' },
+    { key: 'started', label: t('dashboard.started'), class: 'text-sm text-muted-foreground' },
+    { key: 'duration', label: t('dashboard.duration'), from: 'xl', class: 'text-sm text-muted-foreground font-mono' },
+])
 
 // ---------------------------------------------------------------------------
 // Chart configuration — colours come from the design-system CSS variables.
@@ -377,76 +379,39 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
             <CardHeader>
                 <CardTitle class="text-sm font-medium">{{ t('dashboard.recentJobs') }}</CardTitle>
             </CardHeader>
-            <CardContent class="p-0 overflow-x-auto">
-                <Table>
-                    <TableHeader>
-                        <TableRow>
-                            <TableHead>{{ t('dashboard.policy') }}</TableHead>
-                            <TableHead>{{ t('dashboard.type') }}</TableHead>
-                            <TableHead>{{ t('dashboard.agent') }}</TableHead>
-                            <TableHead>{{ t('dashboard.status') }}</TableHead>
-                            <TableHead>{{ t('dashboard.started') }}</TableHead>
-                            <TableHead>{{ t('dashboard.duration') }}</TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-
-                        <!-- Loading skeletons -->
-                        <template v-if="loading">
-                            <TableRow v-for="n in 5" :key="n">
-                                <TableCell v-for="col in 6" :key="col">
-                                    <Skeleton class="w-full h-4" />
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Empty state -->
-                        <template v-else-if="recentJobs.length === 0">
-                            <TableRow>
-                                <TableCell colspan="6">
-                                    <div class="flex flex-col items-center justify-center gap-3 py-7 text-center">
-                                        <div class="p-4 rounded-full bg-muted">
-                                            <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
-                                        </div>
-                                        <div>
-                                            <p class="font-medium">{{ t('dashboard.noJobs') }}</p>
-                                            <p class="mt-1 text-sm text-muted-foreground">
-                                                {{ t('dashboard.noJobsDetail') }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                        <!-- Data rows -->
-                        <template v-else>
-                            <TableRow v-for="job in recentJobs" :key="job.id"
-                                class="cursor-pointer hover:bg-muted/50"
-                                tabindex="0"
-                                role="link"
-                                :aria-label="t('dashboard.viewJob', { name: job.policy_name })"
-                                @click="router.push(`/jobs/${job.id}`)"
-                                @keyup.enter="router.push(`/jobs/${job.id}`)">
-                                <TableCell class="font-medium">{{ job.policy_name }}</TableCell>
-                                <TableCell>
-                                    <Badge variant="outline" class="capitalize">{{ jobTypeLabel(job.type) }}</Badge>
-                                </TableCell>
-                                <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
-                                <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground">
-                                    <TimeAgo :value="job.started_at" />
-                                </TableCell>
-                                <TableCell class="text-sm text-muted-foreground font-mono">
-                                    {{ formatElapsed(job.started_at, job.ended_at) }}
-                                </TableCell>
-                            </TableRow>
-                        </template>
-
-                    </TableBody>
-                </Table>
+            <CardContent class="p-0">
+                <ResponsiveList :items="recentJobs" :columns="recentJobColumns" :loading="loading" flush
+                    :label="t('dashboard.recentJobs')" :to="(job) => `/jobs/${job.id}`"
+                    :row-label="(job) => t('dashboard.viewJob', { name: job.policy_name })">
+                    <!-- A maintenance job has no policy: its card is titled by its type -->
+                    <template #policy="{ item: job, card }">{{ job.policy_name || (card ? jobTypeLabel(job.type) : '') }}</template>
+                    <template #type="{ item: job, card }">
+                        <Badge v-if="!card || job.policy_name" variant="outline" class="capitalize">{{ jobTypeLabel(job.type) }}</Badge>
+                    </template>
+                    <template #agent="{ item: job }">{{ job.agent_name }}</template>
+                    <template #status="{ item: job }">
+                        <StatusBadge v-bind="jobBadge(job.status)" />
+                    </template>
+                    <template #started="{ item: job }">
+                        <TimeAgo :value="job.started_at" />
+                    </template>
+                    <template #duration="{ item: job }">
+                        {{ formatElapsed(job.started_at, job.ended_at) }}
+                    </template>
+                    <template #empty>
+                        <div class="flex flex-col items-center justify-center gap-3 py-7 text-center">
+                            <div class="p-4 rounded-full bg-muted">
+                                <BriefcaseBusiness class="w-10 h-10 text-muted-foreground" />
+                            </div>
+                            <div>
+                                <p class="font-medium">{{ t('dashboard.noJobs') }}</p>
+                                <p class="mt-1 text-sm text-muted-foreground">
+                                    {{ t('dashboard.noJobsDetail') }}
+                                </p>
+                            </div>
+                        </div>
+                    </template>
+                </ResponsiveList>
             </CardContent>
         </Card>
 

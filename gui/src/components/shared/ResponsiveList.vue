@@ -50,6 +50,8 @@ const props = withDefaults(defineProps<{
     sort?: ListSort
     /** Accessible name of the list. */
     label?: string
+    /** No border of its own, for a list inside a card or a bordered box. */
+    flush?: boolean
 }>(), {
     loading: false,
     skeletonRows: 5,
@@ -60,6 +62,7 @@ const props = withDefaults(defineProps<{
     expanded: undefined,
     sort: undefined,
     label: undefined,
+    flush: false,
 })
 
 const slots = defineSlots<{
@@ -137,7 +140,7 @@ const sortValue = computed({
             </NativeSelect>
         </label>
 
-        <div class="rounded-md border">
+        <div :class="{ 'rounded-md border': !flush }">
             <ul v-if="loading" class="divide-y" :aria-label="label" aria-busy="true">
                 <li v-for="n in skeletonRows" :key="n" class="flex flex-col gap-2 px-4 py-3">
                     <Skeleton class="h-4 w-2/3" />
@@ -178,7 +181,7 @@ const sortValue = computed({
                         <div v-if="metaColumns.length"
                             class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted-foreground [&_a]:relative [&_a]:z-10 [&_button]:relative [&_button]:z-10">
                             <div v-for="c in metaColumns" :key="c.key" :data-column="c.key"
-                                class="flex min-w-0 items-center gap-1.5 not-first:before:content-['·']" :class="c.class">
+                                class="flex min-w-0 items-center gap-1.5 empty:hidden [:not(:empty)~&:not(:empty)]:before:content-['·']" :class="c.class">
                                 <!-- The trailing space keeps label and value apart for screen readers -->
                                 <span v-if="c.mobileLabel && c.label">{{ `${c.label} ` }}</span>
                                 <slot :name="c.key" :item="item" :card="true">{{ (item as Record<string, unknown>)[c.key] }}</slot>
@@ -198,7 +201,7 @@ const sortValue = computed({
 
     <!-- ── md and up: table ─────────────────────────────────────────────────── -->
     <!-- w-0 min-w-full: a table wider than the page scrolls inside it instead of widening it -->
-    <div v-else class="w-0 min-w-full overflow-x-auto rounded-md border" data-testid="list-table">
+    <div v-else class="w-0 min-w-full overflow-x-auto" :class="{ 'rounded-md border': !flush }" data-testid="list-table">
         <Table>
             <TableHeader>
                 <TableRow>
