@@ -3,17 +3,17 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
-import {
   Field,
   FieldError,
-  FieldGroup,
   FieldLabel,
 } from '@/components/ui/field'
 import CronHint from '@/components/shared/CronHint.vue'
+import FormAdvanced from '@/components/forms/FormAdvanced.vue'
+import FormErrorSummary from '@/components/forms/FormErrorSummary.vue'
+import FormSection from '@/components/forms/FormSection.vue'
+import FormSectionNav from '@/components/forms/FormSectionNav.vue'
+import { useFormSections } from '@/composables/useFormSections'
+import { fieldRoot, invalidSections, type FormSectionLink } from '@/lib/formSections'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -41,19 +41,24 @@ import { toTypedSchema } from '@vee-validate/zod'
 import {
   AlertCircle,
   AlertTriangle,
+  CalendarClock,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
   Eye,
   EyeOff,
+  FolderOpen,
+  HardDrive,
+  KeyRound,
   Loader2,
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
+  Tag,
   Trash2,
 } from '@lucide/vue'
 import { useField, useFieldArray, useForm } from 'vee-validate'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import * as z from 'zod'
@@ -555,7 +560,10 @@ function updateHookPostArg(idx: number, val: string) {
   hookPostArgs.value = arr
 }
 
-const hooksOpen = ref(false)
+// The advanced options section and the exclude patterns start folded away;
+// each says what is set inside while closed.
+const advancedOpen = ref(false)
+const excludesOpen = ref(false)
 
 // Exclude patterns
 const { value: excludePatternsText } = useField<string>('exclude_patterns_text')
@@ -629,7 +637,8 @@ watch(
     }
 
     selectedPreset.value = ''
-    hooksOpen.value = false
+    advancedOpen.value = false
+    excludesOpen.value = false
     showPassword.value = false
 
     // Reset the form immediately with whatever data is already available so
@@ -787,6 +796,103 @@ function populateForm(p: Policy, asClone = false) {
 }
 
 // ---------------------------------------------------------------------------
+// Sections
+// ---------------------------------------------------------------------------
+
+type PolicySection = 'basics' | 'sources' | 'schedule' | 'destinations' | 'security' | 'advanced'
+
+// The section each form field lives in, by its top-level name.
+const SECTION_OF: Record<string, PolicySection> = {
+  name: 'basics',
+  agent_id: 'basics',
+  enabled: 'basics',
+  sources: 'sources',
+  exclude_patterns_text: 'sources',
+  schedule: 'schedule',
+  ordered_destination_ids: 'destinations',
+  repo_password: 'security',
+  repo_password_confirm: 'security',
+  use_destination_password: 'security',
+  hook_pre: 'advanced',
+  hook_post: 'advanced',
+  resume_interrupted: 'advanced',
+  notify_on_success: 'advanced',
+  notify_on_failure: 'advanced',
+  healthcheck_url: 'advanced',
+}
+
+function sectionOf(field: string): PolicySection | undefined {
+  return SECTION_OF[fieldRoot(field)]
+}
+
+function sectionId(section: PolicySection): string {
+  return `policy-section-${section}`
+}
+
+// The repository password is set once, on create.
+const sectionOrder = computed<PolicySection[]>(() => isEdit.value
+  ? ['basics', 'sources', 'schedule', 'destinations', 'advanced']
+  : ['basics', 'sources', 'schedule', 'destinations', 'security', 'advanced'])
+
+const SECTION_LABEL: Record<PolicySection, string> = {
+  basics: 'policyForm.basics',
+  sources: 'policySheet.sources',
+  schedule: 'policySheet.schedule',
+  destinations: 'policySheet.destinations',
+  security: 'policyForm.password',
+  advanced: 'policyForm.advancedShort',
+}
+
+// Errors are shown once the form has been submitted, like the fields' own.
+const invalid = computed<PolicySection[]>(() => submitCount.value === 0
+  ? []
+  : invalidSections(errors.value as Record<string, string | undefined>, sectionOf, sectionOrder.value) as PolicySection[])
+
+function isInvalid(section: PolicySection): boolean {
+  return invalid.value.includes(section)
+}
+
+const sectionLinks = computed<FormSectionLink[]>(() => sectionOrder.value.map((s) => ({
+  id: sectionId(s),
+  label: t(SECTION_LABEL[s]),
+  invalid: isInvalid(s),
+})))
+const invalidLinks = computed(() => sectionLinks.value.filter((l) => l.invalid))
+
+const formBody = ref<HTMLElement | null>(null)
+const { active, onScroll, jumpTo } = useFormSections(formBody)
+const activeSection = computed(() => active.value || sectionId('basics'))
+
+// onInvalidSubmit takes the user to the first section with an error, once
+// the advanced section has had a chance to open for its own.
+function onInvalidSubmit({ errors: failed }: { errors: Partial<Record<string, string>> }) {
+  const first = invalidSections(failed, sectionOf, sectionOrder.value)[0] as PolicySection | undefined
+  if (first) nextTick(() => jumpTo(sectionId(first), { focus: true }))
+}
+
+// What the closed advanced section holds besides the defaults.
+const advancedSummary = computed(() => {
+  const set: string[] = []
+  if (hookPreEnabled.value) set.push(t('policyForm.summaryPreHook'))
+  if (hookPostEnabled.value) set.push(t('policyForm.summaryPostHook'))
+  if (resumeInterrupted.value === false) set.push(t('policyForm.summaryNoResume'))
+  if ((notifyOnSuccess.value ?? 'inherit') !== 'inherit' || (notifyOnFailure.value ?? 'inherit') !== 'inherit') {
+    set.push(t('policyForm.summaryNotifications'))
+  }
+  if (healthcheckURL.value?.trim()) set.push(t('policyForm.summaryHealthcheck'))
+  return set.length ? set.join(', ') : t('policyForm.summaryDefaults')
+})
+
+const excludeCount = computed(() => (excludePatternsText.value ?? '')
+  .split('\n')
+  .map((l) => l.trim())
+  .filter((l) => l.length > 0 && !l.startsWith('#')).length)
+
+const excludeSummary = computed(() => excludeCount.value === 0
+  ? t('policyForm.excludeNone')
+  : t('policyForm.excludeCount', excludeCount.value, { named: { n: excludeCount.value } }))
+
+// ---------------------------------------------------------------------------
 // Submit
 // ---------------------------------------------------------------------------
 
@@ -889,7 +995,7 @@ const onSubmit = handleSubmit(async (values) => {
   } finally {
     submitting.value = false
   }
-})
+}, onInvalidSubmit)
 
 function onOpenChange(value: boolean) {
   if (!value) {
@@ -901,671 +1007,637 @@ function onOpenChange(value: boolean) {
 
 <template>
   <Sheet :open="props.open" @update:open="onOpenChange">
-    <SheetContent class="sm:max-w-2xl overflow-y-auto">
-      <SheetHeader>
+    <SheetContent class="w-full gap-0 sm:max-w-2xl">
+      <SheetHeader class="border-b pr-12">
         <SheetTitle>{{ isEdit ? t('policySheet.editTitle') : isClone ? t('policySheet.cloneTitle') : t('policySheet.newTitle') }}</SheetTitle>
         <SheetDescription>
           {{ isEdit ? t('policySheet.editDescription') : isClone ? t('policySheet.cloneDescription') : t('policySheet.newDescription') }}
         </SheetDescription>
       </SheetHeader>
 
-      <form class="py-6 px-4" novalidate @submit.prevent="onSubmit">
-        <FieldGroup>
+      <form class="flex min-h-0 flex-1 flex-col" novalidate @submit.prevent="onSubmit">
+        <FormSectionNav :sections="sectionLinks" :active="activeSection" @select="jumpTo" />
 
-          <!-- Error banner -->
-          <Transition enter-active-class="transition-all duration-200" enter-from-class="-translate-y-1 opacity-0"
-            leave-active-class="transition-all duration-150" leave-to-class="-translate-y-1 opacity-0">
-            <Alert v-if="submitError" variant="destructive">
-              <AlertCircle class="size-4" />
-              <AlertDescription>{{ submitError }}</AlertDescription>
-            </Alert>
-          </Transition>
+        <div ref="formBody" class="min-h-0 flex-1 overflow-y-auto bg-muted/40 dark:bg-background" @scroll.passive="onScroll">
+          <div class="flex flex-col gap-4 px-4 py-5 sm:px-6">
 
-          <!-- ══════════════════════════════════════════════════
-                         1. GENERAL
-                    ══════════════════════════════════════════════════ -->
+              <!-- Error banner -->
+              <Transition enter-active-class="transition-all duration-200" enter-from-class="-translate-y-1 opacity-0"
+                leave-active-class="transition-all duration-150" leave-to-class="-translate-y-1 opacity-0">
+                <Alert v-if="submitError" variant="destructive">
+                  <AlertCircle class="size-4" />
+                  <AlertDescription>{{ submitError }}</AlertDescription>
+                </Alert>
+              </Transition>
 
-          <!-- Name -->
-          <Field>
-            <FieldLabel for="policy-name">{{ t('policySheet.name') }}</FieldLabel>
-            <Input id="policy-name" v-model="nameValue" :placeholder="t('policySheet.namePlaceholder')"
-              autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
-              :class="nameError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-            <FieldError v-if="nameError">{{ nameError }}</FieldError>
-          </Field>
+            <FormErrorSummary :sections="invalidLinks" @select="(id) => jumpTo(id, { focus: true })" />
 
-          <!-- Agent -->
-          <Field>
-            <FieldLabel for="agent">{{ t('policySheet.agent') }}</FieldLabel>
-            <AsyncCombobox
-              endpoint="/api/v1/agents"
-              :model-value="agentValue ?? ''"
-              :initial-label="props.policy?.agent_name ?? props.cloneFrom?.agent_name"
-              :placeholder="t('policySheet.selectAgent')"
-              :class="agentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
-              @update:model-value="agentValue = $event"
-              @update:item="onAgentSelected"
-            />
-            <FieldError v-if="agentError">{{ agentError }}</FieldError>
-          </Field>
+            <!-- 1. Basics -->
+            <FormSection :id="sectionId('basics')" :title="t('policyForm.basics')" :description="t('policyForm.basicsHelp')"
+              :icon="Tag" :invalid="isInvalid('basics')">
+              <!-- Name -->
+              <Field>
+                <FieldLabel for="policy-name">{{ t('policySheet.name') }}</FieldLabel>
+                <Input id="policy-name" v-model="nameValue" :placeholder="t('policySheet.namePlaceholder')"
+                  autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
+                  :class="nameError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                <FieldError v-if="nameError">{{ nameError }}</FieldError>
+              </Field>
 
-          <Separator />
+              <!-- Agent -->
+              <Field>
+                <FieldLabel for="agent">{{ t('policySheet.agent') }}</FieldLabel>
+                <AsyncCombobox
+                  endpoint="/api/v1/agents"
+                  :model-value="agentValue ?? ''"
+                  :initial-label="props.policy?.agent_name ?? props.cloneFrom?.agent_name"
+                  :placeholder="t('policySheet.selectAgent')"
+                  :class="agentError ? '[&_button]:border-destructive [&_button]:focus-visible:ring-destructive/30' : ''"
+                  @update:model-value="agentValue = $event"
+                  @update:item="onAgentSelected"
+                />
+                <FieldError v-if="agentError">{{ agentError }}</FieldError>
+              </Field>
 
-          <!-- ══════════════════════════════════════════════════
-                         2. SOURCES
-                    ══════════════════════════════════════════════════ -->
-          <div class="flex items-center justify-between">
-            <p class="text-sm font-medium">{{ t('policySheet.sources') }}</p>
-            <Button type="button" variant="outline" size="sm" @click="addSource">
-              <Plus class="w-3.5 h-3.5" />
-              {{ t('policySheet.addSource') }}
-            </Button>
-          </div>
-
-          <div v-if="sourceFields.length === 0"
-            class="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            {{ t('policySheet.noSources') }}
-          </div>
-          <FieldError v-if="errors.sources">{{ errors.sources }}</FieldError>
-
-          <div v-for="(field, idx) in sourceFields" :key="field.key" class="flex flex-col gap-3 rounded-md border p-3">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-medium text-muted-foreground">{{ t('policySheet.sourceNumber', { n: idx + 1 }) }}</span>
-              <Button type="button" variant="ghost" size="icon"
-                class="w-6 h-6 text-muted-foreground hover:text-destructive" @click="removeSourceRow(idx)">
-                <Trash2 class="w-3.5 h-3.5" />
-              </Button>
-            </div>
-
-            <!-- Type — full width -->
-            <div class="flex flex-col gap-1.5">
-              <Label :for="`source-type-${idx}`" class="text-sm">{{ t('policySheet.type') }}</Label>
-              <Select :model-value="(field.value as any).type as string"
-                @update:model-value="(v) => { (field.value as any).type = v as SourceTypeValue; onSourceTypeChange(idx, v as string) }">
-                <SelectTrigger :id="`source-type-${idx}`" class="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="directory">{{ t('policySheet.directory') }}</SelectItem>
-                  <SelectItem value="docker-volume"
-                    :disabled="selectedAgent !== null && !selectedAgent.docker_available">
-                    {{ t('policySheet.dockerVolume') }}
-                    <span v-if="selectedAgent && !selectedAgent.docker_available"
-                      class="text-xs text-muted-foreground ml-1">{{ t('policySheet.unavailable') }}</span>
-                  </SelectItem>
-                  <SelectItem value="command" :disabled="!authStore.isAdmin">
-                    {{ t('policySheet.commandStdin') }}
-                    <span v-if="!authStore.isAdmin" class="text-xs text-muted-foreground ml-1">{{ t('policySheet.adminsOnly') }}</span>
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <!-- Admin-only warning for command sources -->
-            <Alert v-if="!authStore.isAdmin && (field.value as any).type === 'command'"
-              variant="warning">
-              <AlertCircle class="h-4 w-4" />
-              <AlertDescription class="text-xs">
-                {{ t('policySheet.commandSourceWarning') }}
-              </AlertDescription>
-            </Alert>
-
-            <!-- Label — full width -->
-            <div class="flex flex-col gap-1.5">
-              <Label :for="`source-label-${idx}`" class="text-sm">
-                {{ (field.value as any).type === 'command' ? t('policySheet.name') : t('policySheet.label') }}
-                <span v-if="(field.value as any).type !== 'command'" class="text-muted-foreground font-normal">{{ t('policySheet.optional') }}</span>
-              </Label>
-              <Input :id="`source-label-${idx}`" :model-value="(field.value as any).label as string" class="w-full"
-                :disabled="!authStore.isAdmin && (field.value as any).type === 'command'"
-                :placeholder="(field.value as any).type === 'command' ? t('policySheet.sourceNamePlaceholder') : t('policySheet.labelPlaceholder')"
-                :class="sourceError(idx, 'label') ? 'border-destructive focus-visible:ring-destructive/30' : ''"
-                @update:model-value="(field.value as any).label = $event" />
-              <FieldError v-if="sourceError(idx, 'label')">{{ sourceError(idx, 'label') }}</FieldError>
-            </div>
-
-            <!-- Path / Volumes / Command — full width -->
-            <div class="flex flex-col gap-1.5">
-              <div class="flex items-center justify-between">
-                <Label class="text-sm">
-                  {{ (field.value as any).type === 'docker-volume' ? t('policySheet.volumes')
-                    : (field.value as any).type === 'command' ? t('policySheet.command') : t('policySheet.path') }}
-                </Label>
-                <button v-if="(field.value as any).type === 'docker-volume' && agentValue" type="button"
-                  class="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
-                  :disabled="volumesLoading" @click="fetchVolumes">
-                  <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': volumesLoading }" />
-                  {{ t('policySheet.refresh') }}
-                </button>
-              </div>
-
-              <!-- docker-volume -->
-              <template v-if="(field.value as any).type === 'docker-volume'">
-
-                <!-- Multi-select checklist: shown whenever there are volumes to display
-                     (discovered volumes, ghost volumes saved in policy, or both).
-                     Ghost volumes are volumes saved in the policy that Docker no longer
-                     reports — they can still be deselected and removed from the policy. -->
-                <template v-if="!volumesLoading && (agentVolumes.length > 0 || getSelectedVolumes(String(idx)).size > 0)">
-                  <div class="flex flex-col gap-1 rounded-md border p-2">
-                    <label v-for="vol in displayVolumes(String(idx))" :key="vol.name"
-                      class="flex items-center gap-2.5 rounded px-2 py-1.5 cursor-pointer hover:bg-muted/50 transition-colors">
-                      <div class="w-4 h-4 rounded border shrink-0 flex items-center justify-center transition-colors"
-                        :class="getSelectedVolumes(String(idx)).has(vol.name)
-                          ? 'bg-primary border-primary'
-                          : 'border-muted-foreground/40'">
-                        <svg v-if="getSelectedVolumes(String(idx)).has(vol.name)"
-                          class="w-2.5 h-2.5 text-primary-foreground" viewBox="0 0 10 10" fill="none">
-                          <path d="M1.5 5l2.5 2.5 4.5-4.5" stroke="currentColor" stroke-width="1.5"
-                            stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
-                      </div>
-                      <input type="checkbox" class="sr-only" :checked="getSelectedVolumes(String(idx)).has(vol.name)"
-                        @change="toggleVolume(String(idx), vol.name)" />
-                      <span class="font-mono text-sm truncate max-w-[60%]">{{ vol.name }}</span>
-                      <!-- Ghost volume: saved in policy but not found in Docker -->
-                      <span v-if="vol.notFound"
-                        class="text-xs text-status-warning ml-auto shrink-0 flex items-center gap-1">
-                        <AlertTriangle class="size-3" /> {{ t('policySheet.notFound') }}
-                      </span>
-                      <span v-else class="text-xs text-muted-foreground ml-auto shrink-0">{{ vol.driver }}</span>
-                    </label>
-                  </div>
-                  <!-- Error notice shown alongside the list (e.g. refresh failed but saved volumes still visible) -->
-                  <p v-if="volumesError" class="text-xs text-destructive">
-                    {{ volumesError }}.
-                    <button type="button" class="underline hover:no-underline" @click="fetchVolumes">{{ t('policySheet.retry') }}</button>
-                  </p>
-                  <p v-if="getSelectedVolumes(String(idx)).size === 0" class="text-xs text-muted-foreground">
-                    {{ t('policySheet.selectAtLeastOneVolume') }}
-                  </p>
-                </template>
-
-                <!-- Loading / error / no agent state (shown only when list is empty) -->
-                <template v-else>
-                  <div v-if="volumesLoading" class="flex items-center gap-2 text-sm text-muted-foreground py-2">
-                    <Loader2 class="size-4 animate-spin" />
-                    {{ t('policySheet.loadingVolumes') }}
-                  </div>
-                  <template v-else>
-                    <p v-if="volumesError" class="text-xs text-destructive">
-                      {{ volumesError }}.
-                      <button type="button" class="underline hover:no-underline" @click="fetchVolumes">{{ t('policySheet.retry') }}</button>
-                      {{ t('policySheet.orEnterNames') }}
+              <!-- Enabled toggle: edit and clone modes (clone copies the original's state) -->
+              <template v-if="isEdit || isClone">
+                <Separator />
+                <div class="flex items-center justify-between">
+                  <div>
+                    <p class="text-sm font-medium">{{ t('policySheet.enabled') }}</p>
+                    <p class="text-muted-foreground text-xs">
+                      {{ t('policySheet.enabledHelp') }}
                     </p>
-                    <p v-else-if="!agentValue" class="text-xs text-muted-foreground">
-                      {{ t('policySheet.selectAgentFirst') }}
-                    </p>
-                    <!-- Manual fallback input (always shown when no list) -->
-                    <Input :id="`source-path-${idx}`" :model-value="(field.value as any).path as string"
-                      class="font-mono w-full" :placeholder="t('policySheet.volumePlaceholder')"
-                      @update:model-value="(field.value as any).path = $event" />
-                  </template>
-                </template>
-              </template>
-
-              <!-- command: shell command whose stdout is streamed into restic -->
-              <template v-else-if="(field.value as any).type === 'command'">
-                <Input :id="`source-path-${idx}`" :model-value="(field.value as any).path as string"
-                  class="font-mono w-full" :placeholder="t('policySheet.commandPlaceholder')"
-                  :disabled="!authStore.isAdmin"
-                  :class="sourceError(idx, 'path') ? 'border-destructive focus-visible:ring-destructive/30' : ''"
-                  @update:model-value="(field.value as any).path = $event" />
-                <p class="text-xs text-muted-foreground">
-                  {{ t('policySheet.commandHelp') }}
-                </p>
-              </template>
-
-              <!-- directory: plain path input -->
-              <template v-else>
-                <Input :id="`source-path-${idx}`" :model-value="(field.value as any).path as string"
-                  class="font-mono w-full" :placeholder="t('policySheet.pathPlaceholder')"
-                  :class="sourceError(idx, 'path') ? 'border-destructive focus-visible:ring-destructive/30' : ''"
-                  @update:model-value="(field.value as any).path = $event" />
-              </template>
-              <FieldError v-if="sourceError(idx, 'path')">{{ sourceError(idx, 'path') }}</FieldError>
-            </div>
-          </div>
-
-          <Separator />
-
-          <!-- ══════════════════════════════════════════════════
-                         3. SCHEDULE
-                    ══════════════════════════════════════════════════ -->
-          <p class="text-sm font-medium">{{ t('policySheet.schedule') }}</p>
-
-          <!-- Preset buttons -->
-          <div class="flex flex-wrap gap-1.5">
-            <button v-for="preset in SCHEDULE_PRESETS" :key="preset.value" type="button"
-              class="rounded-full border px-2.5 py-0.5 text-xs transition-colors" :class="selectedPreset === preset.value
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-border hover:border-primary/50 hover:bg-muted'" @click="applyPreset(preset.value)">
-              {{ preset.label }}
-            </button>
-          </div>
-
-          <Field>
-            <FieldLabel for="schedule">{{ t('policySheet.cronExpression') }}</FieldLabel>
-            <Input id="schedule" v-model="scheduleValue" class="font-mono" placeholder="0 2 * * *"
-              :class="scheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-            <FieldError v-if="scheduleError">{{ scheduleError }}</FieldError>
-            <CronHint v-else :expression="scheduleValue" />
-          </Field>
-
-          <Separator />
-
-          <!-- ══════════════════════════════════════════════════
-                         4. DESTINATIONS
-                    ══════════════════════════════════════════════════ -->
-          <p class="text-sm font-medium">{{ t('policySheet.destinations') }}</p>
-          <p class="text-muted-foreground text-xs -mt-3">
-            {{ t('policySheet.destinationsHelp') }}
-          </p>
-
-          <!-- Destination search -->
-          <div class="relative">
-            <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
-            <Input v-model="destSearch" class="pl-8 h-8 text-sm" :placeholder="t('policySheet.searchDestinations')"
-              autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" />
-          </div>
-
-          <div v-if="availableDestinations.length === 0 && !loadingData"
-            class="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            {{ destSearch ? t('policySheet.noMatchingDestinations') : t('policySheet.noAvailableDestinations') }}
-          </div>
-
-          <div v-else class="flex flex-col gap-1">
-            <div v-for="dest in availableDestinations" :key="dest.id"
-              class="flex items-center justify-between rounded-md border px-3 py-2 cursor-pointer transition-colors"
-              :class="isDestSelected(dest.id) ? 'border-primary/50 bg-primary/5' : 'hover:bg-muted/50'"
-              @click="toggleDest(dest.id)">
-              <div class="flex items-center gap-2.5">
-                <!-- Custom checkbox indicator -->
-                <div class="w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors"
-                  :class="isDestSelected(dest.id) ? 'bg-primary border-primary' : 'border-muted-foreground/40'">
-                  <svg v-if="isDestSelected(dest.id)" class="w-2.5 h-2.5 text-primary-foreground" viewBox="0 0 10 10"
-                    fill="none">
-                    <path d="M1.5 5l2.5 2.5 4.5-4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
-                      stroke-linejoin="round" />
-                  </svg>
+                  </div>
+                  <Switch :model-value="enabledValue ?? true" @update:model-value="enabledValue = $event" />
                 </div>
-                <div>
-                  <p class="text-sm font-medium leading-none">{{ dest.name }}</p>
-                  <p class="text-xs text-muted-foreground mt-0.5">{{ dest.type }}</p>
-                  <!-- Retention now lives on the destination (issue #130) —
-                       a destination used by other policies shares one
-                       retention configuration with them, informational only. -->
-                  <p v-if="dest.policy_count > 0" class="text-xs text-muted-foreground mt-0.5">
-                    {{ t('policySheet.alreadyUsedBy', dest.policy_count, { named: { n: dest.policy_count } }) }}
-                  </p>
-                </div>
-              </div>
-              <Badge v-if="isDestSelected(dest.id)" variant="outline" class="text-xs tabular-nums">
-                #{{ destPriority(dest.id) }}
-              </Badge>
-            </div>
-          </div>
-
-          <!-- Priority order list — shown only when ≥1 destination is selected -->
-          <div v-if="orderedDestIds && orderedDestIds.length > 0" class="flex flex-col gap-1">
-            <p class="text-xs font-medium text-muted-foreground">{{ t('policySheet.priorityOrder') }}</p>
-            <div v-for="(id, idx) in orderedDestIds" :key="id"
-              class="flex items-center gap-2 rounded-md bg-muted/50 px-3 py-1.5">
-              <span class="text-xs font-mono text-muted-foreground w-5 shrink-0">{{ idx + 1 }}.</span>
-              <span class="text-sm flex-1">{{ destByIdName(id) }}</span>
-              <div class="flex gap-0.5">
-                <Button type="button" variant="ghost" size="icon" class="w-6 h-6" :disabled="idx === 0"
-                  @click.stop="moveDestUp(idx)">
-                  <ChevronUp class="w-3.5 h-3.5" />
-                </Button>
-                <Button type="button" variant="ghost" size="icon" class="w-6 h-6"
-                  :disabled="idx === orderedDestIds.length - 1" @click.stop="moveDestDown(idx)">
-                  <ChevronDown class="w-3.5 h-3.5" />
-                </Button>
-              </div>
-            </div>
-          </div>
-          <FieldError v-if="orderedDestIdsError">{{ orderedDestIdsError }}</FieldError>
-
-          <Separator />
-
-          <!-- ══════════════════════════════════════════════════
-                         5. REPOSITORY PASSWORD (create only)
-                    ══════════════════════════════════════════════════ -->
-          <template v-if="!isEdit">
-            <p class="text-sm font-medium">{{ t('policySheet.repositoryPassword') }}</p>
-            <p class="text-muted-foreground text-xs -mt-3">
-              {{ t('policySheet.repositoryPasswordHelp') }}
-            </p>
-
-            <!-- Selected destination(s) already have a password on file (imported
-                 from a pre-existing repository) — offer to reuse it instead of
-                 asking the user to retype a secret the server already has. -->
-            <div v-if="canUseDestinationPassword" class="flex items-center justify-between gap-4">
-              <div>
-                <p class="text-sm font-medium">{{ t('policySheet.useExistingPassword') }}</p>
-                <p class="text-muted-foreground text-xs">
-                  {{ t('policySheet.useExistingPasswordHelp') }}
-                </p>
-              </div>
-              <Switch :model-value="useDestinationPasswordValue"
-                @update:model-value="useDestinationPasswordValue = $event" />
-            </div>
-
-            <template v-if="!useDestinationPasswordValue">
-            <Field>
-              <FieldLabel for="repo_password">{{ t('policySheet.password') }} <span class="text-destructive">*</span></FieldLabel>
-              <div class="relative">
-                <Input id="repo_password" v-model="repoPassValue" :type="showPassword ? 'text' : 'password'"
-                  autocomplete="new-password" :placeholder="t('policySheet.passwordPlaceholder')"
-                  :class="['pr-10', repoPassError ? 'border-destructive focus-visible:ring-destructive/30' : '']" />
-                <button type="button"
-                  class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                  @click="showPassword = !showPassword">
-                  <EyeOff v-if="showPassword" class="size-4" />
-                  <Eye v-else class="size-4" />
-                </button>
-              </div>
-              <FieldError v-if="repoPassError">{{ repoPassError }}</FieldError>
-            </Field>
-
-            <Field>
-              <FieldLabel for="repo_password_confirm">{{ t('policySheet.confirmPassword') }} <span class="text-destructive">*</span>
-              </FieldLabel>
-              <Input id="repo_password_confirm" v-model="repoPassConfirmValue"
-                :type="showPassword ? 'text' : 'password'" autocomplete="new-password" :placeholder="t('policySheet.repeatPassword')"
-                :class="repoPassConfirmError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-              <FieldError v-if="repoPassConfirmError">{{ repoPassConfirmError }}</FieldError>
-            </Field>
-            </template>
-
-            <!-- Live existing-repository check (manual password entry only) —
-                 catches a wrong password at create time instead of at the
-                 first scheduled backup. -->
-            <div v-if="!useDestinationPasswordValue && Object.keys(repoCheckByDest).length" class="flex flex-col gap-1">
-              <template v-for="destId in orderedDestIds" :key="destId">
-                <p v-if="repoCheckByDest[destId]" class="text-xs flex items-center gap-1.5" :class="{
-                  'text-muted-foreground': repoCheckByDest[destId].status === 'checking' || repoCheckByDest[destId].status === 'no_repo',
-                  'text-status-healthy': repoCheckByDest[destId].status === 'ok',
-                  'text-destructive': repoCheckByDest[destId].status === 'wrong_password',
-                  'text-status-warning': repoCheckByDest[destId].status === 'unknown',
-                }">
-                  <Loader2 v-if="repoCheckByDest[destId].status === 'checking'" class="size-3 animate-spin shrink-0" />
-                  <AlertCircle v-else-if="repoCheckByDest[destId].status === 'wrong_password'" class="size-3 shrink-0" />
-                  <AlertTriangle v-else-if="repoCheckByDest[destId].status === 'unknown'" class="size-3 shrink-0" />
-                  <span>{{ destByIdName(destId) }}: {{ repoCheckStatusLabel(destId) }}</span>
-                </p>
               </template>
-            </div>
+            </FormSection>
 
-            <Separator />
-          </template>
+            <!-- 2. Sources, with the exclude patterns folded away -->
+            <FormSection :id="sectionId('sources')" :title="t('policySheet.sources')" :description="t('policyForm.sourcesHelp')"
+              :icon="FolderOpen" :invalid="isInvalid('sources')">
+              <div v-if="sourceFields.length === 0"
+                class="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+                {{ t('policySheet.noSources') }}
+              </div>
+              <FieldError v-if="errors.sources">{{ errors.sources }}</FieldError>
 
-          <!-- ══════════════════════════════════════════════════
-                         6. HOOKS (collapsible)
-                    ══════════════════════════════════════════════════ -->
-          <Collapsible v-model:open="hooksOpen">
-            <CollapsibleTrigger as-child>
-              <button type="button"
-                class="flex w-full items-center justify-between text-sm font-medium hover:text-foreground/80 transition-colors">
-                <span>
-                  {{ t('policySheet.hooks') }}
-                  <span class="text-muted-foreground font-normal">{{ t('policySheet.hooksOptional') }}</span>
-                </span>
-                <ChevronRight class="w-4 h-4 text-muted-foreground transition-transform duration-200"
-                  :class="hooksOpen ? 'rotate-90' : ''" />
-              </button>
-            </CollapsibleTrigger>
+              <div v-for="(field, idx) in sourceFields" :key="field.key" class="flex flex-col gap-3 rounded-md border p-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-medium text-muted-foreground">{{ t('policySheet.sourceNumber', { n: idx + 1 }) }}</span>
+                  <Button type="button" variant="ghost" size="icon"
+                    class="w-6 h-6 text-muted-foreground hover:text-destructive" @click="removeSourceRow(idx)">
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </Button>
+                </div>
 
-            <CollapsibleContent>
-              <div class="flex flex-col gap-4 mt-4">
+                <!-- Type: full width -->
+                <div class="flex flex-col gap-1.5">
+                  <Label :for="`source-type-${idx}`" class="text-sm">{{ t('policySheet.type') }}</Label>
+                  <Select :model-value="(field.value as any).type as string"
+                    @update:model-value="(v) => { (field.value as any).type = v as SourceTypeValue; onSourceTypeChange(idx, v as string) }">
+                    <SelectTrigger :id="`source-type-${idx}`" class="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="directory">{{ t('policySheet.directory') }}</SelectItem>
+                      <SelectItem value="docker-volume"
+                        :disabled="selectedAgent !== null && !selectedAgent.docker_available">
+                        {{ t('policySheet.dockerVolume') }}
+                        <span v-if="selectedAgent && !selectedAgent.docker_available"
+                          class="text-xs text-muted-foreground ml-1">{{ t('policySheet.unavailable') }}</span>
+                      </SelectItem>
+                      <SelectItem value="command" :disabled="!authStore.isAdmin">
+                        {{ t('policySheet.commandStdin') }}
+                        <span v-if="!authStore.isAdmin" class="text-xs text-muted-foreground ml-1">{{ t('policySheet.adminsOnly') }}</span>
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
-                <!-- Admin-only warning -->
-                <Alert v-if="!authStore.isAdmin" variant="warning">
+                <!-- Admin-only warning for command sources -->
+                <Alert v-if="!authStore.isAdmin && (field.value as any).type === 'command'"
+                  variant="warning">
                   <AlertCircle class="h-4 w-4" />
                   <AlertDescription class="text-xs">
-                    {{ t('policySheet.hookWarning') }}
+                    {{ t('policySheet.commandSourceWarning') }}
                   </AlertDescription>
                 </Alert>
 
-                <!-- Pre-backup hook -->
-                <div class="rounded-md border p-3 flex flex-col gap-3">
-                  <div class="flex items-center justify-between">
-                    <p class="text-sm font-medium">{{ t('policySheet.preBackup') }}</p>
-                    <Switch :model-value="hookPreEnabled ?? false"
-                      :disabled="!authStore.isAdmin"
-                      @update:model-value="(v: boolean) => hookPreEnabled = v" />
-                  </div>
-                  <template v-if="hookPreEnabled">
-                    <div class="grid grid-cols-2 gap-3">
-                      <div class="flex flex-col gap-1.5">
-                        <Label for="hook-pre-name" class="text-sm">{{ t('policySheet.name') }}</Label>
-                        <Input id="hook-pre-name" v-model="hookPreName" :placeholder="t('policySheet.hookNameStop')" :disabled="!authStore.isAdmin" />
-                      </div>
-                      <div class="flex flex-col gap-1.5">
-                        <Label for="hook-pre-timeout" class="text-sm">{{ t('policySheet.timeout') }}</Label>
-                        <Input id="hook-pre-timeout" v-model="hookPreTimeout" type="number" min="0"
-                          :max="MAX_HOOK_TIMEOUT_SECS" :disabled="!authStore.isAdmin"
-                          :class="hookPreTimeoutError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                        <p class="text-xs text-muted-foreground">{{ t('policySheet.timeoutHelp') }}</p>
-                        <FieldError v-if="hookPreTimeoutError">{{ hookPreTimeoutError }}</FieldError>
-                      </div>
-                    </div>
-                    <div class="flex flex-col gap-1.5">
-                      <Label for="hook-pre-cmd" class="text-sm">{{ t('policySheet.command') }}</Label>
-                      <Input id="hook-pre-cmd" v-model="hookPreCommand" class="font-mono" :placeholder="t('policySheet.hookCommandPlaceholder')" :disabled="!authStore.isAdmin" />
-                    </div>
-                    <div class="flex flex-col gap-1.5">
-                      <div class="flex items-center justify-between">
-                        <Label class="text-sm">{{ t('policySheet.arguments') }}</Label>
-                        <Button type="button" variant="outline" size="sm" :disabled="!authStore.isAdmin"
-                          @click="addHookPreArg">
-                          <Plus class="w-3 h-3" />
-                          {{ t('policySheet.add') }}
-                        </Button>
-                      </div>
-                      <p v-if="!hookPreArgs || hookPreArgs.length === 0"
-                        class="text-xs text-muted-foreground">
-                        {{ t('policySheet.noArguments') }}
-                      </p>
-                      <div v-for="(arg, argIdx) in (hookPreArgs ?? [])" :key="argIdx"
-                        class="flex items-center gap-2">
-                        <Input :model-value="arg" class="font-mono flex-1"
-                          :placeholder="t('policySheet.argPlaceholder', { n: argIdx + 1 })" :disabled="!authStore.isAdmin"
-                          @update:model-value="updateHookPreArg(argIdx, String($event))" />
-                        <Button type="button" variant="ghost" size="icon"
-                          class="w-6 h-6 shrink-0 text-muted-foreground hover:text-destructive"
-                          :disabled="!authStore.isAdmin" @click="removeHookPreArg(argIdx)">
-                          <Trash2 class="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  </template>
+                <!-- Label: full width -->
+                <div class="flex flex-col gap-1.5">
+                  <Label :for="`source-label-${idx}`" class="text-sm">
+                    {{ (field.value as any).type === 'command' ? t('policySheet.name') : t('policySheet.label') }}
+                    <span v-if="(field.value as any).type !== 'command'" class="text-muted-foreground font-normal">{{ t('policySheet.optional') }}</span>
+                  </Label>
+                  <Input :id="`source-label-${idx}`" :model-value="(field.value as any).label as string" class="w-full"
+                    :disabled="!authStore.isAdmin && (field.value as any).type === 'command'"
+                    :placeholder="(field.value as any).type === 'command' ? t('policySheet.sourceNamePlaceholder') : t('policySheet.labelPlaceholder')"
+                    :class="sourceError(idx, 'label') ? 'border-destructive focus-visible:ring-destructive/30' : ''"
+                    @update:model-value="(field.value as any).label = $event" />
+                  <FieldError v-if="sourceError(idx, 'label')">{{ sourceError(idx, 'label') }}</FieldError>
                 </div>
 
-                <!-- Post-backup hook -->
-                <div class="rounded-md border p-3 flex flex-col gap-3">
+                <!-- Path / Volumes / Command: full width -->
+                <div class="flex flex-col gap-1.5">
                   <div class="flex items-center justify-between">
-                    <p class="text-sm font-medium">{{ t('policySheet.postBackup') }}</p>
-                    <Switch :model-value="hookPostEnabled ?? false"
-                      :disabled="!authStore.isAdmin"
-                      @update:model-value="(v: boolean) => hookPostEnabled = v" />
+                    <Label class="text-sm">
+                      {{ (field.value as any).type === 'docker-volume' ? t('policySheet.volumes')
+                        : (field.value as any).type === 'command' ? t('policySheet.command') : t('policySheet.path') }}
+                    </Label>
+                    <button v-if="(field.value as any).type === 'docker-volume' && agentValue" type="button"
+                      class="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                      :disabled="volumesLoading" @click="fetchVolumes">
+                      <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': volumesLoading }" />
+                      {{ t('policySheet.refresh') }}
+                    </button>
                   </div>
-                  <template v-if="hookPostEnabled">
-                    <div class="grid grid-cols-2 gap-3">
-                      <div class="flex flex-col gap-1.5">
-                        <Label for="hook-post-name" class="text-sm">{{ t('policySheet.name') }}</Label>
-                        <Input id="hook-post-name" v-model="hookPostName" :placeholder="t('policySheet.hookNameStart')" :disabled="!authStore.isAdmin" />
-                      </div>
-                      <div class="flex flex-col gap-1.5">
-                        <Label for="hook-post-timeout" class="text-sm">{{ t('policySheet.timeout') }}</Label>
-                        <Input id="hook-post-timeout" v-model="hookPostTimeout" type="number" min="0"
-                          :max="MAX_HOOK_TIMEOUT_SECS" :disabled="!authStore.isAdmin"
-                          :class="hookPostTimeoutError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-                        <p class="text-xs text-muted-foreground">{{ t('policySheet.timeoutHelp') }}</p>
-                        <FieldError v-if="hookPostTimeoutError">{{ hookPostTimeoutError }}</FieldError>
-                      </div>
-                    </div>
-                    <div class="flex flex-col gap-1.5">
-                      <Label for="hook-post-cmd" class="text-sm">{{ t('policySheet.command') }}</Label>
-                      <Input id="hook-post-cmd" v-model="hookPostCommand" class="font-mono" :placeholder="t('policySheet.hookCommandPlaceholder')" :disabled="!authStore.isAdmin" />
-                    </div>
-                    <div class="flex flex-col gap-1.5">
-                      <div class="flex items-center justify-between">
-                        <Label class="text-sm">{{ t('policySheet.arguments') }}</Label>
-                        <Button type="button" variant="outline" size="sm" :disabled="!authStore.isAdmin"
-                          @click="addHookPostArg">
-                          <Plus class="w-3 h-3" />
-                          {{ t('policySheet.add') }}
-                        </Button>
-                      </div>
-                      <p v-if="!hookPostArgs || hookPostArgs.length === 0"
-                        class="text-xs text-muted-foreground">
-                        {{ t('policySheet.noArguments') }}
-                      </p>
-                      <div v-for="(arg, argIdx) in (hookPostArgs ?? [])" :key="argIdx"
-                        class="flex items-center gap-2">
-                        <Input :model-value="arg" class="font-mono flex-1"
-                          :placeholder="t('policySheet.argPlaceholder', { n: argIdx + 1 })" :disabled="!authStore.isAdmin"
-                          @update:model-value="updateHookPostArg(argIdx, String($event))" />
-                        <Button type="button" variant="ghost" size="icon"
-                          class="w-6 h-6 shrink-0 text-muted-foreground hover:text-destructive"
-                          :disabled="!authStore.isAdmin" @click="removeHookPostArg(argIdx)">
-                          <Trash2 class="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
-                    </div>
-                  </template>
-                </div>
 
+                  <!-- docker-volume -->
+                  <template v-if="(field.value as any).type === 'docker-volume'">
+
+                    <!-- Multi-select checklist: shown whenever there are volumes to display
+                         (discovered volumes, ghost volumes saved in policy, or both).
+                         Ghost volumes are volumes saved in the policy that Docker no longer
+                         reports; they can still be deselected and removed from the policy. -->
+                    <template v-if="!volumesLoading && (agentVolumes.length > 0 || getSelectedVolumes(String(idx)).size > 0)">
+                      <div class="flex flex-col gap-1 rounded-md border p-2">
+                        <label v-for="vol in displayVolumes(String(idx))" :key="vol.name"
+                          class="flex items-center gap-2.5 rounded px-2 py-1.5 cursor-pointer hover:bg-muted/50 transition-colors">
+                          <div class="w-4 h-4 rounded border shrink-0 flex items-center justify-center transition-colors"
+                            :class="getSelectedVolumes(String(idx)).has(vol.name)
+                              ? 'bg-primary border-primary'
+                              : 'border-muted-foreground/40'">
+                            <svg v-if="getSelectedVolumes(String(idx)).has(vol.name)"
+                              class="w-2.5 h-2.5 text-primary-foreground" viewBox="0 0 10 10" fill="none">
+                              <path d="M1.5 5l2.5 2.5 4.5-4.5" stroke="currentColor" stroke-width="1.5"
+                                stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                          </div>
+                          <input type="checkbox" class="sr-only" :checked="getSelectedVolumes(String(idx)).has(vol.name)"
+                            @change="toggleVolume(String(idx), vol.name)" />
+                          <span class="font-mono text-sm truncate max-w-[60%]">{{ vol.name }}</span>
+                          <!-- Ghost volume: saved in policy but not found in Docker -->
+                          <span v-if="vol.notFound"
+                            class="text-xs text-status-warning ml-auto shrink-0 flex items-center gap-1">
+                            <AlertTriangle class="size-3" /> {{ t('policySheet.notFound') }}
+                          </span>
+                          <span v-else class="text-xs text-muted-foreground ml-auto shrink-0">{{ vol.driver }}</span>
+                        </label>
+                      </div>
+                      <!-- Error notice shown alongside the list (e.g. refresh failed but saved volumes still visible) -->
+                      <p v-if="volumesError" class="text-xs text-destructive">
+                        {{ volumesError }}.
+                        <button type="button" class="underline hover:no-underline" @click="fetchVolumes">{{ t('policySheet.retry') }}</button>
+                      </p>
+                      <p v-if="getSelectedVolumes(String(idx)).size === 0" class="text-xs text-muted-foreground">
+                        {{ t('policySheet.selectAtLeastOneVolume') }}
+                      </p>
+                    </template>
+
+                    <!-- Loading / error / no agent state (shown only when list is empty) -->
+                    <template v-else>
+                      <div v-if="volumesLoading" class="flex items-center gap-2 text-sm text-muted-foreground py-2">
+                        <Loader2 class="size-4 animate-spin" />
+                        {{ t('policySheet.loadingVolumes') }}
+                      </div>
+                      <template v-else>
+                        <p v-if="volumesError" class="text-xs text-destructive">
+                          {{ volumesError }}.
+                          <button type="button" class="underline hover:no-underline" @click="fetchVolumes">{{ t('policySheet.retry') }}</button>
+                          {{ t('policySheet.orEnterNames') }}
+                        </p>
+                        <p v-else-if="!agentValue" class="text-xs text-muted-foreground">
+                          {{ t('policySheet.selectAgentFirst') }}
+                        </p>
+                        <!-- Manual fallback input (always shown when no list) -->
+                        <Input :id="`source-path-${idx}`" :model-value="(field.value as any).path as string"
+                          class="font-mono w-full" :placeholder="t('policySheet.volumePlaceholder')"
+                          @update:model-value="(field.value as any).path = $event" />
+                      </template>
+                    </template>
+                  </template>
+
+                  <!-- command: shell command whose stdout is streamed into restic -->
+                  <template v-else-if="(field.value as any).type === 'command'">
+                    <Input :id="`source-path-${idx}`" :model-value="(field.value as any).path as string"
+                      class="font-mono w-full" :placeholder="t('policySheet.commandPlaceholder')"
+                      :disabled="!authStore.isAdmin"
+                      :class="sourceError(idx, 'path') ? 'border-destructive focus-visible:ring-destructive/30' : ''"
+                      @update:model-value="(field.value as any).path = $event" />
+                    <p class="text-xs text-muted-foreground">
+                      {{ t('policySheet.commandHelp') }}
+                    </p>
+                  </template>
+
+                  <!-- directory: plain path input -->
+                  <template v-else>
+                    <Input :id="`source-path-${idx}`" :model-value="(field.value as any).path as string"
+                      class="font-mono w-full" :placeholder="t('policySheet.pathPlaceholder')"
+                      :class="sourceError(idx, 'path') ? 'border-destructive focus-visible:ring-destructive/30' : ''"
+                      @update:model-value="(field.value as any).path = $event" />
+                  </template>
+                  <FieldError v-if="sourceError(idx, 'path')">{{ sourceError(idx, 'path') }}</FieldError>
+                </div>
               </div>
-            </CollapsibleContent>
-          </Collapsible>
 
-          <!-- Exclude Patterns -->
-          <Separator />
-          <div class="space-y-2">
-            <div>
-              <p class="text-sm font-medium">{{ t('policySheet.excludePatterns') }}</p>
-              <p class="text-muted-foreground text-xs">
-                {{ t('policySheet.excludeHelp') }}
-              </p>
-            </div>
-            <textarea
-              id="exclude-patterns"
-              v-model="excludePatternsText"
-              rows="4"
-              placeholder="*.log&#10;**/.cache&#10;/tmp"
-              class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 font-mono"
-            />
-          </div>
-
-          <!-- Resume interrupted backups -->
-          <Separator />
-          <div class="flex items-center justify-between gap-4">
-            <div>
-              <p class="text-sm font-medium">{{ t('policySheet.resumeInterrupted') }}</p>
-              <p class="text-muted-foreground text-xs">
-                {{ t('policySheet.resumeHelp') }}
-              </p>
-            </div>
-            <Switch :model-value="resumeInterrupted ?? true"
-              @update:model-value="resumeInterrupted = $event" />
-          </div>
-
-          <!-- Per-policy notification override -->
-          <Separator />
-          <div class="space-y-3">
-            <div>
-              <p class="text-sm font-medium">{{ t('policySheet.notifications') }}</p>
-              <p class="text-muted-foreground text-xs">
-                {{ t('policySheet.notificationsHelp') }}
-              </p>
-            </div>
-            <div class="flex items-center justify-between gap-4">
-              <p class="text-sm">{{ t('policySheet.onSuccess') }}</p>
-              <Select :model-value="notifyOnSuccess" @update:model-value="notifyOnSuccess = $event as NotifyOverride">
-                <SelectTrigger class="w-48">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="o in NOTIFY_OVERRIDE_OPTIONS" :key="o.value" :value="o.value">
-                    {{ t(o.labelKey) }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div class="flex items-center justify-between gap-4">
-              <p class="text-sm">{{ t('policySheet.onFailure') }}</p>
-              <Select :model-value="notifyOnFailure" @update:model-value="notifyOnFailure = $event as NotifyOverride">
-                <SelectTrigger class="w-48">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem v-for="o in NOTIFY_OVERRIDE_OPTIONS" :key="o.value" :value="o.value">
-                    {{ t(o.labelKey) }}
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <Separator />
-
-          <!-- Healthchecks.io -->
-          <Field>
-            <div>
-              <p class="text-sm font-medium">{{ t('policySheet.healthchecks') }}</p>
-              <p class="text-muted-foreground text-xs">
-                {{ t('policySheet.healthchecksHelp') }}
-              </p>
-            </div>
-            <div class="flex gap-2">
-              <Input id="policy-healthcheck-url" v-model="healthcheckURL" placeholder="https://hc-ping.com/your-uuid"
-                autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
-                :disabled="!authStore.isAdmin"
-                :class="healthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
-              <Button v-if="authStore.isAdmin" type="button" variant="outline"
-                :disabled="!healthcheckURL?.trim() || !!healthcheckURLError || hcTestState === 'sending'"
-                @click="sendTestPing">
-                <Loader2 v-if="hcTestState === 'sending'" class="size-4 animate-spin" />
-                {{ t('policySheet.sendTestPing') }}
+              <Button type="button" variant="outline" class="w-full border-dashed" @click="addSource">
+                <Plus class="size-4" />
+                {{ t('policySheet.addSource') }}
               </Button>
-            </div>
-            <FieldError v-if="healthcheckURLError">{{ healthcheckURLError }}</FieldError>
-            <p v-else-if="hcTestState === 'ok'" class="text-xs text-status-healthy">
-              {{ t('policySheet.testPingOk') }}
-            </p>
-            <FieldError v-else-if="hcTestState === 'error'">{{ hcTestError }}</FieldError>
-            <p v-if="!authStore.isAdmin" class="text-muted-foreground text-xs">
-              {{ t('policySheet.onlyAdminsUrl') }}
-            </p>
-          </Field>
 
-          <!-- Enabled toggle — edit and clone modes (clone copies the original's state) -->
-          <template v-if="isEdit || isClone">
-            <Separator />
-            <div class="flex items-center justify-between">
-              <div>
-                <p class="text-sm font-medium">{{ t('policySheet.enabled') }}</p>
-                <p class="text-muted-foreground text-xs">
-                  {{ t('policySheet.enabledHelp') }}
+              <FormAdvanced v-model:open="excludesOpen" :title="t('policySheet.excludePatterns')" :summary="excludeSummary">
+                <p class="text-muted-foreground -mt-2 text-xs">
+                  {{ t('policySheet.excludeHelp') }}
                 </p>
-              </div>
-              <Switch :model-value="enabledValue ?? true" @update:model-value="enabledValue = $event" />
-            </div>
-          </template>
+                    <textarea
+                      id="exclude-patterns"
+              :aria-label="t('policySheet.excludePatterns')"
+                      v-model="excludePatternsText"
+                      rows="4"
+                      placeholder="*.log&#10;**/.cache&#10;/tmp"
+                      class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:ring-ring flex w-full rounded-md border px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 font-mono"
+                    />
+              </FormAdvanced>
+            </FormSection>
 
-          <SheetFooter class="mt-2 px-0">
-            <Button type="button" variant="outline" :disabled="submitting" @click="onOpenChange(false)">
-              {{ t('policySheet.cancel') }}
-            </Button>
-            <Button type="submit" :disabled="submitting || loadingData">
-              <Loader2 v-if="submitting" class="size-4 animate-spin" />
-              {{ submitting ? t('policySheet.saving') : (isEdit ? t('policySheet.saveChanges') : t('policySheet.createPolicy')) }}
-            </Button>
-          </SheetFooter>
-        </FieldGroup>
+            <!-- 3. Schedule -->
+            <FormSection :id="sectionId('schedule')" :title="t('policySheet.schedule')" :description="t('policyForm.scheduleHelp')"
+              :icon="CalendarClock" :invalid="isInvalid('schedule')">
+              <!-- Preset buttons -->
+              <div class="flex flex-wrap gap-1.5">
+                <button v-for="preset in SCHEDULE_PRESETS" :key="preset.value" type="button"
+                  class="rounded-full border px-2.5 py-0.5 text-xs transition-colors" :class="selectedPreset === preset.value
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border hover:border-primary/50 hover:bg-muted'" @click="applyPreset(preset.value)">
+                  {{ preset.label }}
+                </button>
+              </div>
+
+              <Field>
+                <FieldLabel for="schedule">{{ t('policySheet.cronExpression') }}</FieldLabel>
+                <Input id="schedule" v-model="scheduleValue" class="font-mono" placeholder="0 2 * * *"
+                  :class="scheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                <FieldError v-if="scheduleError">{{ scheduleError }}</FieldError>
+                <CronHint v-else :expression="scheduleValue" />
+              </Field>
+            </FormSection>
+
+            <!-- 4. Destinations -->
+            <FormSection :id="sectionId('destinations')" :title="t('policySheet.destinations')"
+              :description="t('policySheet.destinationsHelp')" :icon="HardDrive" :invalid="isInvalid('destinations')">
+              <!-- Destination search -->
+              <div class="relative">
+                <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground pointer-events-none" />
+                <Input v-model="destSearch" class="pl-8 h-8 text-sm" :placeholder="t('policySheet.searchDestinations')"
+                  autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" />
+              </div>
+
+              <div v-if="availableDestinations.length === 0 && !loadingData"
+                class="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+                {{ destSearch ? t('policySheet.noMatchingDestinations') : t('policySheet.noAvailableDestinations') }}
+              </div>
+
+              <div v-else class="flex flex-col gap-1">
+                <div v-for="dest in availableDestinations" :key="dest.id"
+                  class="flex items-center justify-between rounded-md border px-3 py-2 cursor-pointer transition-colors"
+                  :class="isDestSelected(dest.id) ? 'border-primary/50 bg-primary/5' : 'hover:bg-muted/50'"
+                  @click="toggleDest(dest.id)">
+                  <div class="flex items-center gap-2.5">
+                    <!-- Custom checkbox indicator -->
+                    <div class="w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors"
+                      :class="isDestSelected(dest.id) ? 'bg-primary border-primary' : 'border-muted-foreground/40'">
+                      <svg v-if="isDestSelected(dest.id)" class="w-2.5 h-2.5 text-primary-foreground" viewBox="0 0 10 10"
+                        fill="none">
+                        <path d="M1.5 5l2.5 2.5 4.5-4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"
+                          stroke-linejoin="round" />
+                      </svg>
+                    </div>
+                    <div>
+                      <p class="text-sm font-medium leading-none">{{ dest.name }}</p>
+                      <p class="text-xs text-muted-foreground mt-0.5">{{ dest.type }}</p>
+                      <!-- Retention now lives on the destination (issue #130):
+                           a destination used by other policies shares one
+                           retention configuration with them, informational only. -->
+                      <p v-if="dest.policy_count > 0" class="text-xs text-muted-foreground mt-0.5">
+                        {{ t('policySheet.alreadyUsedBy', dest.policy_count, { named: { n: dest.policy_count } }) }}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge v-if="isDestSelected(dest.id)" variant="outline" class="text-xs tabular-nums">
+                    #{{ destPriority(dest.id) }}
+                  </Badge>
+                </div>
+              </div>
+
+              <!-- Priority order list: shown only when ≥1 destination is selected -->
+              <div v-if="orderedDestIds && orderedDestIds.length > 0" class="flex flex-col gap-1">
+                <p class="text-xs font-medium text-muted-foreground">{{ t('policySheet.priorityOrder') }}</p>
+                <div v-for="(id, idx) in orderedDestIds" :key="id"
+                  class="flex items-center gap-2 rounded-md bg-muted/50 px-3 py-1.5">
+                  <span class="text-xs font-mono text-muted-foreground w-5 shrink-0">{{ idx + 1 }}.</span>
+                  <span class="text-sm flex-1">{{ destByIdName(id) }}</span>
+                  <div class="flex gap-0.5">
+                    <Button type="button" variant="ghost" size="icon" class="w-6 h-6" :disabled="idx === 0"
+                      @click.stop="moveDestUp(idx)">
+                      <ChevronUp class="w-3.5 h-3.5" />
+                    </Button>
+                    <Button type="button" variant="ghost" size="icon" class="w-6 h-6"
+                      :disabled="idx === orderedDestIds.length - 1" @click.stop="moveDestDown(idx)">
+                      <ChevronDown class="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+              <FieldError v-if="orderedDestIdsError">{{ orderedDestIdsError }}</FieldError>
+            </FormSection>
+
+            <!-- 5. Repository password (create only) -->
+            <FormSection v-if="!isEdit" :id="sectionId('security')" :title="t('policySheet.repositoryPassword')"
+              :description="t('policySheet.repositoryPasswordHelp')" :icon="KeyRound" :invalid="isInvalid('security')">
+              <!-- Selected destination(s) already have a password on file (imported
+                   from a pre-existing repository), so offer to reuse it instead of
+                   asking the user to retype a secret the server already has. -->
+              <div v-if="canUseDestinationPassword" class="flex items-center justify-between gap-4">
+                <div>
+                  <p class="text-sm font-medium">{{ t('policySheet.useExistingPassword') }}</p>
+                  <p class="text-muted-foreground text-xs">
+                    {{ t('policySheet.useExistingPasswordHelp') }}
+                  </p>
+                </div>
+                <Switch :model-value="useDestinationPasswordValue"
+                  @update:model-value="useDestinationPasswordValue = $event" />
+              </div>
+
+              <template v-if="!useDestinationPasswordValue">
+              <Field>
+                <FieldLabel for="repo_password">{{ t('policySheet.password') }} <span class="text-destructive">*</span></FieldLabel>
+                <div class="relative">
+                  <Input id="repo_password" v-model="repoPassValue" :type="showPassword ? 'text' : 'password'"
+                    autocomplete="new-password" :placeholder="t('policySheet.passwordPlaceholder')"
+                    :class="['pr-10', repoPassError ? 'border-destructive focus-visible:ring-destructive/30' : '']" />
+                  <button type="button"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    @click="showPassword = !showPassword">
+                    <EyeOff v-if="showPassword" class="size-4" />
+                    <Eye v-else class="size-4" />
+                  </button>
+                </div>
+                <FieldError v-if="repoPassError">{{ repoPassError }}</FieldError>
+              </Field>
+
+              <Field>
+                <FieldLabel for="repo_password_confirm">{{ t('policySheet.confirmPassword') }} <span class="text-destructive">*</span>
+                </FieldLabel>
+                <Input id="repo_password_confirm" v-model="repoPassConfirmValue"
+                  :type="showPassword ? 'text' : 'password'" autocomplete="new-password" :placeholder="t('policySheet.repeatPassword')"
+                  :class="repoPassConfirmError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                <FieldError v-if="repoPassConfirmError">{{ repoPassConfirmError }}</FieldError>
+              </Field>
+              </template>
+
+              <!-- Live existing-repository check (manual password entry only):
+                   catches a wrong password at create time instead of at the
+                   first scheduled backup. -->
+              <div v-if="!useDestinationPasswordValue && Object.keys(repoCheckByDest).length" class="flex flex-col gap-1">
+                <template v-for="destId in orderedDestIds" :key="destId">
+                  <p v-if="repoCheckByDest[destId]" class="text-xs flex items-center gap-1.5" :class="{
+                    'text-muted-foreground': repoCheckByDest[destId].status === 'checking' || repoCheckByDest[destId].status === 'no_repo',
+                    'text-status-healthy': repoCheckByDest[destId].status === 'ok',
+                    'text-destructive': repoCheckByDest[destId].status === 'wrong_password',
+                    'text-status-warning': repoCheckByDest[destId].status === 'unknown',
+                  }">
+                    <Loader2 v-if="repoCheckByDest[destId].status === 'checking'" class="size-3 animate-spin shrink-0" />
+                    <AlertCircle v-else-if="repoCheckByDest[destId].status === 'wrong_password'" class="size-3 shrink-0" />
+                    <AlertTriangle v-else-if="repoCheckByDest[destId].status === 'unknown'" class="size-3 shrink-0" />
+                    <span>{{ destByIdName(destId) }}: {{ repoCheckStatusLabel(destId) }}</span>
+                  </p>
+                </template>
+              </div>
+            </FormSection>
+
+            <!-- 6. Advanced: hooks, resume, notifications, monitoring. Closed by
+                 default; the header says what is set inside. -->
+            <FormSection :id="sectionId('advanced')" v-model:open="advancedOpen" collapsible
+              :title="t('policyForm.advanced')" :description="t('policyForm.advancedHelp')" :summary="advancedSummary"
+              :icon="SlidersHorizontal" :invalid="isInvalid('advanced')">
+              <div class="flex flex-col gap-1">
+                <p class="text-sm font-medium">{{ t('policySheet.hooks') }}</p>
+                <p class="text-muted-foreground text-xs">{{ t('policyForm.hooksHelp') }}</p>
+              </div>
+
+              <!-- Admin-only warning -->
+              <Alert v-if="!authStore.isAdmin" variant="warning">
+                <AlertCircle class="h-4 w-4" />
+                <AlertDescription class="text-xs">
+                  {{ t('policySheet.hookWarning') }}
+                </AlertDescription>
+              </Alert>
+
+              <!-- Pre-backup hook -->
+              <div class="rounded-md border p-3 flex flex-col gap-3">
+                <div class="flex items-center justify-between">
+                  <p class="text-sm font-medium">{{ t('policySheet.preBackup') }}</p>
+                  <Switch :model-value="hookPreEnabled ?? false"
+                    :disabled="!authStore.isAdmin"
+                    @update:model-value="(v: boolean) => hookPreEnabled = v" />
+                </div>
+                <template v-if="hookPreEnabled">
+                  <div class="grid grid-cols-2 gap-3">
+                    <div class="flex flex-col gap-1.5">
+                      <Label for="hook-pre-name" class="text-sm">{{ t('policySheet.name') }}</Label>
+                      <Input id="hook-pre-name" v-model="hookPreName" :placeholder="t('policySheet.hookNameStop')" :disabled="!authStore.isAdmin" />
+                    </div>
+                    <div class="flex flex-col gap-1.5">
+                      <Label for="hook-pre-timeout" class="text-sm">{{ t('policySheet.timeout') }}</Label>
+                      <Input id="hook-pre-timeout" v-model="hookPreTimeout" type="number" min="0"
+                        :max="MAX_HOOK_TIMEOUT_SECS" :disabled="!authStore.isAdmin"
+                        :class="hookPreTimeoutError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                      <p class="text-xs text-muted-foreground">{{ t('policySheet.timeoutHelp') }}</p>
+                      <FieldError v-if="hookPreTimeoutError">{{ hookPreTimeoutError }}</FieldError>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    <Label for="hook-pre-cmd" class="text-sm">{{ t('policySheet.command') }}</Label>
+                    <Input id="hook-pre-cmd" v-model="hookPreCommand" class="font-mono" :placeholder="t('policySheet.hookCommandPlaceholder')" :disabled="!authStore.isAdmin" />
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    <div class="flex items-center justify-between">
+                      <Label class="text-sm">{{ t('policySheet.arguments') }}</Label>
+                      <Button type="button" variant="outline" size="sm" :disabled="!authStore.isAdmin"
+                        @click="addHookPreArg">
+                        <Plus class="w-3 h-3" />
+                        {{ t('policySheet.add') }}
+                      </Button>
+                    </div>
+                    <p v-if="!hookPreArgs || hookPreArgs.length === 0"
+                      class="text-xs text-muted-foreground">
+                      {{ t('policySheet.noArguments') }}
+                    </p>
+                    <div v-for="(arg, argIdx) in (hookPreArgs ?? [])" :key="argIdx"
+                      class="flex items-center gap-2">
+                      <Input :model-value="arg" class="font-mono flex-1"
+                        :placeholder="t('policySheet.argPlaceholder', { n: argIdx + 1 })" :disabled="!authStore.isAdmin"
+                        @update:model-value="updateHookPreArg(argIdx, String($event))" />
+                      <Button type="button" variant="ghost" size="icon"
+                        class="w-6 h-6 shrink-0 text-muted-foreground hover:text-destructive"
+                        :disabled="!authStore.isAdmin" @click="removeHookPreArg(argIdx)">
+                        <Trash2 class="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <!-- Post-backup hook -->
+              <div class="rounded-md border p-3 flex flex-col gap-3">
+                <div class="flex items-center justify-between">
+                  <p class="text-sm font-medium">{{ t('policySheet.postBackup') }}</p>
+                  <Switch :model-value="hookPostEnabled ?? false"
+                    :disabled="!authStore.isAdmin"
+                    @update:model-value="(v: boolean) => hookPostEnabled = v" />
+                </div>
+                <template v-if="hookPostEnabled">
+                  <div class="grid grid-cols-2 gap-3">
+                    <div class="flex flex-col gap-1.5">
+                      <Label for="hook-post-name" class="text-sm">{{ t('policySheet.name') }}</Label>
+                      <Input id="hook-post-name" v-model="hookPostName" :placeholder="t('policySheet.hookNameStart')" :disabled="!authStore.isAdmin" />
+                    </div>
+                    <div class="flex flex-col gap-1.5">
+                      <Label for="hook-post-timeout" class="text-sm">{{ t('policySheet.timeout') }}</Label>
+                      <Input id="hook-post-timeout" v-model="hookPostTimeout" type="number" min="0"
+                        :max="MAX_HOOK_TIMEOUT_SECS" :disabled="!authStore.isAdmin"
+                        :class="hookPostTimeoutError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                      <p class="text-xs text-muted-foreground">{{ t('policySheet.timeoutHelp') }}</p>
+                      <FieldError v-if="hookPostTimeoutError">{{ hookPostTimeoutError }}</FieldError>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    <Label for="hook-post-cmd" class="text-sm">{{ t('policySheet.command') }}</Label>
+                    <Input id="hook-post-cmd" v-model="hookPostCommand" class="font-mono" :placeholder="t('policySheet.hookCommandPlaceholder')" :disabled="!authStore.isAdmin" />
+                  </div>
+                  <div class="flex flex-col gap-1.5">
+                    <div class="flex items-center justify-between">
+                      <Label class="text-sm">{{ t('policySheet.arguments') }}</Label>
+                      <Button type="button" variant="outline" size="sm" :disabled="!authStore.isAdmin"
+                        @click="addHookPostArg">
+                        <Plus class="w-3 h-3" />
+                        {{ t('policySheet.add') }}
+                      </Button>
+                    </div>
+                    <p v-if="!hookPostArgs || hookPostArgs.length === 0"
+                      class="text-xs text-muted-foreground">
+                      {{ t('policySheet.noArguments') }}
+                    </p>
+                    <div v-for="(arg, argIdx) in (hookPostArgs ?? [])" :key="argIdx"
+                      class="flex items-center gap-2">
+                      <Input :model-value="arg" class="font-mono flex-1"
+                        :placeholder="t('policySheet.argPlaceholder', { n: argIdx + 1 })" :disabled="!authStore.isAdmin"
+                        @update:model-value="updateHookPostArg(argIdx, String($event))" />
+                      <Button type="button" variant="ghost" size="icon"
+                        class="w-6 h-6 shrink-0 text-muted-foreground hover:text-destructive"
+                        :disabled="!authStore.isAdmin" @click="removeHookPostArg(argIdx)">
+                        <Trash2 class="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <!-- Resume interrupted backups -->
+              <Separator />
+                <div class="flex items-center justify-between gap-4">
+                  <div>
+                    <p class="text-sm font-medium">{{ t('policySheet.resumeInterrupted') }}</p>
+                    <p class="text-muted-foreground text-xs">
+                      {{ t('policySheet.resumeHelp') }}
+                    </p>
+                  </div>
+                  <Switch :model-value="resumeInterrupted ?? true"
+                    @update:model-value="resumeInterrupted = $event" />
+                </div>
+
+              <!-- Per-policy notification override -->
+              <Separator />
+                <div class="space-y-3">
+                  <div>
+                    <p class="text-sm font-medium">{{ t('policySheet.notifications') }}</p>
+                    <p class="text-muted-foreground text-xs">
+                      {{ t('policySheet.notificationsHelp') }}
+                    </p>
+                  </div>
+                  <div class="flex items-center justify-between gap-4">
+                    <p class="text-sm">{{ t('policySheet.onSuccess') }}</p>
+                    <Select :model-value="notifyOnSuccess" @update:model-value="notifyOnSuccess = $event as NotifyOverride">
+                      <SelectTrigger class="w-48">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem v-for="o in NOTIFY_OVERRIDE_OPTIONS" :key="o.value" :value="o.value">
+                          {{ t(o.labelKey) }}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div class="flex items-center justify-between gap-4">
+                    <p class="text-sm">{{ t('policySheet.onFailure') }}</p>
+                    <Select :model-value="notifyOnFailure" @update:model-value="notifyOnFailure = $event as NotifyOverride">
+                      <SelectTrigger class="w-48">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem v-for="o in NOTIFY_OVERRIDE_OPTIONS" :key="o.value" :value="o.value">
+                          {{ t(o.labelKey) }}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+              <!-- Healthchecks.io -->
+              <Separator />
+                <Field>
+                  <div>
+                    <p class="text-sm font-medium">{{ t('policySheet.healthchecks') }}</p>
+                    <p class="text-muted-foreground text-xs">
+                      {{ t('policySheet.healthchecksHelp') }}
+                    </p>
+                  </div>
+                  <div class="flex gap-2">
+                    <Input id="policy-healthcheck-url" v-model="healthcheckURL" placeholder="https://hc-ping.com/your-uuid"
+                      autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true"
+                      :disabled="!authStore.isAdmin"
+                      :class="healthcheckURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                    <Button v-if="authStore.isAdmin" type="button" variant="outline"
+                      :disabled="!healthcheckURL?.trim() || !!healthcheckURLError || hcTestState === 'sending'"
+                      @click="sendTestPing">
+                      <Loader2 v-if="hcTestState === 'sending'" class="size-4 animate-spin" />
+                      {{ t('policySheet.sendTestPing') }}
+                    </Button>
+                  </div>
+                  <FieldError v-if="healthcheckURLError">{{ healthcheckURLError }}</FieldError>
+                  <p v-else-if="hcTestState === 'ok'" class="text-xs text-status-healthy">
+                    {{ t('policySheet.testPingOk') }}
+                  </p>
+                  <FieldError v-else-if="hcTestState === 'error'">{{ hcTestError }}</FieldError>
+                  <p v-if="!authStore.isAdmin" class="text-muted-foreground text-xs">
+                    {{ t('policySheet.onlyAdminsUrl') }}
+                  </p>
+                </Field>
+            </FormSection>
+          </div>
+        </div>
+
+        <SheetFooter class="grid grid-cols-2 gap-2 border-t bg-background px-4 py-3 sm:flex sm:flex-row sm:justify-end sm:px-6">
+          <Button type="button" variant="outline" :disabled="submitting" @click="onOpenChange(false)">
+            {{ t('policySheet.cancel') }}
+          </Button>
+          <Button type="submit" :disabled="submitting || loadingData">
+            <Loader2 v-if="submitting" class="size-4 animate-spin" />
+            {{ submitting ? t('policySheet.saving') : (isEdit ? t('policySheet.saveChanges') : t('policySheet.createPolicy')) }}
+          </Button>
+        </SheetFooter>
       </form>
     </SheetContent>
   </Sheet>

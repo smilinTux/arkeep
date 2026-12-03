@@ -136,13 +136,12 @@ describe('PolicySheet', () => {
   })
 
   describe('hook timeout', () => {
-    // enablePreHook opens the hooks section and switches the pre-backup hook
-    // on, as an admin does. The section's content is mounted a few ticks after
-    // the click (reka-ui's Presence waits a tick in a watcher, then renders):
-    // the switch is waited for, not looked up once.
+    // enablePreHook opens the advanced options and switches the pre-backup
+    // hook on, as an admin does. The switch is waited for, not looked up once,
+    // so the test does not depend on when the section's content mounts.
     async function enablePreHook(wrapper: Awaited<ReturnType<typeof openCreate>>) {
       useAuthStore().user = { role: 'admin' } as User
-      await wrapper.findAll('button').find((b) => b.text().startsWith('Hooks'))!.trigger('click')
+      await wrapper.find('#policy-section-advanced button[aria-expanded]').trigger('click')
       const preHook = await vi.waitFor(() => {
         const found = wrapper.findAllComponents({ name: 'Switch' })
           .find((s) => s.element.parentElement?.textContent?.includes('Pre-backup'))
@@ -175,6 +174,66 @@ describe('PolicySheet', () => {
       await submitForm(wrapper)
 
       expect(wrapper.text()).not.toContain('A value is required')
+    })
+  })
+
+  describe('sections', () => {
+    it('names the sections that need attention after a failed save', async () => {
+      const wrapper = await openCreate()
+      expect(wrapper.find('[data-testid="form-error-summary"]').exists()).toBe(false)
+
+      await submitForm(wrapper)
+
+      const summary = wrapper.find('[data-testid="form-error-summary"]')
+      expect(summary.findAll('button').map((b) => b.text())).toEqual(['General', 'Sources', 'Destinations', 'Password'])
+      expect(wrapper.find('[data-testid="section-link-policy-section-schedule"]').text()).not.toContain('has errors')
+      expect(wrapper.find('[data-testid="section-link-policy-section-sources"]').text()).toContain('has errors')
+    })
+
+    it('leaves the repository password out of an edit', async () => {
+      const { wrapper } = await mountPage(PolicySheet, {
+        props: { open: true, policy: { id: 'p1', name: 'Nightly', agent_id: 'a1', agent_name: 'web-01', schedule: '0 2 * * *', sources: '[]', enabled: true } },
+        stubs: { AsyncCombobox: true },
+      })
+      const links = wrapper.findAll('[data-testid^="section-link-"]').map((l) => l.text())
+      expect(links).toEqual(['General', 'Sources', 'Schedule', 'Destinations', 'Advanced'])
+      expect(wrapper.find('#repo_password').exists()).toBe(false)
+    })
+
+    it('keeps the advanced options closed and says what they hold', async () => {
+      const wrapper = await openCreate()
+      expect(wrapper.find('#policy-healthcheck-url').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="section-summary"]').text()).toBe('Using the defaults')
+    })
+
+    it('opens the advanced options when a field inside fails', async () => {
+      const wrapper = await openCreate()
+      useAuthStore().user = { role: 'admin' } as User
+      const advanced = wrapper.find('#policy-section-advanced button[aria-expanded]')
+      await advanced.trigger('click')
+      await wrapper.find('#policy-healthcheck-url').setValue('not a url')
+      await advanced.trigger('click')
+      expect(wrapper.find('#policy-healthcheck-url').exists()).toBe(false)
+
+      await submitForm(wrapper)
+
+      expect(wrapper.find('#policy-healthcheck-url').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="form-error-summary"]').text()).toContain('Advanced')
+    })
+
+    it('counts the exclude patterns while they are folded away', async () => {
+      const wrapper = await openCreate()
+      const excludes = wrapper.findAll('button').find((b) => b.text().startsWith('Exclude Patterns'))!
+      expect(excludes.text()).toContain('Nothing excluded')
+      await excludes.trigger('click')
+      const area = await vi.waitFor(() => {
+        const found = wrapper.find('#exclude-patterns')
+        if (!found.exists()) throw new Error('the exclude patterns are not rendered yet')
+        return found
+      })
+      await area.setValue('*.log\n# a comment\n**/.cache')
+      await excludes.trigger('click')
+      await vi.waitFor(() => expect(excludes.text()).toContain('2 patterns'))
     })
   })
 })
