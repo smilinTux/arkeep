@@ -13,11 +13,15 @@
 //
 //   - An evicted record is explained when a retention sweep of Arkeep that
 //     covered one of its tags, or a repair, ran on the destination since the
-//     previous listing: that sweep may have forgotten it. Any other evicted
-//     record is a snapshot removed outside Arkeep.
+//     previous listing: that sweep may have forgotten it. A repository-wide
+//     sweep (its tag row is labelled retention.RepositoryLabelPrefix...)
+//     covers every snapshot within the destination's current host and tag
+//     filters, whatever its policy tag. Any other evicted record is a
+//     snapshot removed outside Arkeep.
 //   - A size measurement more than ShrinkPercent (and ShrinkMinBytes) below
-//     the previous one is explained when a retention sweep or a repair ran
-//     since that previous measurement. A backup never shrinks a repository.
+//     the previous one is explained when a retention sweep, a prune or a
+//     repair ran since that previous measurement. A backup never shrinks a
+//     repository.
 //
 // An unexplained removal is notified (EventSnapshotsVanished,
 // EventRepositoryShrunk), written to the audit log, and recorded on the
@@ -37,14 +41,18 @@ package vanished
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/server/internal/destutil"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/shared/retention"
 )
 
 const (
@@ -66,10 +74,13 @@ const (
 	AuditActor              = "system"
 )
 
-// Job types whose runs explain a removal.
+// Job types whose runs explain a removal. jobTypePrune is
+// prunescheduler.JobType: a scheduled prune frees the space of the snapshots
+// a sweep forgot, so it explains a size drop.
 const (
 	jobTypeRetention = "retention"
 	jobTypeRepair    = "repair"
+	jobTypePrune     = "prune"
 )
 
 // destinationStore is the subset of the destination repository the Watcher
@@ -201,7 +212,7 @@ func (w *Watcher) Listed(ctx context.Context, destinationID uuid.UUID, evicted [
 		return
 	}
 
-	unexplained, err := w.unexplained(ctx, dest.ID, evicted, *previous)
+	unexplained, err := w.unexplained(ctx, dest, evicted, *previous)
 	if err != nil {
 		log.Warn("cannot tell whether the evicted records were removed by Arkeep", zap.Error(err))
 		return
@@ -240,7 +251,8 @@ func (w *Watcher) Listed(ctx context.Context, destinationID uuid.UUID, evicted [
 
 // unexplained returns the evicted records that no Arkeep retention sweep or
 // repair since the previous listing accounts for, in the order given.
-func (w *Watcher) unexplained(ctx context.Context, destID uuid.UUID, evicted []db.Snapshot, since time.Time) ([]db.Snapshot, error) {
+func (w *Watcher) unexplained(ctx context.Context, dest *db.Destination, evicted []db.Snapshot, since time.Time) ([]db.Snapshot, error) {
+	destID := dest.ID
 	repaired, err := w.jobs.HasJobRunSince(ctx, jobTypeRepair, destID, since)
 	if err != nil {
 		return nil, err
@@ -254,16 +266,45 @@ func (w *Watcher) unexplained(ctx context.Context, destID uuid.UUID, evicted []d
 		return nil, err
 	}
 	swept := make(map[string]bool, len(tags))
+	var inRepositorySweep func(db.Snapshot) bool
 	for _, t := range tags {
+		if strings.HasPrefix(t, retention.RepositoryLabelPrefix) {
+			inRepositorySweep = repositorySweepScope(dest)
+			continue
+		}
 		swept[t] = true
 	}
 	var out []db.Snapshot
 	for _, s := range evicted {
-		if !sweptAny(s.Tags, swept) {
-			out = append(out, s)
+		if sweptAny(s.Tags, swept) || (inRepositorySweep != nil && inRepositorySweep(s)) {
+			continue
 		}
+		out = append(out, s)
 	}
 	return out, nil
+}
+
+// repositorySweepScope returns whether a snapshot record is within the scope
+// of the destination's repository-wide retention sweep: of one of its hosts
+// and carrying one of its tags, for the filters that are set. It reads the
+// destination's current filters, which are those of the sweep unless an
+// admin changed them since. Filters that cannot be decoded put every snapshot
+// in scope: the sweep did run, and a false alert would hold retention.
+func repositorySweepScope(dest *db.Destination) func(db.Snapshot) bool {
+	hosts, tags, err := destutil.RetentionFilters(dest)
+	if err != nil {
+		return func(db.Snapshot) bool { return true }
+	}
+	filterTags := make(map[string]bool, len(tags))
+	for _, t := range tags {
+		filterTags[t] = true
+	}
+	return func(s db.Snapshot) bool {
+		if len(hosts) > 0 && !slices.Contains(hosts, s.Hostname) {
+			return false
+		}
+		return len(filterTags) == 0 || sweptAny(s.Tags, filterTags)
+	}
 }
 
 // sweptAny reports whether one of the tags of a snapshot record (a JSON
@@ -297,7 +338,7 @@ func (w *Watcher) Sized(ctx context.Context, before *db.Destination, sizeBytes i
 	}
 	log := w.logger.With(zap.String("destination_id", before.ID.String()))
 	since := *before.RepoSizeUpdatedAt
-	for _, jobType := range []string{jobTypeRetention, jobTypeRepair} {
+	for _, jobType := range []string{jobTypeRetention, jobTypePrune, jobTypeRepair} {
 		ran, err := w.jobs.HasJobRunSince(ctx, jobType, before.ID, since)
 		if err != nil {
 			log.Warn("cannot tell whether the repository shrank because of Arkeep", zap.Error(err))

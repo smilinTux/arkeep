@@ -74,11 +74,15 @@ func (s RepositorySweep) Validate() error {
 	return checkAll("tag", s.Tags, tagRe, "letters, digits and '.', '_', ':', '@', '+', '=', '-', starting with a letter or digit")
 }
 
+// RepositoryLabelPrefix starts the Label of every repository-wide pass, so a
+// reader of the per-tag results can tell them from the "policy:<id>" tags.
+const RepositoryLabelPrefix = "repository:"
+
 // Label names the repository-wide pass in a retention job's per-tag results,
 // next to the "policy:<id>" tags of the per-policy pass, e.g.
 // "repository:host,paths,tags".
 func (s RepositorySweep) Label() string {
-	return "repository:" + s.GroupBy
+	return RepositoryLabelPrefix + s.GroupBy
 }
 
 // Describe summarises the pass for logs, e.g.
