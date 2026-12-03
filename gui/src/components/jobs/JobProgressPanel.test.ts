@@ -108,6 +108,43 @@ describe('JobProgressPanel', () => {
         expect(bar.attributes('aria-label')).toBe('USB: finishing, no share known')
     })
 
+    it('shows the estimated upload of a backup with an upload limit, labelled as an estimate', async () => {
+        // restic read all 64 MiB; the agent estimates 20 of 60 MiB to upload
+        // sent at the 1 MiB/s limit, 40 s left.
+        const finished = { percent_done: 1, bytes_done: 67_108_864, total_bytes: 67_108_864, files_done: 1, total_files: 1, seconds_remaining: 0 }
+        const w = await render({
+            job: job({ destinations: [dest('usb', 'USB', 'pending')] }),
+            progress: progress({
+                ...finished,
+                upload_estimate: { limit_bytes_per_second: 1_048_576, total_bytes: 62_914_560, bytes_done: 20_971_520, seconds_remaining: 40 },
+            }),
+            rate: 174,
+        })
+        const current = w.get('li[data-state="current"]')
+        expect(current.get('[data-testid="job-progress-stage"]').text()).toBe('Finishing')
+        expect(current.get('[data-testid="job-progress-upload"]').text())
+            .toBe('Uploading: about 20 MB of 60 MB sent (estimate from the upload limit)')
+        expect(current.get('[data-testid="job-progress-upload-rate"]').text()).toBe('up to 1 MB/s (upload limit)')
+        expect(current.text()).toContain('about 40s left (estimate)')
+        expect(current.text()).not.toContain('100%')
+        expect(current.find('[data-testid="job-progress-finishing"]').exists()).toBe(false)
+        // No share on the bar: it went to 99% while reading and must not fall.
+        expect(current.get('[role="progressbar"]').attributes('data-state')).toBe('indeterminate')
+
+        // Once the estimate has caught up, nothing more is claimed.
+        const caughtUp = await render({
+            job: job({ destinations: [dest('usb', 'USB', 'pending')] }),
+            progress: progress({
+                ...finished,
+                upload_estimate: { limit_bytes_per_second: 1_048_576, total_bytes: 62_914_560, bytes_done: 62_914_560, seconds_remaining: 0 },
+            }),
+        })
+        const row = caughtUp.get('li[data-state="current"]')
+        expect(row.get('[data-testid="job-progress-finishing"]').text()).toContain('All 64 MB read')
+        expect(row.text()).not.toContain('left')
+        expect(row.text()).not.toContain('B/s')
+    })
+
     it('caps the share at 99% until everything is read', async () => {
         const w = await render({
             job: job({ destinations: [dest('usb', 'USB', 'pending')] }),

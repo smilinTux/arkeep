@@ -593,7 +593,19 @@ export interface JobProgress {
   seconds_elapsed: number
   seconds_remaining?: number // absent while restic has no estimate
   phase?: CheckProgressEvent['phase'] // integrity checks only
+  upload_estimate?: UploadEstimate // backups with an upload limit only
   updated_at: string
+}
+
+// UploadEstimate is the agent's estimate of the upload of a backup that runs
+// with an upload limit. restic reports the bytes it reads, not the bytes it
+// uploads: the agent counts what each file added to the repository and
+// assumes the upload runs at the limit. Every figure is an estimate.
+export interface UploadEstimate {
+  limit_bytes_per_second: number
+  total_bytes: number // to upload, as far as restic has read
+  bytes_done: number // estimated part of total_bytes uploaded
+  seconds_remaining: number // estimated time the rest needs at the limit
 }
 
 export interface JobProgressPayload extends JobProgress {
@@ -1109,6 +1121,8 @@ export interface ResticProgressEvent {
   // neither.
   destination_id?: string
   source?: string
+  // Added by the agent to the status events of a backup with an upload limit.
+  upload_estimate?: UploadEstimate
 }
 
 // CheckProgressEvent is sent by the agent during an integrity check (#550) and

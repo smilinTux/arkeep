@@ -3,6 +3,7 @@ import {
     averageRate,
     createRateMeter,
     currentDestinationId,
+    finishingUpload,
     progressFromEvent,
     secondsLeft,
     backupStage,
@@ -25,6 +26,15 @@ describe('progressFromEvent', () => {
             files_done: 123, total_files: 127, seconds_elapsed: 3, seconds_remaining: 41,
             updated_at: '2026-12-03T02:53:04.000Z',
         })
+    })
+
+    it('keeps the upload estimate the agent adds to a throttled backup', () => {
+        const upload_estimate = { limit_bytes_per_second: 1024, total_bytes: 4096, bytes_done: 1024, seconds_remaining: 3 }
+        const p = progressFromEvent({
+            message_type: 'status', percent_done: 1, files_new: 0, files_done: 1, total_files: 1,
+            bytes_done: 4000, total_bytes: 4000, upload_estimate,
+        }, now)
+        expect(p.upload_estimate).toEqual(upload_estimate)
     })
 
     it('turns a check phase count into a share of the phase', () => {
@@ -69,6 +79,27 @@ describe('backupStage and runningPercent', () => {
         expect(runningPercent(p(0.5, 50, 100))).toBe(50)
         expect(runningPercent(p(0.997, 997, 1_000))).toBe(99)
         expect(runningPercent(p(1, 64, 64))).toBeNull()
+    })
+})
+
+describe('finishingUpload', () => {
+    const est = (bytes_done: number, total_bytes = 4096, seconds_remaining = 3) =>
+        ({ limit_bytes_per_second: 1024, total_bytes, bytes_done, seconds_remaining })
+    const read = { percent_done: 1, bytes_done: 4000, total_bytes: 4000, total_files: 1 }
+
+    it('gives the estimated upload once everything is read', () => {
+        expect(finishingUpload({ ...read, upload_estimate: est(1024) })).toEqual({ done: 1024, total: 4096, rate: 1024, secondsLeft: 3 })
+    })
+
+    it('says nothing while reading, without an estimate, or once the estimate has caught up', () => {
+        expect(finishingUpload({ percent_done: 0.5, bytes_done: 2000, total_bytes: 4000, total_files: 1, upload_estimate: est(1024) })).toBeNull()
+        expect(finishingUpload(read)).toBeNull()
+        expect(finishingUpload({ ...read, upload_estimate: est(4096, 4096, 0) })).toBeNull()
+        expect(finishingUpload({ ...read, upload_estimate: est(0, 0, 0) })).toBeNull()
+    })
+
+    it('never says no time is left while bytes are left', () => {
+        expect(finishingUpload({ ...read, upload_estimate: est(4095, 4096, 0) })?.secondsLeft).toBe(1)
     })
 })
 
