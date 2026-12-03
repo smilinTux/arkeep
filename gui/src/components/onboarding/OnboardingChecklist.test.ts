@@ -6,6 +6,7 @@ import { mountPage } from '@/test/mount'
 import { api } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useOnboardingDismissal } from '@/lib/onboarding'
+import { useAddAgent } from '@/composables/useAddAgent'
 import type { User } from '@/types'
 import OnboardingChecklist from './OnboardingChecklist.vue'
 
@@ -99,6 +100,13 @@ describe('OnboardingChecklist', () => {
         expect(step(wrapper, 'policy').text()).toContain('Needs an agent and a destination first.')
         expect(step(wrapper, 'backup').text()).toContain('Needs a policy first.')
         expect(step(wrapper, 'restore').text()).toContain('Needs a successful backup first.')
+    })
+
+    it('opens the Add agent dialog for the first step', async () => {
+        const { wrapper } = await mountAs()
+        await step(wrapper, 'agent').find('button').trigger('click')
+        expect(useAddAgent().addAgentOpen.value).toBe(true)
+        useAddAgent().addAgentOpen.value = false
     })
 
     it('opens the destination form filled in for a local disk', async () => {

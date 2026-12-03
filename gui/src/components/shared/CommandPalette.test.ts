@@ -5,6 +5,7 @@ import { mountPage } from '@/test/mount'
 import { useAuthStore } from '@/stores/auth'
 import { useCommandPalette } from '@/composables/useCommandPalette'
 import { useOnboardingDismissal } from '@/lib/onboarding'
+import { useAddAgent } from '@/composables/useAddAgent'
 import { api } from '@/services/api'
 import type { User } from '@/types'
 import CommandPalette from './CommandPalette.vue'
@@ -123,6 +124,16 @@ describe('CommandPalette', () => {
     await type(wrapper, 'users')
     expect(wrapper.find('[data-testid="palette-item-page:/users"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('New policy')
+  })
+
+  it('opens the Add agent dialog', async () => {
+    const { wrapper } = await open()
+    await type(wrapper, 'add agent')
+    await wrapper.find('[data-testid="palette-item-action:add-agent"]').trigger('click')
+    await flushPromises()
+    expect(useAddAgent().addAgentOpen.value).toBe(true)
+    expect(useCommandPalette().paletteOpen.value).toBe(false)
+    useAddAgent().addAgentOpen.value = false
   })
 
   it('shows the getting-started checklist again once it was hidden', async () => {

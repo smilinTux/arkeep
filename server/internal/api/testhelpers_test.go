@@ -244,6 +244,9 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		Secure:                false,
 		AutoCerts:             nil,
 		ServerVersion:         "0.0.0-test",
+		AgentSecret:           testAgentSecret,
+		GRPCAddr:              ":9090",
+		GRPCInsecure:          true,
 		DB:                    deps.sqlDB,
 	}
 

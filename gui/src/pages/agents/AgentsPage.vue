@@ -26,6 +26,7 @@ import {
     Trash2,
     Server,
     Eye,
+    Plus,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
@@ -37,6 +38,7 @@ import { useI18n } from 'vue-i18n'
 import { wsClient } from '@/services/websocket'
 import type { Agent, AgentStatus, ApiResponse } from '@/types'
 import AgentSheet from '@/components/agents/AgentSheet.vue'
+import { useAddAgent } from '@/composables/useAddAgent'
 import AgentDeleteDialog from '@/components/agents/AgentDeleteDialog.vue'
 import UpgradeIndicator from '@/components/shared/UpgradeIndicator.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
@@ -58,6 +60,7 @@ interface AgentListResponse {
 const router = useRouter()
 const updateStore = useUpdateStore()
 const authStore = useAuthStore()
+const { openAddAgent } = useAddAgent()
 const { t } = useI18n()
 
 const agents = ref<Agent[]>([])
@@ -259,7 +262,13 @@ useLiveRefresh('agents', fetchAgents)
                     {{ t('agents.subtitle') }}
                 </p>
             </div>
-            <RefreshButton live :loading="loading" :refresh="fetchAgents" />
+            <div class="flex items-center gap-2">
+                <RefreshButton live :loading="loading" :refresh="fetchAgents" />
+                <Button v-if="authStore.isAdmin" data-testid="add-agent" @click="openAddAgent">
+                    <Plus class="w-4 h-4" />
+                    {{ t('agents.addAgent') }}
+                </Button>
+            </div>
         </div>
 
         <!-- Error banner -->
@@ -312,6 +321,10 @@ useLiveRefresh('agents', fetchAgents)
                                             {{ t('agents.emptyDetail') }}
                                         </p>
                                     </div>
+                                    <Button v-if="authStore.isAdmin" size="sm" @click="openAddAgent">
+                                        <Plus class="w-4 h-4" />
+                                        {{ t('agents.addAgent') }}
+                                    </Button>
                                 </div>
                             </TableCell>
                         </TableRow>

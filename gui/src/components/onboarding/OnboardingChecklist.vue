@@ -24,6 +24,7 @@ import {
 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { useAddAgent } from '@/composables/useAddAgent'
 import { useLiveRefresh } from '@/composables/useLiveRefresh'
 import { onboardingProgress, useOnboardingDismissal, type OnboardingCounts, type OnboardingStepId } from '@/lib/onboarding'
 import { requestOrder } from '@/lib/requestOrder'
@@ -41,6 +42,7 @@ const { t } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 const { dismissed, dismiss } = useOnboardingDismissal()
+const { openAddAgent } = useAddAgent()
 
 const ICONS: Record<OnboardingStepId, Component> = {
     agent: Server,
@@ -209,7 +211,7 @@ function act(id: OnboardingStepId) {
     actionError.value = ''
     switch (id) {
         case 'agent':
-            router.push('/agents')
+            openAddAgent()
             break
         case 'destination':
             used.value.add('destination')

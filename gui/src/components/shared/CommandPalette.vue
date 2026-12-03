@@ -49,6 +49,7 @@ import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { useCommandPalette, readRecent, rememberRecent, type RecentEntry, type RecentKind } from '@/composables/useCommandPalette'
+import { useAddAgent } from '@/composables/useAddAgent'
 import { useTheme } from '@/composables/useTheme'
 import { rankGroups } from '@/lib/commandSearch'
 import { useOnboardingDismissal } from '@/lib/onboarding'
@@ -299,6 +300,7 @@ const objectActionItems = computed<PaletteItem[]>(() => {
 })
 
 const onboarding = useOnboardingDismissal()
+const { openAddAgent } = useAddAgent()
 
 const generalActionItems = computed<PaletteItem[]>(() => {
     const items: PaletteItem[] = []
@@ -306,6 +308,7 @@ const generalActionItems = computed<PaletteItem[]>(() => {
         items.push(
             { id: 'action:new-policy', kind: 'action', label: t('commandPalette.newPolicy'), icon: Plus, keywords: [t('nav.policies')], run: () => openSheet('policy') },
             { id: 'action:new-destination', kind: 'action', label: t('commandPalette.newDestination'), icon: Plus, keywords: [t('nav.destinations')], run: () => openSheet('destination') },
+            { id: 'action:add-agent', kind: 'action', label: t('commandPalette.addAgent'), icon: Plus, keywords: [t('nav.agents'), 'install', 'enroll'], run: () => { close(); openAddAgent() } },
         )
         // The dashboard's getting-started checklist, once hidden.
         if (onboarding.dismissed.value) {

@@ -118,6 +118,12 @@ type RouterConfig struct {
 	// AgentSecret is the shared bootstrap secret agents must present when enrolling.
 	AgentSecret string
 
+	// GRPCAddr is the gRPC listen address and GRPCInsecure whether it runs
+	// without TLS: the "Add agent" dialog writes them into a new agent's
+	// settings.
+	GRPCAddr     string
+	GRPCInsecure bool
+
 	// ServerVersion is the running server binary version (injected at build time
 	// via ldflags). Used by the version endpoint to report the current version
 	// and check for updates.
@@ -159,6 +165,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	// Registered without auto-PKI too: it then answers 405 with a proof that
 	// the agent can check (ADR 0023), instead of an unauthenticated 405.
 	enrollHandler := NewEnrollHandler(cfg.AutoCerts, cfg.AgentSecret, cfg.Logger)
+	agentInstallHandler := NewAgentInstallHandler(cfg.AgentSecret, cfg.GRPCAddr, grpcTLSMode(cfg), cfg.PublicBaseURL, cfg.ServerVersion, cfg.Audit, cfg.Logger)
 	agentHandler := NewAgentHandler(cfg.Agents, cfg.Policies, cfg.Destinations, cfg.AgentManager, cfg.Audit, cfg.Logger)
 	destinationHandler := NewDestinationHandler(cfg.Destinations, cfg.Policies, cfg.Agents, cfg.AgentManager, cfg.RetentionScheduler, cfg.CheckScheduler, cfg.SnapshotSync, cfg.Audit, cfg.Logger)
 	policyHandler := NewPolicyHandler(cfg.Policies, cfg.Agents, cfg.Jobs, cfg.Destinations, cfg.Scheduler, cfg.Pinger, cfg.Audit, cfg.Logger)
@@ -277,6 +284,8 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 
 			// Agents
 			r.Get("/agents", agentHandler.List)
+			r.With(RequireRole("admin")).Get("/agents/install", agentInstallHandler.Get)
+			r.With(RequireRole("admin")).Post("/agents/install/credential", agentInstallHandler.Credential)
 			r.Get("/agents/{id}", agentHandler.GetByID)
 			r.With(RequireRole("admin")).Patch("/agents/{id}", agentHandler.Update)
 			r.With(RequireRole("admin")).Delete("/agents/{id}", agentHandler.Delete)

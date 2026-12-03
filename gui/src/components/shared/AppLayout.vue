@@ -18,11 +18,15 @@ import {
     SidebarProvider,
     SidebarTrigger,
 } from "@/components/ui/sidebar"
-import { computed } from "vue"
+import { computed, defineAsyncComponent, ref, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useI18n } from "vue-i18n"
 import { useAuthStore } from "@/stores/auth"
 import { useAppShortcuts } from "@/composables/useShortcuts"
+import { useAddAgent } from "@/composables/useAddAgent"
+
+// The "Add agent" dialog, for admins, loaded the first time it opens.
+const AddAgentDialog = defineAsyncComponent(() => import("@/components/agents/AddAgentDialog.vue"))
 
 type Crumb = {
     label: string
@@ -36,6 +40,10 @@ const { t } = useI18n()
 const auth = useAuthStore()
 // Ctrl+K, "?" and the "g" navigation sequences, everywhere in the app.
 useAppShortcuts()
+
+const { addAgentOpen } = useAddAgent()
+const addAgentUsed = ref(false)
+watch(addAgentOpen, (open) => { if (open) addAgentUsed.value = true }, { immediate: true })
 
 const breadcrumbs = computed<Crumb[]>(() => {
     return route.matched
@@ -97,5 +105,6 @@ const breadcrumbs = computed<Crumb[]>(() => {
         </SidebarInset>
         <CommandPalette />
         <ShortcutsDialog />
+        <AddAgentDialog v-if="auth.isAdmin && addAgentUsed" />
     </SidebarProvider>
 </template>
