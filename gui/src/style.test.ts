@@ -83,3 +83,17 @@ describe.each([':root', '.dark'] as const)('colour tokens in %s', (selector) => 
     expect(ratio(t.get(fg)!, t.get(bg)!)).toBeGreaterThanOrEqual(3)
   })
 })
+
+describe.each([':root', '.dark'] as const)('token declarations in %s', (selector) => {
+  // A missing semicolon does not fail the build: the browser reads the next
+  // line as part of the value and drops both tokens, silently.
+  it('end every declaration with a semicolon', () => {
+    const start = css.indexOf(`\n${selector} {`)
+    const block = css.slice(start, css.indexOf('\n}', start))
+    const unterminated = block
+      .split('\n')
+      .map((line) => line.replace(/\/\*.*?\*\//g, '').trim())
+      .filter((line) => line.startsWith('--') && !line.endsWith(';'))
+    expect(unterminated).toEqual([])
+  })
+})
