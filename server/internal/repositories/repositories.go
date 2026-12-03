@@ -479,8 +479,9 @@ type JobRepository interface {
 	UpdateRetentionTagStatus(ctx context.Context, jobID, destID uuid.UUID, tag, status string, startedAt, endedAt *time.Time, errMsg string) error
 	ListRetentionTagsByJob(ctx context.Context, jobID uuid.UUID) ([]db.JobRetentionTag, error)
 	// RetentionTagsSweptSince returns the distinct tags swept on the
-	// destination by retention jobs that had not ended before since: the
-	// snapshots Arkeep itself may have forgotten after that time.
+	// destination by retention jobs whose forget of the tag had not ended
+	// before since (the job's end when the tag has none): the snapshots
+	// Arkeep itself may have forgotten after that time.
 	RetentionTagsSweptSince(ctx context.Context, destinationID uuid.UUID, since time.Time) ([]string, error)
 	// HasJobRunSince reports whether a job of jobType against the destination
 	// started and had not ended before since (it ran at some point after

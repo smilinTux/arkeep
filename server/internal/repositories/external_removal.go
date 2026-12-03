@@ -68,16 +68,25 @@ func (r *gormDestinationRepository) SetExternalPruneExpected(ctx context.Context
 }
 
 // RetentionTagsSweptSince returns the distinct tags swept on the destination
-// by retention jobs that had not ended before since, see
+// by retention jobs whose forget of that tag had not ended before since, see
 // JobRepository.RetentionTagsSweptSince. A tag row exists only once its sweep
 // was dispatched, so the jobs still waiting in the queue add none.
+//
+// The agent reports each tag's forget as it ends (its ended_at), before it
+// lists the repository for the reconcile of the same job. So the listing
+// that follows a sweep already shows what the sweep removed, and a snapshot
+// that vanishes after that listing is not the sweep's doing, even though the
+// job itself ends later. A tag without an end of its own (still running, or
+// an agent that did not report it) falls back to the end of its job.
 func (r *gormJobRepository) RetentionTagsSweptSince(ctx context.Context, destinationID uuid.UUID, since time.Time) ([]string, error) {
 	var tags []string
 	if err := r.db.WithContext(ctx).
 		Model(&db.JobRetentionTag{}).
 		Joins("INNER JOIN jobs ON jobs.id = job_retention_tags.job_id").
-		Where("job_retention_tags.destination_id = ? AND jobs.type = ? AND (jobs.ended_at IS NULL OR jobs.ended_at >= ?)",
-			destinationID, "retention", since.UTC()).
+		Where(`job_retention_tags.destination_id = ? AND jobs.type = ? AND (
+			(job_retention_tags.ended_at IS NOT NULL AND job_retention_tags.ended_at >= ?) OR
+			(job_retention_tags.ended_at IS NULL AND (jobs.ended_at IS NULL OR jobs.ended_at >= ?)))`,
+			destinationID, "retention", since.UTC(), since.UTC()).
 		Distinct("job_retention_tags.tag").
 		Order("job_retention_tags.tag").
 		Pluck("job_retention_tags.tag", &tags).Error; err != nil {

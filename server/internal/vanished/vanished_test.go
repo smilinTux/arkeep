@@ -285,6 +285,62 @@ func TestEvictionsAreJudgedAgainstArkeepSweeps(t *testing.T) {
 	}
 }
 
+// TestRemovalAfterTheSweepListingIsReported: a sweep lists the repository
+// after its forget, and that listing explains what the sweep removed. A
+// snapshot that the sweep kept and that is removed outside Arkeep right
+// after, before the sweep job itself has ended, is reported by the next
+// listing (a snapshot sync).
+func TestRemovalAfterTheSweepListingIsReported(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, nil)
+	e.backupSnapshot(t, "forgotten", t0)
+	e.backupSnapshot(t, "kept", t0.Add(time.Hour))
+	e.backupSnapshot(t, "newest", t0.Add(2*time.Hour))
+	baseline := t0.Add(10 * time.Hour)
+	e.reconcile(t, baseline, "forgotten", "kept", "newest")
+
+	// The sweep: its forget of the policy tag ends, it lists the repository
+	// (the reconcile of the same job), and only then does the job end.
+	sweepStart := baseline.Add(time.Hour)
+	forgetEnd := sweepStart.Add(time.Minute)
+	sweepListing := forgetEnd.Add(time.Minute)
+	jobEnd := sweepListing.Add(time.Minute)
+	j := &db.Job{AgentID: e.agent.ID, Type: "retention", Status: "running", StartedAt: &sweepStart}
+	if err := e.jobs.Create(ctx, j); err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	if err := e.jobs.CreateRetentionTag(ctx, &db.JobRetentionTag{JobID: j.ID, DestinationID: e.dest.ID, Tag: e.tag}); err != nil {
+		t.Fatalf("create retention tag: %v", err)
+	}
+	if err := e.jobs.UpdateRetentionTagStatus(ctx, j.ID, e.dest.ID, e.tag, "succeeded", &sweepStart, &forgetEnd, ""); err != nil {
+		t.Fatalf("UpdateRetentionTagStatus: %v", err)
+	}
+	if n := e.reconcile(t, sweepListing, "kept", "newest"); n != 1 {
+		t.Fatalf("sweep reconcile evicted %d, want 1", n)
+	}
+	if len(e.notifier.vanished) != 0 {
+		t.Fatalf("the sweep's own removal alerted: %+v", e.notifier.vanished)
+	}
+	j.Status, j.EndedAt = "succeeded", &jobEnd
+	if err := e.jobs.Update(ctx, j); err != nil {
+		t.Fatalf("end job: %v", err)
+	}
+
+	// restic forget kept, outside Arkeep, then a snapshot sync.
+	if n := e.reconcile(t, jobEnd.Add(time.Hour), "newest"); n != 1 {
+		t.Fatalf("sync evicted %d, want 1", n)
+	}
+	if len(e.notifier.vanished) != 1 {
+		t.Fatalf("alerts = %d, want 1 for the snapshot removed after the sweep", len(e.notifier.vanished))
+	}
+	if got := e.notifier.vanished[0].Snapshots; len(got) != 1 || got[0].ID != "kept" {
+		t.Errorf("alert snapshots = %+v, want kept", got)
+	}
+	if e.load(t).ExternalRemovalAt == nil {
+		t.Error("ExternalRemovalAt not set")
+	}
+}
+
 // TestBackupRecordsAreJudgedByTheirPolicy: the record of a snapshot made by
 // an Arkeep backup stores no restic tags, only its policy. A sweep of that
 // policy explains its eviction, as it does for a tagged record; without one

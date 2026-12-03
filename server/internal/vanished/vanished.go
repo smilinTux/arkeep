@@ -34,7 +34,10 @@
 //
 // Restic does not tell the server which snapshots a forget removed, so the
 // attribution is by tag and time: a snapshot removed outside Arkeep in the same
-// window as an Arkeep sweep of its tag passes as Arkeep's.
+// window as an Arkeep sweep of its tag passes as Arkeep's. The window of a
+// sweep closes when its forget of the tag ends: the sweep lists the
+// repository after that, so a removal noticed by a later listing is not the
+// sweep's (see JobRepository.RetentionTagsSweptSince).
 package vanished
 
 import (
