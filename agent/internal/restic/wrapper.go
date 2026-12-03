@@ -1283,6 +1283,170 @@ func parseFindVersions(raw []byte, ids []string, path string) ([]FileVersion, er
 	return out, nil
 }
 
+// DiffChange is one file that differs between two snapshots.
+type DiffChange struct {
+	Path string `json:"path"`
+	// Kind is "added", "removed" or "modified" (content or type changed).
+	Kind string `json:"kind"`
+	// Type and the sizes come from the snapshots themselves; they are empty
+	// for changes past the size lookup cap. SizeBefore is the size in the
+	// base snapshot, SizeAfter in the target.
+	Type       string `json:"type,omitempty"`
+	SizeBefore *int64 `json:"size_before,omitempty"`
+	SizeAfter  *int64 `json:"size_after,omitempty"`
+}
+
+// DiffStats is restic diff's tally of what one side has that the other has
+// not. Bytes counts the data blobs, after deduplication.
+type DiffStats struct {
+	Files int    `json:"files"`
+	Dirs  int    `json:"dirs"`
+	Bytes uint64 `json:"bytes"`
+}
+
+// SnapshotDiff is what changed from a base snapshot to a target snapshot.
+type SnapshotDiff struct {
+	// Changes lists changed files (not folders) in path order, at most the
+	// cap given to Diff; Truncated says some were left out.
+	Changes   []DiffChange `json:"changes"`
+	Truncated bool         `json:"truncated"`
+	// Counts tallies every changed file by kind, listed or not.
+	Counts  map[string]int `json:"counts"`
+	Added   DiffStats      `json:"added"`
+	Removed DiffStats      `json:"removed"`
+}
+
+// diffKinds maps restic diff's modifiers to change kinds: + added, - removed,
+// M content changed, T type changed (a file became a link, say).
+var diffKinds = map[string]string{"+": "added", "-": "removed", "M": "modified", "T": "modified"}
+
+// Diff compares two snapshots of one repository with restic diff, listing at
+// most maxChanges changed files, then looks up the type and sizes of the
+// first sizeLookup of them on both sides with one restic find, which reads
+// only the folders along those paths.
+func (w *Wrapper) Diff(ctx context.Context, dest Destination, base, target string, maxChanges, sizeLookup int) (SnapshotDiff, error) {
+	out := SnapshotDiff{Changes: []DiffChange{}, Counts: map[string]int{}}
+	cmd := w.buildCmd(ctx, dest, []string{"diff", "--json", "--no-lock", "--", base, target})
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return SnapshotDiff{}, fmt.Errorf("restic: failed to open stdout pipe: %w", err)
+	}
+	var stderrBuf strings.Builder
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Start(); err != nil {
+		return SnapshotDiff{}, fmt.Errorf("restic: failed to start: %w", err)
+	}
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		addDiffLine(&out, scanner.Bytes(), maxChanges)
+	}
+	if err := scanner.Err(); err != nil {
+		killAndWait(cmd)
+		return SnapshotDiff{}, fmt.Errorf("restic: error reading diff output: %w", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		return SnapshotDiff{}, commandError(err, stderrBuf.String())
+	}
+
+	lookup := out.Changes[:min(sizeLookup, len(out.Changes))]
+	if len(lookup) == 0 {
+		return out, nil
+	}
+	paths := make([]string, len(lookup))
+	for i, c := range lookup {
+		paths[i] = c.Path
+	}
+	raw, err := w.output(ctx, dest, buildFindPathsArgs([]string{base, target}, paths, runtime.GOOS))
+	if err != nil {
+		return SnapshotDiff{}, err
+	}
+	if err := fillDiffSizes(lookup, raw, base, target); err != nil {
+		return SnapshotDiff{}, err
+	}
+	return out, nil
+}
+
+// addDiffLine adds one line of restic diff --json output to d. Folders
+// (paths ending in "/") are left out: their files are listed, and the
+// statistics count them.
+func addDiffLine(d *SnapshotDiff, line []byte, maxChanges int) {
+	var ev struct {
+		MessageType string    `json:"message_type"`
+		Path        string    `json:"path"`
+		Modifier    string    `json:"modifier"`
+		Added       DiffStats `json:"added"`
+		Removed     DiffStats `json:"removed"`
+	}
+	if json.Unmarshal(line, &ev) != nil {
+		return
+	}
+	switch ev.MessageType {
+	case "statistics":
+		d.Added, d.Removed = ev.Added, ev.Removed
+	case "change":
+		kind, ok := diffKinds[ev.Modifier]
+		if !ok || strings.HasSuffix(ev.Path, "/") {
+			return
+		}
+		d.Counts[kind]++
+		if len(d.Changes) < maxChanges {
+			d.Changes = append(d.Changes, DiffChange{Path: ev.Path, Kind: kind})
+		} else {
+			d.Truncated = true
+		}
+	}
+}
+
+// buildFindPathsArgs is buildFindArgs for several paths.
+func buildFindPathsArgs(snapshotIDs, paths []string, goos string) []string {
+	args := buildFindArgs(snapshotIDs, paths[0], goos)
+	for _, p := range paths[1:] {
+		args = append(args, escapeGlob(p, goos))
+	}
+	return args
+}
+
+// fillDiffSizes sets the type and sizes of changes from restic find --json
+// output over the base and target snapshots.
+func fillDiffSizes(changes []DiffChange, raw []byte, base, target string) error {
+	var found []struct {
+		Snapshot string `json:"snapshot"`
+		Matches  []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			Size int64  `json:"size"`
+		} `json:"matches"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &found); err != nil {
+		return fmt.Errorf("restic: cannot read find output: %w", err)
+	}
+	at := make(map[string]int, len(changes))
+	for i, c := range changes {
+		at[c.Path] = i
+	}
+	for _, f := range found {
+		isBase, isTarget := strings.HasPrefix(f.Snapshot, base), strings.HasPrefix(f.Snapshot, target)
+		for _, m := range f.Matches {
+			i, ok := at[m.Path]
+			if !ok {
+				continue
+			}
+			size := m.Size
+			if isBase {
+				changes[i].SizeBefore = &size
+			}
+			if isTarget {
+				changes[i].SizeAfter = &size
+				changes[i].Type = m.Type
+			} else if changes[i].Type == "" {
+				changes[i].Type = m.Type
+			}
+		}
+	}
+	return nil
+}
+
 // StatsResult holds the real on-disk footprint of a restic repository.
 type StatsResult struct {
 	// TotalSize is the deduplicated, compressed size of all data stored in the

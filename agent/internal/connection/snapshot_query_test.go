@@ -22,6 +22,8 @@ func TestAnswerSnapshotQuery(t *testing.T) {
 		{"versions without a path", `{"op":"file_versions","file_versions":{"restic_snapshot_ids":["a"]}}`, "needs snapshot IDs and a path"},
 		{"versions without snapshots", `{"op":"file_versions","file_versions":{"path":"/a"}}`, "needs snapshot IDs and a path"},
 		{"versions without restic", `{"op":"file_versions","file_versions":{"restic_snapshot_ids":["a"],"path":"/a"}}`, "restic is unavailable"},
+		{"diff without a base", `{"op":"diff","diff":{"target":"b"}}`, "needs a base and a target"},
+		{"diff without restic", `{"op":"diff","diff":{"base":"a","target":"b"}}`, "restic is unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := m.answerSnapshotQuery(context.Background(), []byte(tc.payload))
@@ -40,32 +42,49 @@ func TestSnapshotQueryPayloadContract(t *testing.T) {
 	}
 }
 
-// TestFileVersionsQueryContract decodes the server's file_versions query
-// strictly: a field renamed on either side fails here.
-func TestFileVersionsQueryContract(t *testing.T) {
-	raw, err := os.ReadFile("../../../shared/testdata/contract/query-file-versions.json")
+// strictQueryDecode decodes the input of the server's query in the golden
+// file name, the field op of its JSON, into v and fails on any field the
+// agent does not know.
+func strictQueryDecode(t *testing.T, name, op string, v any) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../shared/testdata/contract/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var outer struct {
-		Op           string         `json:"op"`
-		FileVersions map[string]any `json:"file_versions"`
-	}
+	var outer map[string]any
 	if err := json.Unmarshal(raw, &outer); err != nil {
 		t.Fatal(err)
 	}
+	if outer["op"] != op {
+		t.Fatalf("%s: op = %v, want %s", name, outer["op"], op)
+	}
+	input, _ := outer[op].(map[string]any)
 	// The agent does not use the destination's ID.
-	if dest, ok := outer.FileVersions["destination"].(map[string]any); ok {
+	if dest, ok := input["destination"].(map[string]any); ok {
 		delete(dest, "destination_id")
 	}
-	inner, _ := json.Marshal(outer.FileVersions)
+	inner, _ := json.Marshal(input)
 	dec := json.NewDecoder(bytes.NewReader(inner))
 	dec.DisallowUnknownFields()
-	var q fileVersionsQuery
-	if err := dec.Decode(&q); err != nil {
-		t.Fatalf("agent cannot decode the server file_versions query: %v", err)
+	if err := dec.Decode(v); err != nil {
+		t.Fatalf("agent cannot decode the server %s query: %v", op, err)
 	}
-	if outer.Op != "file_versions" || q.Path == "" || len(q.ResticSnapshotIDs) != 2 || q.RepoPassword == "" || q.Destination.RepoURL == "" {
+}
+
+// TestFileVersionsQueryContract decodes the server's file_versions query
+// strictly: a field renamed on either side fails here.
+func TestFileVersionsQueryContract(t *testing.T) {
+	var q fileVersionsQuery
+	strictQueryDecode(t, "query-file-versions.json", "file_versions", &q)
+	if q.Path == "" || len(q.ResticSnapshotIDs) != 2 || q.RepoPassword == "" || q.Destination.RepoURL == "" {
+		t.Errorf("query not decoded: %+v", q)
+	}
+}
+
+func TestDiffQueryContract(t *testing.T) {
+	var q snapshotDiffQuery
+	strictQueryDecode(t, "query-diff.json", "diff", &q)
+	if q.Base == "" || q.Target == "" || q.RepoPassword == "" || q.Destination.RepoURL == "" {
 		t.Errorf("query not decoded: %+v", q)
 	}
 }

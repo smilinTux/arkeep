@@ -2,6 +2,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -394,6 +395,22 @@ func TestListSeries(t *testing.T) {
 	}
 	if got := ids(rows); total != 4 || len(got) != 3 || got[0] != "s4" || got[2] != "s2" {
 		t.Errorf("policy series = %v (total %d), want [s4 s3 s2] of 4", got, total)
+	}
+
+	var s3 db.Snapshot
+	if err := f.gormDB.Where("snapshot_id = ?", "s3").First(&s3).Error; err != nil {
+		t.Fatal(err)
+	}
+	prev, err := f.repo.PreviousInSeries(ctx, &s3)
+	if err != nil || prev.SnapshotID != "s2" {
+		t.Errorf("PreviousInSeries(s3) = %v, %v, want s2", prev, err)
+	}
+	var s1 db.Snapshot
+	if err := f.gormDB.Where("snapshot_id = ?", "s1").First(&s1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.repo.PreviousInSeries(ctx, &s1); !errors.Is(err, ErrNotFound) {
+		t.Errorf("PreviousInSeries(s1) error = %v, want ErrNotFound", err)
 	}
 
 	rows, total, err = f.repo.ListSeries(ctx, imp, 10)

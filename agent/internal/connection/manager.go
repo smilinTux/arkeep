@@ -837,7 +837,23 @@ type snapshotQueryPayload struct {
 	// FileVersions asks for one path in several snapshots, for op
 	// "file_versions".
 	FileVersions *fileVersionsQuery `json:"file_versions,omitempty"`
+	// Diff compares two snapshots, for op "diff".
+	Diff *snapshotDiffQuery `json:"diff,omitempty"`
 }
+
+// snapshotDiffQuery names a repository and two snapshots in it.
+type snapshotDiffQuery struct {
+	snapshotAccess
+	Base   string `json:"base"`
+	Target string `json:"target"`
+}
+
+// diffMaxChanges caps the files a snapshot diff lists, and diffSizeLookup the
+// first of them whose sizes it looks up.
+const (
+	diffMaxChanges = 1000
+	diffSizeLookup = 500
+)
 
 // fileVersionsQuery names a repository, snapshots in it and a path.
 type fileVersionsQuery struct {
@@ -911,6 +927,19 @@ func (m *Manager) answerSnapshotQuery(ctx context.Context, payload []byte) ([]by
 			return nil, err
 		}
 		return json.Marshal(versions)
+	case "diff":
+		d := q.Diff
+		if d == nil || d.Base == "" || d.Target == "" {
+			return nil, errors.New("diff needs a base and a target snapshot")
+		}
+		if m.wrapper == nil {
+			return nil, errors.New("restic is unavailable on this agent")
+		}
+		diff, err := m.wrapper.Diff(ctx, m.resticDestination(d.snapshotAccess), d.Base, d.Target, diffMaxChanges, diffSizeLookup)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(diff)
 	default:
 		return nil, fmt.Errorf("this agent does not support the snapshot query %q: update the agent", q.Op)
 	}

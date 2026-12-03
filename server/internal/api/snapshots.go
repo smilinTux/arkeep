@@ -212,6 +212,37 @@ type snapshotQueryPayload struct {
 	// FileVersions asks for one path in several snapshots, for op
 	// "file_versions".
 	FileVersions *fileVersionsPayload `json:"file_versions,omitempty"`
+	// Diff compares two snapshots of one repository, for op "diff".
+	Diff *snapshotDiffPayload `json:"diff,omitempty"`
+}
+
+// snapshotDiffPayload asks the agent what changed from the base snapshot to
+// the target snapshot (restic diff).
+type snapshotDiffPayload struct {
+	RepoPassword string            `json:"repo_password"`
+	Destination  destinationFields `json:"destination"`
+	Base         string            `json:"base"`
+	Target       string            `json:"target"`
+}
+
+// snapshotRef names one side of a diff.
+type snapshotRef struct {
+	ID               string `json:"id"`
+	ResticSnapshotID string `json:"restic_snapshot_id"`
+	CreatedAt        string `json:"created_at"`
+}
+
+func refOf(s *db.Snapshot) snapshotRef {
+	return snapshotRef{ID: s.ID.String(), ResticSnapshotID: s.SnapshotID, CreatedAt: s.SnapshotAt.UTC().Format(time.RFC3339)}
+}
+
+// snapshotDiffResponse is what changed from Base to Target. Diff is the
+// agent's answer: the changed files with their kind and sizes, the counts per
+// kind, and restic's tally of files, folders and bytes added and removed.
+type snapshotDiffResponse struct {
+	Base   snapshotRef     `json:"base"`
+	Target snapshotRef     `json:"target"`
+	Diff   json.RawMessage `json:"diff"`
 }
 
 // fileVersionsPayload asks the agent for path in each of the snapshots of
@@ -848,6 +879,77 @@ func (h *SnapshotHandler) FileVersions(w http.ResponseWriter, r *http.Request) {
 		items = append(items, item)
 	}
 	Ok(w, fileVersionsResponse{Path: path, Items: items, Total: total})
+}
+
+// Diff handles GET /api/v1/snapshots/{id}/diff[?base=<id>][&agent_id=<id>].
+// It returns what changed from the base snapshot to this one: by default the
+// snapshot taken just before it in its series (its policy on its
+// destination), or any other snapshot of the same destination. The agent
+// answers with restic diff, plus the sizes of the listed files.
+func (h *SnapshotHandler) Diff(w http.ResponseWriter, r *http.Request) {
+	snapshotID, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	var baseID uuid.UUID
+	if b := r.URL.Query().Get("base"); b != "" {
+		id, err := uuid.Parse(b)
+		if err != nil {
+			ErrBadRequest(w, "invalid base: must be a valid UUID")
+			return
+		}
+		if id == snapshotID {
+			ErrBadRequest(w, "pick two different snapshots to compare")
+			return
+		}
+		baseID = id
+	}
+
+	access, agentID, ok := h.openSnapshot(w, r, snapshotID, r.URL.Query().Get("agent_id"), "diff")
+	if !ok {
+		return
+	}
+	target, err := h.repo.GetByID(r.Context(), snapshotID)
+	if err != nil {
+		h.logger.Error("failed to load snapshot", zap.String("action", "diff"), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	var base *db.Snapshot
+	if baseID != uuid.Nil {
+		base, err = h.repo.GetByID(r.Context(), baseID)
+		if errors.Is(err, repositories.ErrNotFound) {
+			ErrBadRequest(w, "the base snapshot does not exist")
+			return
+		}
+		if err == nil && base.DestinationID != target.DestinationID {
+			ErrBadRequest(w, "both snapshots must be in the same destination")
+			return
+		}
+	} else {
+		base, err = h.repo.PreviousInSeries(r.Context(), target)
+		if errors.Is(err, repositories.ErrNotFound) {
+			ErrUnprocessable(w, "this is the first snapshot of its policy on this destination: there is no earlier snapshot to compare it with")
+			return
+		}
+	}
+	if err != nil {
+		h.logger.Error("failed to load the base snapshot", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	result, ok := h.snapshotQuery(w, r, agentID, snapshotQueryPayload{Op: "diff", Diff: &snapshotDiffPayload{
+		RepoPassword: access.RepoPassword,
+		Destination:  access.Destination,
+		Base:         base.SnapshotID,
+		Target:       target.SnapshotID,
+	}}, "snapshot diff")
+	if !ok {
+		return
+	}
+	Ok(w, snapshotDiffResponse{Base: refOf(base), Target: refOf(target), Diff: json.RawMessage(result)})
 }
 
 // snapshotQuery asks agentID the question in q (JOB_TYPE_SNAPSHOT_QUERY) and

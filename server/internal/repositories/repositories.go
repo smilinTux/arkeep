@@ -497,6 +497,9 @@ type SnapshotRepository interface {
 	// ListSeries returns the snapshots of the same series as s, newest first
 	// and at most limit, with the size of the series. See the implementation.
 	ListSeries(ctx context.Context, s *db.Snapshot, limit int) ([]db.Snapshot, int64, error)
+	// PreviousInSeries returns the snapshot of s's series taken just before
+	// s, or ErrNotFound.
+	PreviousInSeries(ctx context.Context, s *db.Snapshot) (*db.Snapshot, error)
 }
 
 // -----------------------------------------------------------------------------

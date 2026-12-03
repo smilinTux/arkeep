@@ -1765,3 +1765,60 @@ func TestParseFindVersions(t *testing.T) {
 		t.Error("parseFindVersions(invalid) succeeded")
 	}
 }
+
+func TestAddDiffLine(t *testing.T) {
+	d := SnapshotDiff{Changes: []DiffChange{}, Counts: map[string]int{}}
+	for _, l := range []string{
+		`{"message_type":"change","path":"/d/new/","modifier":"+"}`,
+		`{"message_type":"change","path":"/d/new/a.txt","modifier":"+"}`,
+		`{"message_type":"change","path":"/d/b.txt","modifier":"M"}`,
+		`{"message_type":"change","path":"/d/c","modifier":"T"}`,
+		`{"message_type":"change","path":"/d/old.txt","modifier":"-"}`,
+		`{"message_type":"change","path":"/d/odd","modifier":"?"}`,
+		`{"message_type":"statistics","changed_files":1,"added":{"files":1,"dirs":1,"bytes":40},"removed":{"files":1,"bytes":9}}`,
+		`not json`,
+	} {
+		addDiffLine(&d, []byte(l), 3)
+	}
+	want := []DiffChange{{Path: "/d/new/a.txt", Kind: "added"}, {Path: "/d/b.txt", Kind: "modified"}, {Path: "/d/c", Kind: "modified"}}
+	if !reflect.DeepEqual(d.Changes, want) || !d.Truncated {
+		t.Errorf("changes = %+v (truncated %v), want %+v and truncated", d.Changes, d.Truncated, want)
+	}
+	if !reflect.DeepEqual(d.Counts, map[string]int{"added": 1, "modified": 2, "removed": 1}) {
+		t.Errorf("counts = %v", d.Counts)
+	}
+	if d.Added != (DiffStats{Files: 1, Dirs: 1, Bytes: 40}) || d.Removed != (DiffStats{Files: 1, Bytes: 9}) {
+		t.Errorf("stats = %+v %+v", d.Added, d.Removed)
+	}
+}
+
+func TestBuildFindPathsArgs(t *testing.T) {
+	got := buildFindPathsArgs([]string{"aaa", "bbb"}, []string{"/d/a*", "/d/b"}, "linux")
+	want := []string{"find", "--json", "--no-lock", "--snapshot", "aaa", "--snapshot", "bbb", "--", `/d/a\*`, "/d/b"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("buildFindPathsArgs() = %q, want %q", got, want)
+	}
+}
+
+func TestFillDiffSizes(t *testing.T) {
+	changes := []DiffChange{{Path: "/d/a", Kind: "modified"}, {Path: "/d/gone", Kind: "removed"}, {Path: "/d/new", Kind: "added"}}
+	raw := []byte(`[{"snapshot":"aaaa1111ff","matches":[{"path":"/d/a","type":"file","size":10},{"path":"/d/gone","type":"symlink","size":0}]},
+{"snapshot":"bbbb2222ff","matches":[{"path":"/d/a","type":"file","size":12},{"path":"/d/new","type":"file","size":5},{"path":"/d/other","type":"file","size":1}]}]`)
+	if err := fillDiffSizes(changes, raw, "aaaa1111", "bbbb2222"); err != nil {
+		t.Fatal(err)
+	}
+	size := func(p *int64) any {
+		if p == nil {
+			return nil
+		}
+		return *p
+	}
+	got := [][]any{}
+	for _, c := range changes {
+		got = append(got, []any{c.Type, size(c.SizeBefore), size(c.SizeAfter)})
+	}
+	want := [][]any{{"file", int64(10), int64(12)}, {"symlink", int64(0), nil}, {"file", nil, int64(5)}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sizes = %v, want %v", got, want)
+	}
+}

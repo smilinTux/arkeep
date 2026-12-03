@@ -326,6 +326,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RequireRole("admin")).Post("/snapshots/{id}/restore/preview", snapshotHandler.PreviewRestore)
 			r.With(RequireRole("admin")).Get("/snapshots/{id}/browse", snapshotHandler.Browse)
 			r.With(RequireRole("admin")).Get("/snapshots/{id}/versions", snapshotHandler.FileVersions)
+			r.With(RequireRole("admin")).Get("/snapshots/{id}/diff", snapshotHandler.Diff)
 			r.With(RequireRole("admin")).Post("/snapshots/{id}/download", snapshotHandler.CreateDownload)
 
 			// Notifications

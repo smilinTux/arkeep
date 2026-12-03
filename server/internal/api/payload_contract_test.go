@@ -64,6 +64,15 @@ func TestPayloadContract(t *testing.T) {
 				Path:              "/data/docs/report.xlsx",
 			},
 		},
+		"query-diff.json": snapshotQueryPayload{
+			Op: "diff",
+			Diff: &snapshotDiffPayload{
+				RepoPassword: "repo-secret",
+				Destination:  contractDestination(),
+				Base:         "0123456789ab",
+				Target:       "abc123def456",
+			},
+		},
 		"browse.json": snapshotBrowsePayload{
 			snapshotRepoAccess: contractAccess(),
 			Path:               "/data",
