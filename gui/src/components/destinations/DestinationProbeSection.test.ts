@@ -89,11 +89,51 @@ describe('DestinationProbeSection', () => {
     expect(wrapper.find('[data-testid="probe-run"]').attributes('disabled')).toBeDefined()
   })
 
-  it('shows a stored probe, marked stale after an edit', async () => {
+  it('shows a stored probe, marked stale when what it tested changed', async () => {
     const { role: _role, ...record } = response
-    const wrapper = await mount({ ...destination, updated_at: '2026-12-02T09:00:00Z', probe_results: { backup: record } })
+    const wrapper = await mount({ ...destination, probe_results: { backup: { ...record, stale: true } } })
     expect(wrapper.find('[data-testid="probe-result-backup"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="probe-stale"]').exists()).toBe(true)
+  })
+
+  it('does not mark a probe stale for an unrelated edit of the destination', async () => {
+    const { role: _role, ...record } = response
+    // updated_at moved after the probe (another role's probe, a rename,
+    // bookkeeping), but the server says the probed target is unchanged.
+    const wrapper = await mount({ ...destination, updated_at: '2026-12-02T09:00:00Z', probe_results: { backup: { ...record, stale: false } } })
+    expect(wrapper.find('[data-testid="probe-stale"]').exists()).toBe(false)
+  })
+
+  it('offers no credential role where the API knows no maintenance credentials', async () => {
+    const wrapper = await mount()
+    expect(wrapper.find('[data-testid="probe-role"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="probe-role-hint"]').exists()).toBe(false)
+  })
+
+  it('disables the maintenance role, with a hint, when the destination has no maintenance credentials', async () => {
+    vi.mocked(api).mockResolvedValue({ data: response })
+    const wrapper = await mount({ ...destination, has_maintenance_credentials: false } as Destination)
+    const maintenance = wrapper.find('[data-testid="probe-role"] option[value="maintenance"]')
+    expect(maintenance.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="probe-role-hint"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="probe-run"]').trigger('click')
+    await settle()
+    expect(api).toHaveBeenCalledWith('/api/v1/destinations/d1/probe', { method: 'POST', body: { agent_id: 'a1', role: 'backup' } })
+  })
+
+  it('tests the maintenance credentials when the admin picks them', async () => {
+    vi.mocked(api).mockResolvedValue({ data: { ...response, role: 'maintenance' } })
+    const wrapper = await mount({ ...destination, has_maintenance_credentials: true } as Destination)
+    expect(wrapper.find('[data-testid="probe-role-hint"]').exists()).toBe(false)
+    const maintenance = wrapper.find('[data-testid="probe-role"] option[value="maintenance"]')
+    expect(maintenance.attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('[data-testid="probe-role"]').setValue('maintenance')
+    await wrapper.find('[data-testid="probe-run"]').trigger('click')
+    await settle()
+    expect(api).toHaveBeenCalledWith('/api/v1/destinations/d1/probe', { method: 'POST', body: { agent_id: 'a1', role: 'maintenance' } })
+    expect(wrapper.find('[data-testid="probe-result-maintenance"]').exists()).toBe(true)
   })
 
   it('shows why the test could not run', async () => {
