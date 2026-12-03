@@ -26,6 +26,7 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import ActivityCharts from '@/components/dashboard/ActivityCharts.vue'
 import FleetHealth from '@/components/dashboard/FleetHealth.vue'
+import BackupCalendar from '@/components/shared/BackupCalendar.vue'
 
 // ---------------------------------------------------------------------------
 // Local types — mirror dashboardResponse in server/internal/api/dashboard.go
@@ -61,6 +62,7 @@ const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
 const activityCharts = useTemplateRef<InstanceType<typeof ActivityCharts>>('activityCharts')
 const fleetHealth = useTemplateRef<InstanceType<typeof FleetHealth>>('fleetHealth')
+const backupCalendar = useTemplateRef<InstanceType<typeof BackupCalendar>>('backupCalendar')
 
 // ---------------------------------------------------------------------------
 // Data fetching — dashboard aggregates + last 5 jobs in parallel
@@ -72,9 +74,11 @@ const beginRequest = requestOrder()
 
 async function fetchAll({ quiet = false }: FetchOptions = {}) {
     const request = beginRequest()
-    // The fleet health and the activity charts load their own data alongside.
+    // The fleet health, the activity charts and the calendar load their own
+    // data alongside.
     void fleetHealth.value?.refresh({ quiet })
     void activityCharts.value?.refresh({ quiet })
+    void backupCalendar.value?.refresh({ quiet })
     if (!quiet) {
         loading.value = true
         error.value = null
@@ -236,6 +240,9 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
 
         <!-- ── Activity charts ─────────────────────────────────────────────────── -->
         <ActivityCharts ref="activityCharts" />
+
+        <!-- ── Backup calendar: a year of the fleet's backups ─────────────────── -->
+        <BackupCalendar ref="backupCalendar" />
 
         <!-- ── Recent jobs ────────────────────────────────────────────────────── -->
         <Card>

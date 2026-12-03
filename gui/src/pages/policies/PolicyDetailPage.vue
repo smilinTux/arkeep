@@ -38,6 +38,7 @@ import {
 } from '@lucide/vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import BackupCalendar from '@/components/shared/BackupCalendar.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import { jobBadge } from '@/lib/jobUtils'
@@ -352,6 +353,9 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                 <Skeleton class="w-full h-8" />
             </div>
         </div>
+
+        <!-- Backup calendar: a year of backups, a day opens its jobs -->
+        <BackupCalendar :policy-id="policyId" live />
 
         <!-- ── Recent Jobs ─────────────────────────────────────────────────── -->
         <div class="flex flex-col gap-3">

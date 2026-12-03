@@ -86,4 +86,23 @@ describe('JobsPage', () => {
     expect(badge.attributes('title')).toBe('1 of 2 destinations failed')
     expect(wrapper.get('[data-testid="partial-summary"]').text()).toBe('1 of 2 destinations failed')
   })
+
+  it('lists the jobs of the calendar day in the URL, until the day is cleared', async () => {
+    api.mockResolvedValue(jobsResponse('day'))
+    const { wrapper } = await mountPage(JobsPage, { path: '/jobs?day=2026-11-21&type=backup&policy_id=p1' })
+    expect(api).toHaveBeenLastCalledWith('/api/v1/jobs?limit=50&offset=0&type=backup&policy_id=p1&day=2026-11-21')
+    const chip = wrapper.get('[data-testid="day-filter"]')
+    expect(chip.text()).toBe('Sat, Nov 21')
+    await chip.trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/api/v1/jobs?limit=50&offset=0&type=backup&policy_id=p1')
+    expect(wrapper.find('[data-testid="day-filter"]').exists()).toBe(false)
+  })
+
+  it('ignores a day that is not a date', async () => {
+    api.mockResolvedValue(jobsResponse('any'))
+    const { wrapper } = await mountPage(JobsPage, { path: '/jobs?day=yesterday' })
+    expect(api).toHaveBeenLastCalledWith('/api/v1/jobs?limit=50&offset=0')
+    expect(wrapper.find('[data-testid="day-filter"]').exists()).toBe(false)
+  })
 })

@@ -36,6 +36,7 @@ import {
     ClipboardList,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import BackupCalendar from '@/components/shared/BackupCalendar.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import { agentBadge } from '@/lib/status'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -439,6 +440,9 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                 {{ t('agentDetail.heartbeatNote', { n: MAX_POINTS }) }}
             </p>
         </div>
+
+        <!-- Backup calendar: a year of backups, a day opens its jobs -->
+        <BackupCalendar :agent-id="agentId" live />
 
         <!-- Recent jobs -->
         <div class="flex flex-col gap-3">

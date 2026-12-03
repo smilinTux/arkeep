@@ -21,7 +21,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { BriefcaseBusiness } from '@lucide/vue'
+import { BriefcaseBusiness, CalendarDays, X } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
@@ -29,6 +29,7 @@ import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
 import { destinationFailureSummary, isPartial, jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import { formatElapsed } from '@/lib/format'
+import { formatCalendarDate } from '@/lib/calendar'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 
@@ -63,6 +64,8 @@ const typeFilter = ref<JobType | 'all'>((route.query.type as JobType | 'all') ||
 const policyIdFilter = ref<string>((route.query.policy_id as string) || '')
 const agentIdFilter = ref<string>((route.query.agent_id as string) || '')
 const destinationIdFilter = ref<string>((route.query.destination_id as string) || '')
+// A UTC day ("YYYY-MM-DD"), set by a click on the backup calendar.
+const dayFilter = ref<string>(/^\d{4}-\d{2}-\d{2}$/.test(String(route.query.day ?? '')) ? String(route.query.day) : '')
 const page = ref(Number(route.query.page) || 1)
 
 // ---------------------------------------------------------------------------
@@ -87,6 +90,7 @@ function syncUrl() {
     if (policyIdFilter.value) query.policy_id = policyIdFilter.value
     if (agentIdFilter.value) query.agent_id = agentIdFilter.value
     if (destinationIdFilter.value) query.destination_id = destinationIdFilter.value
+    if (dayFilter.value) query.day = dayFilter.value
     if (page.value > 1) query.page = String(page.value)
     router.replace({ query })
 }
@@ -113,6 +117,7 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
         if (policyIdFilter.value) params.set('policy_id', policyIdFilter.value)
         if (agentIdFilter.value) params.set('agent_id', agentIdFilter.value)
         if (destinationIdFilter.value) params.set('destination_id', destinationIdFilter.value)
+        if (dayFilter.value) params.set('day', dayFilter.value)
         const res = await api<ApiResponse<JobListResponse>>(`/api/v1/jobs?${params}`)
         if (!request.show()) return
         jobs.value = res.data.items
@@ -127,7 +132,7 @@ async function fetchJobs({ quiet = false }: FetchOptions = {}) {
 }
 
 // Re-fetch when filters change; reset to page 1.
-watch([statusFilter, typeFilter], () => {
+watch([statusFilter, typeFilter, dayFilter], () => {
     page.value = 1
     fetchJobs()
 })
@@ -166,7 +171,7 @@ useLiveRefresh('jobs', fetchJobs)
         </Alert>
 
         <!-- Filter bar -->
-        <div class="flex items-center gap-3">
+        <div class="flex flex-wrap items-center gap-3">
             <Select v-model="statusFilter">
                 <SelectTrigger class="w-40">
                     <SelectValue :placeholder="t('jobs.allStatuses')" />
@@ -196,6 +201,12 @@ useLiveRefresh('jobs', fetchJobs)
                     <SelectItem value="repair">{{ t('jobType.repair') }}</SelectItem>
                 </SelectContent>
             </Select>
+
+            <!-- The day picked on the backup calendar, removable -->
+            <Button v-if="dayFilter" variant="secondary" size="sm" class="h-9 gap-1.5" data-testid="day-filter"
+                :aria-label="t('jobs.clearDay', { day: formatCalendarDate(dayFilter) })" @click="dayFilter = ''">
+                <CalendarDays aria-hidden="true" />{{ formatCalendarDate(dayFilter) }}<X aria-hidden="true" />
+            </Button>
 
             <!-- Result count -->
             <span v-if="!loading" class="text-sm text-muted-foreground">

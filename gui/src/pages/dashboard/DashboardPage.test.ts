@@ -59,6 +59,7 @@ function answer(jobs: unknown) {
 function route(url: string) {
   if (url.startsWith('/api/v1/dashboard/activity')) return Promise.resolve(activity)
   if (url === '/api/v1/dashboard/health') return Promise.resolve(health)
+  if (url.startsWith('/api/v1/dashboard/calendar')) return Promise.resolve({ data: { days: 1, since: null, items: [] } })
   if (url === '/api/v1/dashboard') return Promise.resolve(dashboard)
   return pending.shift()
 }

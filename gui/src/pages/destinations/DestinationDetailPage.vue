@@ -39,6 +39,7 @@ import {
     DatabaseBackup,
 } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import BackupCalendar from '@/components/shared/BackupCalendar.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
 import type { Destination, Job, ApiResponse, SyncDestinationResponse } from '@/types'
@@ -495,6 +496,9 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
         <!-- ── Maintenance & repair (ADR 0026) ─────────────────────────────── -->
         <DestinationRepairSection v-if="!loading && destination && authStore.isAdmin"
             :destination="destination" @changed="onRepairChanged" />
+
+        <!-- Backup calendar: a year of backups, a day opens its jobs -->
+        <BackupCalendar :destination-id="destinationId" live />
 
         <!-- ── Recent Jobs (backups + retention runs) ─────────────────────── -->
         <div class="flex flex-col gap-3">

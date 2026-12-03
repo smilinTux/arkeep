@@ -451,6 +451,37 @@ const en = {
     complete: 'Sync complete — {changes}. {found}.',
     upToDate: 'Already up to date — {found}.',
   },
+  // The backup calendar (components/shared/BackupCalendar.vue): a year of
+  // UTC days, weeks by weekdays.
+  calendar: {
+    title: 'Backups, last 12 months',
+    view: 'Calendar view',
+    mode: { outcome: 'Outcome', data: 'Data added' },
+    gridLabel: 'Backups per day',
+    help: 'Point at or focus a day for details, select it to see its jobs. Arrow keys move between days.',
+    summaryNone: 'No backups in the last 12 months',
+    summaryActive: '{n} day with backups | {n} days with backups',
+    summaryFailed: '{n} with failures | {n} with failures',
+    summaryPartial: '{n} partly failed | {n} partly failed',
+    summaryMissed: '{n} missed | {n} missed',
+    loadFailed: 'Could not load the backup calendar.',
+    retry: 'Try again',
+    legendLabel: 'Legend',
+    legend: { ok: 'Succeeded', partial: 'Partial', failed: 'Failed', missed: 'Missed', none: 'No backup' },
+    less: 'Less',
+    more: 'More',
+    cell: {
+      label: '{date}: {details}',
+      none: '{date}: no backups',
+      before: '{date}: before backups began',
+      succeeded: '{n} succeeded',
+      partial: '{n} partial',
+      failed: '{n} failed',
+      running: '{n} running',
+      missed: '{n} scheduled run missed | {n} scheduled runs missed',
+      added: '{size} added',
+    },
+  },
   dashboard: {
     title: 'Dashboard',
     subtitle: 'Overview of your backup infrastructure.',
@@ -1316,6 +1347,7 @@ const en = {
     cancel: 'Cancel',
   },
   jobs: {
+    clearDay: 'Show every day, not only {day}',
     // A partial job's tooltip and caption: some destinations failed.
     destinationsFailed: '{failed} of {total} destination failed | {failed} of {total} destinations failed',
     title: 'Jobs',
