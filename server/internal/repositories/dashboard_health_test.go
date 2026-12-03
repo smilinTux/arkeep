@@ -343,3 +343,127 @@ func TestGetHealth(t *testing.T) {
 		t.Errorf("db-01 counts %d backups over its days, want 3", total)
 	}
 }
+
+func TestMaintenanceOverdue(t *testing.T) {
+	now := time.Now().UTC()
+	ago := func(h int) *time.Time { at := now.Add(-time.Duration(h) * time.Hour); return &at }
+	created := now.Add(-100 * time.Hour)
+	for _, tc := range []struct {
+		name string
+		m    MaintenanceHealth
+		want bool
+	}{
+		{"succeeded within the limit", MaintenanceHealth{LastSuccessAt: ago(10), StaleLimit: 48 * time.Hour}, false},
+		{"no success within the limit", MaintenanceHealth{LastSuccessAt: ago(49), StaleLimit: 48 * time.Hour}, true},
+		{"never succeeded since created long ago", MaintenanceHealth{StaleLimit: 48 * time.Hour}, true},
+		{"unwatched schedule", MaintenanceHealth{LastSuccessAt: ago(1000)}, false},
+		{"reported overdue, nothing since", MaintenanceHealth{LastSuccessAt: ago(5), StaleLimit: 48 * time.Hour, StaleSince: ago(1)}, true},
+		{"reported overdue, succeeded since", MaintenanceHealth{LastSuccessAt: ago(1), StaleLimit: 48 * time.Hour, StaleSince: ago(2)}, false},
+	} {
+		if got := maintenanceOverdue(&tc.m, created, now); got != tc.want {
+			t.Errorf("%s: maintenanceOverdue = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestGetHealthReportsOverdueMaintenance: a destination whose retention has
+// not run within its limit is stale, and so is the machine that runs its
+// maintenance, even with healthy backups; a recent check keeps a destination
+// healthy; maintenance that is not on schedule is not judged.
+func TestGetHealthReportsOverdueMaintenance(t *testing.T) {
+	gdb := newTestDB(t)
+	repo := NewDashboardRepository(gdb)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	hourAgo := now.Add(-time.Hour)
+
+	maint := &db.Agent{Name: "maint", Status: "online"}
+	other := &db.Agent{Name: "other", Status: "online"}
+	for _, a := range []*db.Agent{maint, other} {
+		if err := gdb.Create(a).Error; err != nil {
+			t.Fatalf("create agent: %v", err)
+		}
+	}
+	mkDest := func(name string, mutate func(*db.Destination)) *db.Destination {
+		t.Helper()
+		d := &db.Destination{Name: name, Type: "local", Config: "{}", Enabled: true, RetentionAgentID: &maint.ID}
+		d.CreatedAt = now.Add(-30 * 24 * time.Hour)
+		mutate(d)
+		if err := gdb.Create(d).Error; err != nil {
+			t.Fatalf("create destination: %v", err)
+		}
+		return d
+	}
+	// Daily retention, alerts off (the dashboard still judges it), never ran.
+	overdue := mkDest("offsite", func(d *db.Destination) {
+		d.RetentionEnabled, d.RetentionSchedule, d.RetentionStaleAfterHours = true, "0 3 * * *", db.StaleOff
+	})
+	// Daily check that succeeded an hour ago.
+	checked := mkDest("nas", func(d *db.Destination) {
+		d.CheckEnabled, d.CheckSchedule, d.CheckStaleAfterHours = true, "0 4 * * *", db.StaleAuto
+	})
+	// Nothing on schedule: not part of the destination health.
+	mkDest("plain", func(*db.Destination) {})
+
+	j := &db.Job{AgentID: maint.ID, Type: "check", Status: "succeeded", StartedAt: &hourAgo, EndedAt: &hourAgo}
+	if err := gdb.Create(j).Error; err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	if err := gdb.Create(&db.JobDestination{JobID: j.ID, DestinationID: checked.ID, Status: "succeeded", EndedAt: &hourAgo}).Error; err != nil {
+		t.Fatalf("create job destination: %v", err)
+	}
+
+	// The maintenance machine has a healthy policy of its own.
+	p := &db.Policy{Name: "home", AgentID: maint.ID, Schedule: "0 1 * * *", Enabled: true, Sources: `["/home"]`}
+	p.CreatedAt = now.Add(-72 * time.Hour)
+	if err := gdb.Create(p).Error; err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+	b := &db.Job{PolicyID: &p.ID, AgentID: maint.ID, Type: "backup", Status: "succeeded", StartedAt: &hourAgo, EndedAt: &hourAgo}
+	b.CreatedAt = hourAgo
+	if err := gdb.Create(b).Error; err != nil {
+		t.Fatalf("create backup: %v", err)
+	}
+	if err := gdb.Create(&db.JobDestination{JobID: b.ID, DestinationID: checked.ID, Status: "succeeded", EndedAt: &hourAgo}).Error; err != nil {
+		t.Fatalf("create job destination: %v", err)
+	}
+
+	h, err := repo.GetHealth(ctx, now, time.UTC)
+	if err != nil {
+		t.Fatalf("GetHealth: %v", err)
+	}
+
+	if len(h.Destinations) != 2 {
+		t.Fatalf("got %d destinations, want the two with maintenance on schedule: %+v", len(h.Destinations), h.Destinations)
+	}
+	first, second := h.Destinations[0], h.Destinations[1]
+	if first.DestinationID != overdue.ID || first.Health != HealthStale || first.Retention == nil || !first.Retention.Overdue ||
+		first.Retention.StaleLimit != 48*time.Hour || first.Check != nil {
+		t.Errorf("first destination = %+v, want offsite stale with overdue retention (48 h) and no check", first)
+	}
+	if second.DestinationID != checked.ID || second.Health != HealthHealthy || second.Check == nil || second.Check.Overdue ||
+		second.Check.LastSuccessAt == nil || second.Retention != nil {
+		t.Errorf("second destination = %+v, want nas healthy with a recent check", second)
+	}
+
+	byName := map[string]MachineHealth{}
+	for _, m := range h.Machines {
+		byName[m.Name] = m
+	}
+	m := byName["maint"]
+	if m.Health != HealthStale || len(m.OverdueMaintenance) != 1 {
+		t.Fatalf("maint = %+v, want stale with one overdue maintenance", m)
+	}
+	if o := m.OverdueMaintenance[0]; o.DestinationID != overdue.ID || o.Name != "offsite" || o.Kind != db.StaleKindRetention || o.LastSuccessAt != nil {
+		t.Errorf("overdue maintenance = %+v, want offsite retention, never succeeded", o)
+	}
+	if len(m.Policies) != 1 || m.Policies[0].Health != HealthHealthy {
+		t.Errorf("maint policies = %+v, want the healthy policy unchanged", m.Policies)
+	}
+	if o := byName["other"]; o.Health != HealthIdle || len(o.OverdueMaintenance) != 0 {
+		t.Errorf("other = %+v, want idle and no overdue maintenance", o)
+	}
+	if h.Machines[0].Name != "maint" {
+		t.Errorf("machines start with %q, want the stale maint first", h.Machines[0].Name)
+	}
+}

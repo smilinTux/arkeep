@@ -2,8 +2,9 @@
 /**
  * FleetHealth is the top of the dashboard: one sentence on whether every
  * machine is backed up, what needs attention with the action that helps,
- * and a tile per machine, worst first, with its last good backup and a
- * 14-day sparkline. It loads GET /api/v1/dashboard/health itself.
+ * a tile per machine, worst first, with its last good backup and a 14-day
+ * sparkline, and a tile per destination with retention or an integrity
+ * check on schedule. It loads GET /api/v1/dashboard/health itself.
  *
  * refresh() is called on load, by the page's refresh button and on live
  * changes; a quiet refresh keeps what is shown when it fails.
@@ -15,6 +16,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import AttentionList from '@/components/dashboard/AttentionList.vue'
+import DestinationTile from '@/components/dashboard/DestinationTile.vue'
 import FleetGrid from '@/components/dashboard/FleetGrid.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import type { FetchOptions } from '@/composables/useLiveRefresh'
@@ -56,7 +58,8 @@ defineExpose({ refresh })
 const machines = computed(() => health.value?.machines ?? [])
 const summary = computed(() => summarizeFleet(machines.value, now.value))
 const headline = computed(() => (locale.value, fleetHeadline(summary.value)))
-const items = computed(() => (locale.value, attentionItems(machines.value, now.value)))
+const destinations = computed(() => health.value?.destinations ?? [])
+const items = computed(() => (locale.value, attentionItems(machines.value, now.value, destinations.value)))
 
 const SOFT: Record<Status, string> = {
     healthy: 'bg-status-healthy-soft text-status-healthy',
@@ -143,6 +146,18 @@ const SOFT: Record<Status, string> = {
                         {{ t('dashboard.fleet.machines', { n: machines.length }) }}
                     </h3>
                     <FleetGrid :machines="machines" />
+
+                    <!-- Destinations: their retention and integrity checks -->
+                    <template v-if="destinations.length">
+                        <h3 class="mt-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                            {{ t('dashboard.fleet.destinations', { n: destinations.length }) }}
+                        </h3>
+                        <ul class="@container grid grid-cols-2 gap-3 @lg:grid-cols-3 @3xl:grid-cols-4 @6xl:grid-cols-5" data-testid="destination-grid">
+                            <li v-for="d in destinations" :key="d.destination_id" class="min-w-0">
+                                <DestinationTile :destination="d" class="h-full" />
+                            </li>
+                        </ul>
+                    </template>
                 </div>
             </div>
         </template>

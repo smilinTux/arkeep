@@ -50,6 +50,16 @@ export interface PolicyHealth {
     failing_destinations: FailingDestination[]
 }
 
+export type MaintenanceKind = 'retention' | 'check'
+
+/** Mirrors overdueMaintenanceResponse. */
+export interface OverdueMaintenance {
+    destination_id: string
+    name: string
+    kind: MaintenanceKind
+    last_success_at: string | null
+}
+
 /** Mirrors machineHealthResponse: policies come worst first. */
 export interface MachineHealth {
     agent_id: string
@@ -60,13 +70,34 @@ export interface MachineHealth {
     last_success_at: string | null
     days: HealthDay[]
     policies: PolicyHealth[]
+    /** Overdue retention and checks of the destinations it maintains, oldest first. */
+    overdue_maintenance?: OverdueMaintenance[]
 }
 
-/** Mirrors fleetHealthResponse: machines come worst first. */
+/** Mirrors maintenanceHealthResponse. */
+export interface MaintenanceHealth {
+    overdue: boolean
+    last_success_at: string | null
+    stale_after_hours: number
+    stale_since: string | null
+}
+
+/** Mirrors destinationHealthResponse: retention and check are null when not on schedule. */
+export interface DestinationHealth {
+    destination_id: string
+    name: string
+    health: Status
+    agent_id: string | null
+    retention: MaintenanceHealth | null
+    check: MaintenanceHealth | null
+}
+
+/** Mirrors fleetHealthResponse: machines and destinations come worst first. */
 export interface FleetHealthResponse {
     generated_at: string
     days: number
     machines: MachineHealth[]
+    destinations?: DestinationHealth[]
 }
 
 /** Statuses that put a policy on the needs-attention list. */
@@ -165,27 +196,57 @@ export function policyReason(p: PolicyHealth, now: number = Date.now()): string 
 }
 
 /**
+ * Why a destination's retention or integrity check is overdue: "No
+ * retention on Offsite S3 for 9 days".
+ */
+export function maintenanceReason(kind: MaintenanceKind, name: string, lastSuccessAt: string | null, now: number = Date.now()): string {
+    const { t } = i18n.global
+    const key = kind === 'retention' ? 'retention' : 'check'
+    return lastSuccessAt
+        ? t(`dashboard.fleet.reason.${key}OverdueFor`, { name, span: spanSince(lastSuccessAt, now) })
+        : t(`dashboard.fleet.reason.${key}OverdueNever`, { name })
+}
+
+/**
  * Why a machine is not healthy: the reason of its worst policy, naming it
- * when it has several and counting the others that need attention too.
+ * when it has several and counting the others that need attention too. A
+ * machine made stale by the overdue maintenance of a destination it runs
+ * the maintenance of says that instead.
  */
 export function machineReason(m: MachineHealth, now: number = Date.now()): string | null {
     const { t } = i18n.global
     if (m.health === 'healthy') return null
-    if (m.policies.length === 0) return t('dashboard.fleet.reason.noPolicies')
-    const worst = m.policies.find((p) => p.enabled && p.health === m.health) ?? m.policies[0]!
-    const reason = policyReason(worst, now)
-    if (!reason) return null
-    const others = needsAttention(m.health)
+    const overdue = m.overdue_maintenance ?? []
+    const worst = m.policies.find((p) => p.enabled && p.health === m.health)
+    const attentionPolicies = needsAttention(m.health)
         ? m.policies.filter((p) => p !== worst && p.enabled && needsAttention(p.health)).length
         : 0
-    const named = m.policies.length > 1 ? t('dashboard.fleet.reason.ofPolicy', { policy: worst.name, reason }) : reason
+    if (!worst && overdue.length > 0) {
+        const first = overdue[0]!
+        const reason = maintenanceReason(first.kind, first.name, first.last_success_at, now)
+        const others = overdue.length - 1 + attentionPolicies
+        return others > 0 ? t('dashboard.fleet.reason.andMore', { reason, n: others }, others) : reason
+    }
+    if (m.policies.length === 0) return t('dashboard.fleet.reason.noPolicies')
+    const policy = worst ?? m.policies[0]!
+    const reason = policyReason(policy, now)
+    if (!reason) return null
+    const others = attentionPolicies + (needsAttention(m.health) ? overdue.length : 0)
+    const named = m.policies.length > 1 ? t('dashboard.fleet.reason.ofPolicy', { policy: policy.name, reason }) : reason
     return others > 0 ? t('dashboard.fleet.reason.andMore', { reason: named, n: others }, others) : named
 }
 
 export interface AttentionItem {
     key: string
-    machine: MachineHealth
-    policy: PolicyHealth
+    /**
+     * The machine of the policy, or the one that runs the destination's
+     * maintenance; null for maintenance without a maintenance agent.
+     */
+    machine: MachineHealth | null
+    /** The policy, null for a destination's overdue maintenance. */
+    policy: PolicyHealth | null
+    /** The overdue retention or check of a destination, null for a policy. */
+    maintenance: { destination: DestinationHealth; kind: MaintenanceKind } | null
     status: Status
     reason: string
     /** When the trouble began, for a tooltip; null when unknown. */
@@ -196,9 +257,29 @@ export interface AttentionItem {
     destinationId: string | null
 }
 
-/** Every enabled policy that needs attention, worst first, oldest trouble first. */
-export function attentionItems(machines: MachineHealth[], now: number = Date.now()): AttentionItem[] {
+/**
+ * Every enabled policy that needs attention and every overdue retention or
+ * integrity check of a destination, worst first, oldest trouble first.
+ */
+export function attentionItems(machines: MachineHealth[], now: number = Date.now(), destinations: DestinationHealth[] = []): AttentionItem[] {
     const items: AttentionItem[] = []
+    for (const destination of destinations) {
+        for (const kind of ['retention', 'check'] as const) {
+            const m = destination[kind]
+            if (!m?.overdue) continue
+            items.push({
+                key: `${destination.destination_id}:${kind}`,
+                machine: machines.find((x) => x.agent_id === destination.agent_id) ?? null,
+                policy: null,
+                maintenance: { destination, kind },
+                status: 'stale',
+                reason: maintenanceReason(kind, destination.name, m.last_success_at, now),
+                since: m.last_success_at ?? m.stale_since,
+                jobId: null,
+                destinationId: destination.destination_id,
+            })
+        }
+    }
     for (const machine of machines) {
         for (const policy of machine.policies) {
             if (!policy.enabled || !needsAttention(policy.health)) continue
@@ -210,6 +291,7 @@ export function attentionItems(machines: MachineHealth[], now: number = Date.now
                 key: `${machine.agent_id}:${policy.policy_id}`,
                 machine,
                 policy,
+                maintenance: null,
                 status: policy.health,
                 reason: policyReason(policy, now) ?? '',
                 since,

@@ -8,6 +8,7 @@ import {
   machineReason,
   policyReason,
   summarizeFleet,
+  type DestinationHealth,
   type MachineHealth,
   type PolicyHealth,
 } from './fleetHealth'
@@ -134,7 +135,7 @@ describe('attentionItems', () => {
       machine('c', 'healthy', [policy()]),
     ], NOW)
 
-    expect(items.map((i) => i.policy.policy_id)).toEqual(['f', 's', 'w1', 'w2'])
+    expect(items.map((i) => i.policy?.policy_id)).toEqual(['f', 's', 'w1', 'w2'])
     const [f, s, w1, w2] = items
     expect(f).toMatchObject({ status: 'failing', jobId: 'jf', destinationId: null, since: hoursAgo(2) })
     expect(s).toMatchObject({ status: 'stale', jobId: null, since: hoursAgo(100), reason: 'No good backup for 4 days' })
@@ -157,5 +158,54 @@ describe('sparkline days', () => {
       { date: 'a', succeeded: 5, failed: 2, partial: 1 },
       { date: 'b', succeeded: 4, failed: 0, partial: 0 },
     ])).toBe('Backups over the last 2 days: 9 succeeded, 1 partly succeeded, 1 failed.')
+  })
+})
+
+describe('overdue maintenance of destinations', () => {
+  function destination(over: Partial<DestinationHealth> = {}): DestinationHealth {
+    return {
+      destination_id: 'd1', name: 'Offsite S3', health: 'stale', agent_id: 'maint',
+      retention: { overdue: true, last_success_at: hoursAgo(9 * 24 + 1), stale_after_hours: 48, stale_since: hoursAgo(7 * 24) },
+      check: { overdue: false, last_success_at: hoursAgo(5), stale_after_hours: 48, stale_since: null },
+      ...over,
+    }
+  }
+
+  it('names the overdue retention on the machine that runs it', () => {
+    const m = machine('maint', 'stale', [policy()], {
+      overdue_maintenance: [{ destination_id: 'd1', name: 'Offsite S3', kind: 'retention', last_success_at: hoursAgo(9 * 24 + 1) }],
+    })
+    expect(machineReason(m, NOW)).toBe('No retention on Offsite S3 for 9 days')
+  })
+
+  it('says when the maintenance never succeeded, and counts the rest', () => {
+    const m = machine('maint', 'stale', [], {
+      overdue_maintenance: [
+        { destination_id: 'd1', name: 'Offsite S3', kind: 'check', last_success_at: null },
+        { destination_id: 'd2', name: 'NAS', kind: 'retention', last_success_at: hoursAgo(100) },
+      ],
+    })
+    expect(machineReason(m, NOW)).toBe('Integrity check on Offsite S3 has never succeeded, and 1 more')
+  })
+
+  it('keeps a stale policy first and counts the maintenance with the others', () => {
+    const m = machine('maint', 'stale', [policy({ health: 'stale', last_success_at: hoursAgo(72) })], {
+      overdue_maintenance: [{ destination_id: 'd1', name: 'Offsite S3', kind: 'retention', last_success_at: null }],
+    })
+    expect(machineReason(m, NOW)).toBe('No good backup for 3 days, and 1 more')
+  })
+
+  it('puts each overdue retention or check on the attention list', () => {
+    const maint = machine('maint', 'stale', [policy()])
+    const items = attentionItems([maint], NOW, [
+      destination(),
+      destination({ destination_id: 'd2', name: 'NAS', health: 'healthy', retention: null }),
+    ])
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      key: 'd1:retention', status: 'stale', policy: null, machine: maint, jobId: null, destinationId: 'd1',
+      reason: 'No retention on Offsite S3 for 9 days',
+    })
+    expect(items[0]!.maintenance?.kind).toBe('retention')
   })
 })

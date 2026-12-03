@@ -174,6 +174,37 @@ type fleetHealthResponse struct {
 	GeneratedAt string                  `json:"generated_at"`
 	Days        int                     `json:"days"` // length of every machine's days
 	Machines    []machineHealthResponse `json:"machines"`
+	// Destinations with retention or a check on schedule, worst first.
+	Destinations []destinationHealthResponse `json:"destinations"`
+}
+
+// destinationHealthResponse is one destination's maintenance: health is
+// "stale" when its retention or check is overdue, "healthy" or "idle"
+// otherwise. retention and check are null when not on schedule.
+type destinationHealthResponse struct {
+	DestinationID string                     `json:"destination_id"`
+	Name          string                     `json:"name"`
+	Health        string                     `json:"health"`
+	AgentID       *string                    `json:"agent_id"` // runs its maintenance
+	Retention     *maintenanceHealthResponse `json:"retention"`
+	Check         *maintenanceHealthResponse `json:"check"`
+}
+
+type maintenanceHealthResponse struct {
+	Overdue       bool    `json:"overdue"`
+	LastSuccessAt *string `json:"last_success_at"`
+	// StaleAfterHours is how long it may go without a success.
+	StaleAfterHours int     `json:"stale_after_hours"`
+	StaleSince      *string `json:"stale_since"` // when the alerts reported it overdue
+}
+
+// overdueMaintenanceResponse is an overdue retention sweep or integrity
+// check of a destination the machine runs the maintenance of.
+type overdueMaintenanceResponse struct {
+	DestinationID string  `json:"destination_id"`
+	Name          string  `json:"name"`
+	Kind          string  `json:"kind"` // "retention" or "check"
+	LastSuccessAt *string `json:"last_success_at"`
 }
 
 // machineHealthResponse is one agent: health is the worst of its enabled
@@ -187,6 +218,8 @@ type machineHealthResponse struct {
 	LastSuccessAt *string                  `json:"last_success_at"`
 	Days          []dayJobActivityResponse `json:"days"` // backups per UTC day, oldest first
 	Policies      []policyHealthResponse   `json:"policies"`
+	// OverdueMaintenance makes the machine stale at least.
+	OverdueMaintenance []overdueMaintenanceResponse `json:"overdue_maintenance"`
 }
 
 // policyHealthResponse is one policy, with the facts its health rests on.
@@ -233,21 +266,45 @@ func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := fleetHealthResponse{
-		GeneratedAt: now.Format(time.RFC3339),
-		Days:        repositories.HealthDays,
-		Machines:    make([]machineHealthResponse, len(health.Machines)),
+		GeneratedAt:  now.Format(time.RFC3339),
+		Days:         repositories.HealthDays,
+		Machines:     make([]machineHealthResponse, len(health.Machines)),
+		Destinations: make([]destinationHealthResponse, len(health.Destinations)),
+	}
+	for i, d := range health.Destinations {
+		dr := destinationHealthResponse{
+			DestinationID: d.DestinationID.String(),
+			Name:          d.Name,
+			Health:        d.Health,
+			Retention:     maintenanceResponse(d.Retention),
+			Check:         maintenanceResponse(d.Check),
+		}
+		if d.AgentID != nil {
+			id := d.AgentID.String()
+			dr.AgentID = &id
+		}
+		resp.Destinations[i] = dr
 	}
 	for i, m := range health.Machines {
 		days, _ := activityResponses(m.Days, nil)
 		mr := machineHealthResponse{
-			AgentID:       m.AgentID.String(),
-			Name:          m.Name,
-			Online:        m.Online,
-			LastSeenAt:    rfc3339(m.LastSeenAt),
-			Health:        m.Health,
-			LastSuccessAt: rfc3339(m.LastSuccessAt),
-			Days:          days,
-			Policies:      make([]policyHealthResponse, len(m.Policies)),
+			AgentID:            m.AgentID.String(),
+			Name:               m.Name,
+			Online:             m.Online,
+			LastSeenAt:         rfc3339(m.LastSeenAt),
+			Health:             m.Health,
+			LastSuccessAt:      rfc3339(m.LastSuccessAt),
+			Days:               days,
+			Policies:           make([]policyHealthResponse, len(m.Policies)),
+			OverdueMaintenance: make([]overdueMaintenanceResponse, len(m.OverdueMaintenance)),
+		}
+		for j, o := range m.OverdueMaintenance {
+			mr.OverdueMaintenance[j] = overdueMaintenanceResponse{
+				DestinationID: o.DestinationID.String(),
+				Name:          o.Name,
+				Kind:          o.Kind,
+				LastSuccessAt: rfc3339(o.LastSuccessAt),
+			}
 		}
 		for j, p := range m.Policies {
 			pr := policyHealthResponse{
@@ -282,6 +339,20 @@ func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
 		resp.Machines[i] = mr
 	}
 	Ok(w, resp)
+}
+
+// maintenanceResponse renders a destination's retention or check health,
+// nil staying nil.
+func maintenanceResponse(m *repositories.MaintenanceHealth) *maintenanceHealthResponse {
+	if m == nil {
+		return nil
+	}
+	return &maintenanceHealthResponse{
+		Overdue:         m.Overdue,
+		LastSuccessAt:   rfc3339(m.LastSuccessAt),
+		StaleAfterHours: int(m.StaleLimit / time.Hour),
+		StaleSince:      rfc3339(m.StaleSince),
+	}
 }
 
 // rfc3339 formats an optional time in UTC, nil staying nil.

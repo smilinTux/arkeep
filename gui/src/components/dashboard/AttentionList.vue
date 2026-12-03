@@ -3,7 +3,9 @@
  * AttentionList names every policy that needs a look, worst first: what,
  * where, why and since when, with the one action that helps most. A failing
  * or partial backup opens its job (the error is there); a partial one can
- * open the failing destination; a stale one can run now (admins).
+ * open the failing destination; a stale one can run now (admins). An overdue
+ * retention sweep or integrity check of a destination opens the destination
+ * and can run now (admins).
  */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -45,6 +47,24 @@ function canRun(item: AttentionItem): boolean {
     return auth.isAdmin && item.status !== 'warning'
 }
 
+/** The name an item's buttons are labelled with. */
+function itemName(item: AttentionItem): string {
+    return item.policy?.name ?? item.maintenance?.destination.name ?? ''
+}
+
+function runLabel(item: AttentionItem): string {
+    if (!item.maintenance) return t('dashboard.fleet.runNowOf', { name: itemName(item) })
+    return item.maintenance.kind === 'retention'
+        ? t('dashboard.fleet.runRetentionOf', { name: itemName(item) })
+        : t('dashboard.fleet.runCheckOf', { name: itemName(item) })
+}
+
+function runURL(item: AttentionItem): string {
+    if (!item.maintenance) return `/api/v1/policies/${item.policy!.policy_id}/trigger`
+    const action = item.maintenance.kind === 'retention' ? 'trigger-retention' : 'trigger-check'
+    return `/api/v1/destinations/${item.maintenance.destination.destination_id}/${action}`
+}
+
 const starting = ref<string | null>(null)
 const errors = ref<Record<string, string>>({})
 
@@ -52,10 +72,10 @@ async function runNow(item: AttentionItem) {
     starting.value = item.key
     errors.value = { ...errors.value, [item.key]: '' }
     try {
-        const res = await api<ApiResponse<TriggerResponse>>(`/api/v1/policies/${item.policy.policy_id}/trigger`, { method: 'POST' })
+        const res = await api<ApiResponse<TriggerResponse>>(runURL(item), { method: 'POST' })
         await router.push(`/jobs/${res.data.job_id}`)
     } catch (e) {
-        errors.value = { ...errors.value, [item.key]: apiErrorMessage(e, t('dashboard.fleet.runFailed', { name: item.policy.name })) }
+        errors.value = { ...errors.value, [item.key]: apiErrorMessage(e, t('dashboard.fleet.runFailed', { name: itemName(item) })) }
     } finally {
         starting.value = null
     }
@@ -73,7 +93,16 @@ async function runNow(item: AttentionItem) {
                 <div class="min-w-0">
                     <p class="text-sm">
                         <span class="sr-only">{{ statusName(item.status) }}: </span>
-                        <i18n-t keypath="dashboard.fleet.policyOnMachine" tag="span" scope="global" class="text-muted-foreground">
+                        <i18n-t v-if="item.maintenance" keypath="dashboard.fleet.maintenanceOn" tag="span" scope="global" class="text-muted-foreground">
+                            <template #kind>
+                                <span class="text-foreground">{{ t(`dashboard.fleet.kind.${item.maintenance.kind}`) }}</span>
+                            </template>
+                            <template #destination>
+                                <RouterLink :to="`/destinations/${item.maintenance.destination.destination_id}`"
+                                    class="font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:underline">{{ item.maintenance.destination.name }}</RouterLink>
+                            </template>
+                        </i18n-t>
+                        <i18n-t v-else-if="item.policy && item.machine" keypath="dashboard.fleet.policyOnMachine" tag="span" scope="global" class="text-muted-foreground">
                             <template #policy>
                                 <RouterLink :to="`/policies/${item.policy.policy_id}`"
                                     class="font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:underline">{{ item.policy.name }}</RouterLink>
@@ -95,20 +124,20 @@ async function runNow(item: AttentionItem) {
             <!-- The action that helps most first, outlined; a second one quieter -->
             <div class="flex shrink-0 flex-wrap gap-2 pl-10 @2xl:pl-0">
                 <Button v-if="item.jobId" size="sm" variant="outline" as-child>
-                    <RouterLink :to="`/jobs/${item.jobId}`" :aria-label="t('dashboard.fleet.openJobOf', { name: item.policy.name })">
+                    <RouterLink :to="`/jobs/${item.jobId}`" :aria-label="t('dashboard.fleet.openJobOf', { name: itemName(item) })">
                         {{ t('dashboard.fleet.openJob') }}
                     </RouterLink>
                 </Button>
                 <Button v-if="canRun(item)" size="sm" :variant="item.jobId ? 'ghost' : 'outline'"
-                    :disabled="starting !== null" :aria-label="t('dashboard.fleet.runNowOf', { name: item.policy.name })"
+                    :disabled="starting !== null" :aria-label="runLabel(item)"
                     @click="runNow(item)">
                     <Play aria-hidden="true" :class="{ 'motion-safe:animate-pulse': starting === item.key }" />
                     {{ t('dashboard.fleet.runNow') }}
                 </Button>
-                <Button v-if="item.destinationId" size="sm" variant="ghost" as-child>
+                <Button v-if="item.destinationId" size="sm" :variant="item.maintenance && !canRun(item) ? 'outline' : 'ghost'" as-child>
                     <RouterLink :to="`/destinations/${item.destinationId}`">{{ t('dashboard.fleet.openDestination') }}</RouterLink>
                 </Button>
-                <Button v-if="!item.jobId" size="sm" :variant="canRun(item) ? 'ghost' : 'outline'" as-child>
+                <Button v-if="!item.jobId && item.policy" size="sm" :variant="canRun(item) ? 'ghost' : 'outline'" as-child>
                     <RouterLink :to="`/policies/${item.policy.policy_id}`">{{ t('dashboard.fleet.openPolicy') }}</RouterLink>
                 </Button>
             </div>

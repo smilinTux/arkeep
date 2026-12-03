@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
+
+	"github.com/arkeep-io/arkeep/server/internal/db"
 )
 
 // Fleet health: for every machine, whether its backups are in good shape,
@@ -88,8 +90,9 @@ func StaleLimit(schedule string, location *time.Location, now time.Time) time.Du
 	return max(limit, staleMinimum)
 }
 
-// policyStaleLimit is the staleness limit of a policy whose overdue alert
-// setting is setting (db.StaleOff, db.StaleAuto or hours): the hours it was
+// policyStaleLimit is the staleness limit of a policy (or of a destination's
+// retention or check) whose overdue alert setting is setting (db.StaleOff,
+// db.StaleAuto or hours): the hours it was
 // given, or else the limit derived from its schedule, which is also what
 // db.StaleAuto means for the alerts. The dashboard judges a policy whose
 // alert is off by its schedule too: off silences the alert, not the
@@ -101,9 +104,51 @@ func policyStaleLimit(setting int, schedule string, location *time.Location, now
 	return StaleLimit(schedule, location, now)
 }
 
-// FleetHealth is the health of every machine, worst first.
+// FleetHealth is the health of every machine, worst first, and of every
+// destination whose retention sweeps or integrity checks are watched.
 type FleetHealth struct {
 	Machines []MachineHealth
+	// Destinations are the live destinations with retention or a check on
+	// schedule, worst first.
+	Destinations []DestinationHealth
+}
+
+// DestinationHealth is the health of a destination's maintenance: its
+// retention sweeps and integrity checks. HealthStale when one of them has
+// not succeeded within its limit, HealthHealthy when the watched ones have
+// succeeded in time, HealthIdle when nothing has run yet.
+type DestinationHealth struct {
+	DestinationID uuid.UUID
+	Name          string
+	Health        string
+	// AgentID is the agent that runs its maintenance, nil when none is set.
+	AgentID *uuid.UUID
+	// Retention and Check are nil when that maintenance is not on schedule.
+	Retention *MaintenanceHealth
+	Check     *MaintenanceHealth
+}
+
+// MaintenanceHealth is the state of one kind of maintenance of a
+// destination.
+type MaintenanceHealth struct {
+	Overdue bool
+	// LastSuccessAt is the end of its latest successful run, nil if none.
+	LastSuccessAt *time.Time
+	// StaleLimit is how long it may go without a success: the destination's
+	// own overdue limit, else the limit derived from its schedule.
+	StaleLimit time.Duration
+	// StaleSince is when the staleness alerts reported it overdue, nil when
+	// they did not.
+	StaleSince *time.Time
+}
+
+// OverdueMaintenance is a retention sweep or integrity check that is overdue
+// on a destination a machine runs the maintenance of.
+type OverdueMaintenance struct {
+	DestinationID uuid.UUID
+	Name          string
+	Kind          string // db.StaleKindRetention or db.StaleKindCheck
+	LastSuccessAt *time.Time
 }
 
 // MachineHealth is the health of one agent: the worst of its enabled
@@ -121,6 +166,10 @@ type MachineHealth struct {
 	Days []DayJobActivity
 	// Policies are its policies, worst first.
 	Policies []PolicyHealth
+	// OverdueMaintenance lists the overdue retention sweeps and integrity
+	// checks of the destinations it runs the maintenance of, oldest success
+	// first. Any of them makes the machine stale at least.
+	OverdueMaintenance []OverdueMaintenance
 }
 
 // PolicyHealth is the health of one policy and the facts it was judged on.
@@ -198,6 +247,36 @@ func judgePolicy(p *PolicyHealth, now time.Time) string {
 		return HealthHealthy
 	}
 	return HealthIdle
+}
+
+// maintenanceOverdue reports whether a destination's retention or check,
+// expected to succeed since created, is overdue at now: no success within its
+// limit, or reported overdue by the alerts with no success since (as
+// judgePolicy does for backups).
+func maintenanceOverdue(m *MaintenanceHealth, created, now time.Time) bool {
+	reference := created
+	if m.LastSuccessAt != nil {
+		reference = *m.LastSuccessAt
+	}
+	if m.StaleLimit > 0 && now.Sub(reference) > m.StaleLimit {
+		return true
+	}
+	return m.StaleSince != nil && (m.LastSuccessAt == nil || m.LastSuccessAt.Before(*m.StaleSince))
+}
+
+// judgeDestination decides the health of a destination's maintenance.
+func judgeDestination(d *DestinationHealth) string {
+	health := HealthIdle
+	for _, m := range []*MaintenanceHealth{d.Retention, d.Check} {
+		switch {
+		case m == nil:
+		case m.Overdue:
+			return HealthStale
+		case m.LastSuccessAt != nil:
+			health = HealthHealthy
+		}
+	}
+	return health
 }
 
 // worse reports whether health a is worse than b.
@@ -307,6 +386,11 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 		return nil, fmt.Errorf("dashboard: health failing destinations: %w", err)
 	}
 
+	destinations, err := r.destinationHealth(ctx, now, location)
+	if err != nil {
+		return nil, err
+	}
+
 	var running []uuid.UUID
 	if err := d.Raw(`SELECT DISTINCT policy_id FROM jobs
 		WHERE type = 'backup' AND policy_id IS NOT NULL AND status IN ('pending', 'waiting', 'running')`).
@@ -360,7 +444,25 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 		}
 	}
 
-	health := &FleetHealth{Machines: make([]MachineHealth, 0, len(agents))}
+	// Overdue maintenance per machine that runs it.
+	overdueByAgent := make(map[uuid.UUID][]OverdueMaintenance)
+	for _, d := range destinations {
+		if d.AgentID == nil {
+			continue
+		}
+		for _, m := range []struct {
+			kind string
+			h    *MaintenanceHealth
+		}{{db.StaleKindRetention, d.Retention}, {db.StaleKindCheck, d.Check}} {
+			if m.h != nil && m.h.Overdue {
+				overdueByAgent[*d.AgentID] = append(overdueByAgent[*d.AgentID], OverdueMaintenance{
+					DestinationID: d.DestinationID, Name: d.Name, Kind: m.kind, LastSuccessAt: m.h.LastSuccessAt,
+				})
+			}
+		}
+	}
+
+	health := &FleetHealth{Machines: make([]MachineHealth, 0, len(agents)), Destinations: destinations}
 	for _, a := range agents {
 		m := MachineHealth{
 			AgentID:    a.ID,
@@ -396,6 +498,19 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 			}
 			return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
 		})
+		m.OverdueMaintenance = overdueByAgent[a.ID]
+		slices.SortFunc(m.OverdueMaintenance, func(x, y OverdueMaintenance) int {
+			if c := compareOptionalTime(x.LastSuccessAt, y.LastSuccessAt); c != 0 {
+				return c
+			}
+			if c := strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)); c != 0 {
+				return c
+			}
+			return strings.Compare(x.Kind, y.Kind)
+		})
+		if len(m.OverdueMaintenance) > 0 && worse(HealthStale, m.Health) {
+			m.Health = HealthStale
+		}
 		health.Machines = append(health.Machines, m)
 	}
 	slices.SortFunc(health.Machines, func(x, y MachineHealth) int {
@@ -405,6 +520,101 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 		return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
 	})
 	return health, nil
+}
+
+// compareOptionalTime orders times oldest first, nil (never) before any.
+func compareOptionalTime(a, b *time.Time) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	}
+	return a.Compare(*b)
+}
+
+// destinationHealth judges the retention sweeps and integrity checks of
+// every live destination that has them on schedule, worst first. A
+// destination is watched under the conditions of the staleness alerts, and
+// its limit is its own overdue limit or the one derived from its schedule:
+// like a policy's, an alert switched off silences the alert, not the
+// dashboard.
+func (r *gormDashboardRepository) destinationHealth(ctx context.Context, now time.Time, location *time.Location) ([]DestinationHealth, error) {
+	var dests []struct {
+		ID                       uuid.UUID
+		Name                     string
+		Enabled                  bool
+		CreatedAt                time.Time
+		RetentionAgentID         *uuid.UUID
+		RetentionEnabled         bool
+		AppendOnly               bool
+		RetentionSchedule        string
+		RetentionStaleAfterHours int
+		RetentionStaleSince      *time.Time
+		CheckEnabled             bool
+		CheckSchedule            string
+		CheckStaleAfterHours     int
+		CheckStaleSince          *time.Time
+	}
+	if err := r.db.WithContext(ctx).Raw(`SELECT id, name, enabled, created_at, retention_agent_id,
+		retention_enabled, append_only, retention_schedule, retention_stale_after_hours, retention_stale_since,
+		check_enabled, check_schedule, check_stale_after_hours, check_stale_since
+		FROM destinations WHERE deleted_at IS NULL`).Scan(&dests).Error; err != nil {
+		return nil, fmt.Errorf("dashboard: health destinations: %w", err)
+	}
+
+	jobs := &gormJobRepository{db: r.db}
+	lastRetention, err := jobs.LastSucceededByDestination(ctx, db.StaleKindRetention)
+	if err != nil {
+		return nil, fmt.Errorf("dashboard: health: %w", err)
+	}
+	lastCheck, err := jobs.LastSucceededByDestination(ctx, db.StaleKindCheck)
+	if err != nil {
+		return nil, fmt.Errorf("dashboard: health: %w", err)
+	}
+	lastOf := func(runs map[uuid.UUID]LastRun, id uuid.UUID) *time.Time {
+		run, ok := runs[id]
+		if !ok {
+			return nil
+		}
+		at := run.EndedAt
+		return &at
+	}
+
+	out := make([]DestinationHealth, 0, len(dests))
+	for _, d := range dests {
+		dh := DestinationHealth{DestinationID: d.ID, Name: d.Name, AgentID: d.RetentionAgentID}
+		if d.Enabled && d.RetentionEnabled && !d.AppendOnly && d.RetentionSchedule != "" {
+			dh.Retention = &MaintenanceHealth{
+				LastSuccessAt: lastOf(lastRetention, d.ID),
+				StaleLimit:    policyStaleLimit(d.RetentionStaleAfterHours, d.RetentionSchedule, location, now),
+				StaleSince:    d.RetentionStaleSince,
+			}
+			dh.Retention.Overdue = maintenanceOverdue(dh.Retention, d.CreatedAt, now)
+		}
+		if d.Enabled && d.CheckEnabled && d.CheckSchedule != "" {
+			dh.Check = &MaintenanceHealth{
+				LastSuccessAt: lastOf(lastCheck, d.ID),
+				StaleLimit:    policyStaleLimit(d.CheckStaleAfterHours, d.CheckSchedule, location, now),
+				StaleSince:    d.CheckStaleSince,
+			}
+			dh.Check.Overdue = maintenanceOverdue(dh.Check, d.CreatedAt, now)
+		}
+		if dh.Retention == nil && dh.Check == nil {
+			continue
+		}
+		dh.Health = judgeDestination(&dh)
+		out = append(out, dh)
+	}
+	slices.SortFunc(out, func(x, y DestinationHealth) int {
+		if c := healthRank[x.Health] - healthRank[y.Health]; c != 0 {
+			return c
+		}
+		return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+	})
+	return out, nil
 }
 
 // healthWindowStart is the first UTC day of the HealthDays window ending on
