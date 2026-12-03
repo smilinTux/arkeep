@@ -405,7 +405,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                             <TableRow v-for="job in jobs" :key="job.id" class="cursor-pointer"
                                 @click="router.push(`/jobs/${job.id}`)">
                                 <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
+                                    <StatusBadge v-bind="jobBadge(job)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     <TimeAgo :value="job.started_at" />

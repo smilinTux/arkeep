@@ -35,8 +35,8 @@ describe('summarizeActivity', () => {
     // Previous 3 days: 4 of 5 succeeded (80%). Last 3 days: 9 of 10 (90%).
     const s = summarizeActivity(window([[1, 1], [2, 0], [1, 0], [3, 0], [0, 0], [6, 1]], [9, 9, 9, 100, 0, 200]), 3)
     expect(s.days.map((d) => d.date)).toEqual(['2026-01-04', '2026-01-05', '2026-01-06'])
-    expect(s.current).toEqual({ succeeded: 9, failed: 1, total: 10, rate: 0.9, bytes: 300 })
-    expect(s.previous).toEqual({ succeeded: 4, failed: 1, total: 5, rate: 0.8, bytes: 27 })
+    expect(s.current).toEqual({ succeeded: 9, partial: 0, failed: 1, total: 10, rate: 0.9, bytes: 300 })
+    expect(s.previous).toEqual({ succeeded: 4, partial: 0, failed: 1, total: 5, rate: 0.8, bytes: 27 })
     expect(s.rateDelta).toBeCloseTo(10)
     expect(s.bytesPerDay).toBe(100)
   })
@@ -44,9 +44,17 @@ describe('summarizeActivity', () => {
   it('gives each day its rate, null on a day without finished jobs', () => {
     const s = summarizeActivity(window([[1, 1], [0, 0]], [5, 0]), 2)
     expect(s.days).toEqual([
-      { date: '2026-01-01', succeeded: 1, failed: 1, total: 2, rate: 0.5, bytes: 5 },
-      { date: '2026-01-02', succeeded: 0, failed: 0, total: 0, rate: null, bytes: 0 },
+      { date: '2026-01-01', succeeded: 1, partial: 0, failed: 1, total: 2, rate: 0.5, bytes: 5 },
+      { date: '2026-01-02', succeeded: 0, partial: 0, failed: 0, total: 0, rate: null, bytes: 0 },
     ])
+  })
+
+  it('splits partial successes out of the failed jobs and counts them as failures in the rate', () => {
+    const answer = window([[2, 3]])
+    answer.job_activity[0]!.partial = 1
+    const s = summarizeActivity(answer, 1)
+    expect(s.days[0]).toMatchObject({ succeeded: 2, partial: 1, failed: 2, total: 5, rate: 0.4 })
+    expect(s.current).toMatchObject({ succeeded: 2, partial: 1, failed: 2, total: 5, rate: 0.4 })
   })
 
   it('has no comparison when the window holds only the range', () => {

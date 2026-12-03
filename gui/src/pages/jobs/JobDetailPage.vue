@@ -10,13 +10,14 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Progress } from '@/components/ui/progress'
 import {
     ArrowLeft,
+    CircleAlert,
     FileText,
     Server,
     CalendarClock,
@@ -31,7 +32,7 @@ import { api, apiErrorMessage } from '@/services/api'
 import { useWebSocket } from '@/services/websocket'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, Job, JobLog, JobStatus, JobStatusPayload, JobLogPayload, ResticProgressEvent, CheckProgressEvent } from '@/types'
-import { jobBadge, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
+import { destinationFailureSummary, isPartial, jobBadge, progressPercent, checkPhaseLabel, checkPercent } from '@/lib/jobUtils'
 import { formatDateTime, formatElapsed, formatBytes, formatTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
@@ -44,7 +45,22 @@ import { formatParams } from '@/lib/repair'
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+// A partial success in words: "1 of 2 destinations failed: saved to Primary
+// NAS, failed on Offsite S3." Without destination rows, only the count.
+const partialDescription = computed(() => {
+    const j = job.value
+    if (!j || !isPartial(j)) return ''
+    const summary = destinationFailureSummary(j)
+    const dests = j.destinations ?? []
+    const names = (status: string) => dests.filter((d) => d.status === status).map((d) => d.destination_name)
+    const saved = names('succeeded')
+    const failed = names('failed')
+    if (!saved.length || !failed.length) return summary
+    const list = new Intl.ListFormat(locale.value, { type: 'conjunction' })
+    return t('jobDetail.partialBody', { summary, saved: list.format(saved), failed: list.format(failed) })
+})
 const jobId = route.params.id as string
 
 // ---------------------------------------------------------------------------
@@ -269,7 +285,7 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
                 <div>
                     <div class="flex items-center gap-2">
                         <h1 class="text-2xl font-semibold tracking-tight">{{ t('jobDetail.title') }}</h1>
-                        <StatusBadge v-if="job" v-bind="jobBadge(job.status)" />
+                        <StatusBadge v-if="job" v-bind="jobBadge(job)" />
                     </div>
                     <p class="mt-0.5 text-xs text-muted-foreground font-mono">{{ jobId }}</p>
                 </div>
@@ -355,8 +371,15 @@ useLiveRefresh((c) => c.type === 'jobs' && (c.id === jobId || c.id === ''), () =
             <span>{{ t('jobDetail.finished') }} <span class="text-foreground">{{ formatDateTime(job.ended_at) }}</span></span>
         </div>
 
+        <!-- A partial success: name where the copy landed and where it failed -->
+        <Alert v-if="!loading && job && isPartial(job)" variant="warning" data-testid="partial-alert">
+            <CircleAlert class="w-4 h-4" />
+            <AlertTitle>{{ t('jobDetail.partialTitle') }}</AlertTitle>
+            <AlertDescription>{{ partialDescription }}</AlertDescription>
+        </Alert>
+
         <!-- Error message (only for failed jobs) -->
-        <Alert v-if="!loading && job?.status === 'failed' && job.error" variant="destructive">
+        <Alert v-else-if="!loading && job?.status === 'failed' && job.error" variant="destructive">
             <XCircle class="w-4 h-4" />
             <AlertDescription>{{ job.error }}</AlertDescription>
         </Alert>

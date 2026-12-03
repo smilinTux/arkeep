@@ -285,6 +285,7 @@ const en = {
     cancelled: 'Cancelled',
     interrupted: 'Interrupted',
     skipped: 'Skipped',
+    partial: 'Partial',
   },
   // The six statuses of src/lib/status.ts, as a generic label.
   statusTone: {
@@ -489,6 +490,9 @@ const en = {
       jobs: 'job | jobs',
       succeeded: 'Succeeded',
       failed: 'Failed',
+      partial: 'Partial',
+      partialCount: '{n} partial',
+      outcomesSummaryPartial: 'Job outcomes over the last {days} days: {succeeded} succeeded, {partial} partly succeeded, {failed} failed.',
       successRate: 'Success rate',
       rateUp: 'Up {n} points on the previous {days} days',
       rateDown: 'Down {n} points on the previous {days} days',
@@ -1261,6 +1265,8 @@ const en = {
     cancel: 'Cancel',
   },
   jobs: {
+    // A partial job's tooltip and caption: some destinations failed.
+    destinationsFailed: '{failed} of {total} destination failed | {failed} of {total} destinations failed',
     title: 'Jobs',
     subtitle: 'Recent backup executions across all policies.',
     allStatuses: 'All statuses',
@@ -1279,6 +1285,8 @@ const en = {
     showing: 'Showing {from}–{to} of {total} jobs',
   },
   jobDetail: {
+    partialTitle: 'Partly backed up',
+    partialBody: '{summary}: saved to {saved}, failed on {failed}.',
     backToJobs: 'Back to jobs',
     title: 'Job Detail',
     startedBy: 'Started by {user}',

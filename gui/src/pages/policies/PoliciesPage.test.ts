@@ -52,6 +52,20 @@ describe('PoliciesPage', () => {
     expect(wrapper.find('[data-testid="last-run"]').text()).not.toBe('Never')
   })
 
+  it('marks a partial run apart from a failed one, and says how many destinations failed', async () => {
+    const partial = {
+      ...run('j2', 'failed', '2026-10-11T10:00:00Z'),
+      partial: true, destination_results: { total: 2, succeeded: 1, failed: 1 },
+    }
+    const { wrapper } = await mountWith([policy('p1', 'home', [partial, run('j1', 'failed', '2026-10-10T10:00:00Z')])])
+
+    const dots = wrapper.findAll('[data-testid="run-dot"]')
+    expect(dots.map((d) => d.attributes('data-status'))).toEqual(['failed', 'partial'])
+    expect(dots[1]!.find('[data-status="warning"]').exists()).toBe(true)
+    expect(dots[1]!.attributes('aria-label')).toMatch(/^Partial, 1 of 2 destinations failed, /)
+    expect(dots[0]!.attributes('aria-label')).toMatch(/^Failed, /)
+  })
+
   it('says Never and shows five empty slots for a policy that has not run', async () => {
     const { wrapper } = await mountWith([policy('p1', 'idle')])
 

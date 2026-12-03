@@ -54,9 +54,11 @@ export function statusName(status: Status): string {
  * backend status. Interrupted is a warning, not a failure: the run was cut
  * off and is normally picked up again when the agent reconnects. Cancelled
  * and skipped are idle: someone chose it, or another operation held the
- * repository (issue #130).
+ * repository (issue #130). A partial job (failed, but at least one
+ * destination succeeded, so a copy exists) is a warning, not a failure.
  */
-export function jobStatus(status: string): Status {
+export function jobStatus(status: string, partial = false): Status {
+    if (partial && status === 'failed') return 'warning'
     switch (status) {
         case 'succeeded':
         case 'completed':

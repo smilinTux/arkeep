@@ -495,7 +495,7 @@ useLiveRefresh((c) => c.type === 'agents' && (c.id === agentId || c.id === ''), 
                                     {{ (job as any).policy_name || job.policy_id }}
                                 </TableCell>
                                 <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
+                                    <StatusBadge v-bind="jobBadge(job)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     <TimeAgo :value="(job as any).started_at" />

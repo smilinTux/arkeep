@@ -69,4 +69,21 @@ describe('JobsPage', () => {
     expect(wrapper.text()).toContain('second')
     expect(wrapper.text()).not.toContain('Failed to load jobs.')
   })
+
+  it('shows a partial job as Partial, with how many destinations failed', async () => {
+    api.mockResolvedValueOnce({
+      data: {
+        items: [{
+          id: 'j1', policy_name: 'web', status: 'failed', type: 'backup', created_at: '2026-01-01T00:00:00Z',
+          partial: true, destination_results: { total: 2, succeeded: 1, failed: 1 },
+        }],
+        total: 1,
+      },
+    })
+    const { wrapper } = await mountPage(JobsPage, { path: '/jobs' })
+    const badge = wrapper.get('[data-status="warning"]')
+    expect(badge.text()).toBe('Partial')
+    expect(badge.attributes('title')).toBe('1 of 2 destinations failed')
+    expect(wrapper.get('[data-testid="partial-summary"]').text()).toBe('1 of 2 destinations failed')
+  })
 })

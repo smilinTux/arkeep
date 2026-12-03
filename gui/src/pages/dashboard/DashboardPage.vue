@@ -293,7 +293,7 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                                 </TableCell>
                                 <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                                 <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
+                                    <StatusBadge v-bind="jobBadge(job)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     <TimeAgo :value="job.started_at" />

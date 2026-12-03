@@ -550,7 +550,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
                                 @click="router.push(`/jobs/${job.id}`)">
                                 <TableCell class="text-sm text-muted-foreground">{{ jobTypeLabel(job.type) }}</TableCell>
                                 <TableCell>
-                                    <StatusBadge v-bind="jobBadge(job.status)" />
+                                    <StatusBadge v-bind="jobBadge(job)" />
                                 </TableCell>
                                 <TableCell class="text-sm text-muted-foreground">
                                     <TimeAgo :value="job.started_at" />

@@ -279,6 +279,7 @@ const zhCN: MessageSchema = {
     cancelled: '已取消',
     interrupted: '已中断',
     skipped: '已跳过',
+    partial: '部分成功',
   },
   statusTone: {
     healthy: '正常',
@@ -472,6 +473,9 @@ const zhCN: MessageSchema = {
       jobs: '个任务',
       succeeded: '成功',
       failed: '失败',
+      partial: '部分成功',
+      partialCount: '{n} 个部分成功',
+      outcomesSummaryPartial: '最近 {days} 天的任务结果：成功 {succeeded} 个，部分成功 {partial} 个，失败 {failed} 个。',
       successRate: '成功率',
       rateUp: '比之前 {days} 天高 {n} 个百分点',
       rateDown: '比之前 {days} 天低 {n} 个百分点',
@@ -1219,6 +1223,7 @@ const zhCN: MessageSchema = {
     cancel: '取消',
   },
   jobs: {
+    destinationsFailed: '{total} 个目标存储中有 {failed} 个失败',
     title: '任务',
     subtitle: '所有策略最近的备份执行记录。',
     allStatuses: '所有状态',
@@ -1237,6 +1242,8 @@ const zhCN: MessageSchema = {
     showing: '显示第 {from}–{to} 个，共 {total} 个任务',
   },
   jobDetail: {
+    partialTitle: '部分备份成功',
+    partialBody: '{summary}：已保存到 {saved}，在 {failed} 上失败。',
     backToJobs: '返回任务列表',
     startedBy: '由 {user} 发起',
     title: '任务详情',

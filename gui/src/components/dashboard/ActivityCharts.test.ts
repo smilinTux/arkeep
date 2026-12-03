@@ -117,3 +117,32 @@ describe('ActivityCharts', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 })
+
+describe('ActivityCharts with partial successes', () => {
+  beforeEach(() => {
+    api.mockReset()
+    localStorage.clear()
+  })
+
+  it('shows partial successes as their own series, counted as failures in the rate', async () => {
+    const res = answer(14, () => ({ succeeded: 2, failed: 2, bytes: 0 }))
+    for (const d of res.data.job_activity) Object.assign(d, { partial: 1 })
+    api.mockResolvedValue(res)
+    const wrapper = await mountCharts()
+
+    const outcomes = wrapper.get('[data-testid="chart-outcomes"]')
+    expect(outcomes.text()).toContain('14 succeeded')
+    expect(outcomes.text()).toContain('7 partial')
+    expect(outcomes.text()).toContain('7 failed')
+    expect(outcomes.findAll('li').map((li) => li.text())).toEqual(['Succeeded', 'Partial', 'Failed'])
+    expect(wrapper.get('[data-testid="chart-rate"]').text()).toContain('50%')
+    expect(wrapper.get('[role="img"]').attributes('aria-label'))
+      .toBe('Job outcomes over the last 7 days: 14 succeeded, 7 partly succeeded, 7 failed.')
+  })
+
+  it('leaves the partial series out when there is none', async () => {
+    api.mockResolvedValue(answer(14, () => ({ succeeded: 1, failed: 1, bytes: 0 })))
+    const wrapper = await mountCharts()
+    expect(wrapper.get('[data-testid="chart-outcomes"]').findAll('li').map((li) => li.text())).toEqual(['Succeeded', 'Failed'])
+  })
+})

@@ -20,6 +20,11 @@ describe('jobStatus', () => {
   it('treats an unknown status as idle', () => {
     expect(jobStatus('later')).toBe('idle')
   })
+
+  it('makes a partial success a warning, and only a failed job can be one', () => {
+    expect(jobStatus('failed', true)).toBe('warning')
+    expect(jobStatus('succeeded', true)).toBe('healthy')
+  })
 })
 
 describe('agentStatus and agentBadge', () => {

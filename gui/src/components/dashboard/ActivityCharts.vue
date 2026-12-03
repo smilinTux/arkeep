@@ -95,17 +95,23 @@ const summary = computed(() => (activity.value ? summarizeActivity(activity.valu
 const days = computed(() => summary.value?.days ?? [])
 const hasJobs = computed(() => (summary.value?.current.total ?? 0) > 0)
 const hasData = computed(() => (summary.value?.current.bytes ?? 0) > 0)
+// Partial successes only exist with several destinations per policy: their
+// series, legend entry and tooltip line show only when there are some.
+const hasPartial = computed(() => (summary.value?.current.partial ?? 0) > 0)
 
 // ── Chart data ───────────────────────────────────────────────────────────────
 
 // Values the tooltips show are formatted here: the tooltip prints them as is.
-const outcomesData = computed(() => days.value.map((d) => ({ succeeded: d.succeeded, failed: d.failed })))
+const outcomesData = computed(() => days.value.map((d) => (hasPartial.value
+    ? { succeeded: d.succeeded, partial: d.partial, failed: d.failed }
+    : { succeeded: d.succeeded, failed: d.failed })))
 
 const rateData = computed(() => days.value.map((d) => ({
     value: d.rate === null ? undefined : d.rate * 100,
-    hadFailures: d.failed > 0,
+    tone: d.failed > 0 ? 'failing' : d.partial > 0 ? 'warning' : 'healthy',
     rate: formatPercent(d.rate, { digits: 1 }),
     succeeded: d.succeeded,
+    ...(hasPartial.value ? { partial: d.partial } : {}),
     failed: d.failed,
 })))
 
@@ -142,19 +148,28 @@ const duration = computed(() => (motion.value === 'reduce' ? 0 : 500))
 // legend and tooltips follow a language change.
 const outcomesConfig = {
     succeeded: { get label() { return t('dashboard.activity.succeeded') }, color: 'var(--status-healthy-solid)' },
+    partial: { get label() { return t('dashboard.activity.partial') }, color: 'var(--status-warning-solid)' },
     failed: { get label() { return t('dashboard.activity.failed') }, color: 'var(--status-failing-solid)' },
 } satisfies ChartConfig
-const outcomeColor = (_d: unknown, i: number) => (i === 0 ? 'var(--status-healthy-solid)' : 'var(--status-failing-solid)')
+// The series drawn, bottom to top, and their legend entries.
+const outcomeSeries = computed(() => (hasPartial.value
+    ? (['succeeded', 'partial', 'failed'] as const)
+    : (['succeeded', 'failed'] as const)))
+const outcomeY = computed(() => outcomeSeries.value.map((key) => (d: Record<string, number>) => d[key] ?? 0))
+const outcomeColor = (_d: unknown, i: number) => outcomesConfig[outcomeSeries.value[i] ?? 'failed'].color
+const outcomeLegend = computed(() => outcomeSeries.value.map((key) => ({ key, ...outcomesConfig[key] })))
 
+// Not spread from outcomesConfig: a spread would freeze the label getters.
 const rateConfig = {
     rate: { get label() { return t('dashboard.activity.successRate') }, color: 'var(--status-healthy-solid)' },
-    succeeded: { get label() { return t('dashboard.activity.succeeded') }, color: 'var(--status-healthy-solid)' },
-    failed: { get label() { return t('dashboard.activity.failed') }, color: 'var(--status-failing-solid)' },
+    succeeded: outcomesConfig.succeeded,
+    partial: outcomesConfig.partial,
+    failed: outcomesConfig.failed,
 } satisfies ChartConfig
 // The line only joins the points; the points carry the status of their day.
 const RATE_LINE = 'color-mix(in oklch, var(--muted-foreground) 55%, transparent)'
 type RatePoint = (typeof rateData.value)[number]
-const pointColor = (d: RatePoint) => (d.hadFailures ? 'var(--status-failing-solid)' : 'var(--status-healthy-solid)')
+const pointColor = (d: RatePoint) => `var(--status-${d.tone}-solid)`
 
 // The brand orange, softened towards the card so a row of bars is not the
 // loudest thing on the page (in dark mode especially).
@@ -181,9 +196,10 @@ const rateTrend = computed(() => {
         : { icon: TrendingDown, tone: 'text-status-failing', text: t('dashboard.activity.rateDown', { n: points, days: range.value }) }
 })
 
-const outcomesSummary = computed(() => t('dashboard.activity.outcomesSummary', {
+const outcomesSummary = computed(() => t(hasPartial.value ? 'dashboard.activity.outcomesSummaryPartial' : 'dashboard.activity.outcomesSummary', {
     days: range.value,
     succeeded: formatCount(summary.value?.current.succeeded ?? 0),
+    partial: formatCount(summary.value?.current.partial ?? 0),
     failed: formatCount(summary.value?.current.failed ?? 0),
 }))
 const rateSummary = computed(() => t('dashboard.activity.rateSummary', {
@@ -222,7 +238,7 @@ const sizeSummary = computed(() => t('dashboard.activity.sizeSummary', {
                 class="md:col-span-2 xl:col-span-1" data-testid="chart-outcomes">
                 <template #legend>
                     <ul v-if="!loading && hasJobs" class="flex items-center gap-3 text-xs text-muted-foreground">
-                        <li v-for="(series, key) in outcomesConfig" :key="key" class="flex items-center gap-1.5">
+                        <li v-for="series in outcomeLegend" :key="series.key" class="flex items-center gap-1.5">
                             <span class="size-2 rounded-[2px]" :style="{ backgroundColor: series.color }" aria-hidden="true" />
                             {{ series.label }}
                         </li>
@@ -235,6 +251,9 @@ const sizeSummary = computed(() => t('dashboard.activity.sizeSummary', {
                     </p>
                     <p v-if="hasJobs" class="flex flex-wrap gap-x-3 text-xs">
                         <span class="text-status-healthy">{{ t('dashboard.succeeded', { n: formatCount(summary?.current.succeeded ?? 0) }) }}</span>
+                        <span v-if="hasPartial" class="font-medium text-status-warning">
+                            {{ t('dashboard.activity.partialCount', { n: formatCount(summary?.current.partial ?? 0) }) }}
+                        </span>
                         <span :class="(summary?.current.failed ?? 0) > 0 ? 'font-medium text-status-failing' : 'text-muted-foreground'">
                             {{ t('dashboard.failed', { n: formatCount(summary?.current.failed ?? 0) }) }}
                         </span>
@@ -248,7 +267,7 @@ const sizeSummary = computed(() => t('dashboard.activity.sizeSummary', {
                     <ChartContainer :config="outcomesConfig" :cursor="true">
                         <VisXYContainer :data="outcomesData" :duration="duration">
                             <VisStackedBar :x="(_d: unknown, i: number) => i"
-                                :y="[(d: any) => d.succeeded, (d: any) => d.failed]"
+                                :y="outcomeY"
                                 :color="outcomeColor" :rounded-corners="3" :bar-padding="barPadding" :bar-max-width="36" />
                             <VisAxis type="x" :tick-values="ticks" :tick-format="dayLabel" :grid-line="false"
                                 :tick-line="false" :domain-line="true" />
@@ -340,6 +359,7 @@ const sizeSummary = computed(() => t('dashboard.activity.sizeSummary', {
                 <tr>
                     <th scope="col">{{ t('dashboard.activity.colDay') }}</th>
                     <th scope="col">{{ t('dashboard.activity.succeeded') }}</th>
+                    <th v-if="hasPartial" scope="col">{{ t('dashboard.activity.partial') }}</th>
                     <th scope="col">{{ t('dashboard.activity.failed') }}</th>
                     <th scope="col">{{ t('dashboard.activity.successRate') }}</th>
                     <th scope="col">{{ t('dashboard.activity.dataAdded') }}</th>
@@ -349,6 +369,7 @@ const sizeSummary = computed(() => t('dashboard.activity.sizeSummary', {
                 <tr v-for="d in days" :key="d.date">
                     <th scope="row">{{ formatShortDate(d.date) }}</th>
                     <td>{{ formatCount(d.succeeded) }}</td>
+                    <td v-if="hasPartial">{{ formatCount(d.partial) }}</td>
                     <td>{{ formatCount(d.failed) }}</td>
                     <td>{{ formatPercent(d.rate, { digits: 1 }) }}</td>
                     <td>{{ formatBytes(d.bytes) }}</td>

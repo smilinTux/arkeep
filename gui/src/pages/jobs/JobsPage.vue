@@ -27,7 +27,7 @@ import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
-import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
+import { destinationFailureSummary, isPartial, jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import { formatElapsed } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
@@ -261,7 +261,11 @@ useLiveRefresh('jobs', fetchJobs)
                             </TableCell>
                             <TableCell class="text-muted-foreground">{{ job.agent_name }}</TableCell>
                             <TableCell>
-                                <StatusBadge v-bind="jobBadge(job.status)" />
+                                <StatusBadge v-bind="jobBadge(job)" />
+                                <!-- A partial success says how many copies failed -->
+                                <p v-if="isPartial(job)" class="mt-1 text-xs text-muted-foreground" data-testid="partial-summary">
+                                    {{ destinationFailureSummary(job) }}
+                                </p>
                             </TableCell>
                             <TableCell class="text-sm text-muted-foreground">
                                 <TimeAgo :value="job.started_at" />

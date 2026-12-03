@@ -14,11 +14,16 @@ export const ACTIVITY_RANGES = [7, 14, 30] as const
 export type ActivityRange = (typeof ACTIVITY_RANGES)[number]
 export const DEFAULT_ACTIVITY_RANGE: ActivityRange = 7
 
-/** Mirrors dayJobActivityResponse in server/internal/api/dashboards.go. */
+/**
+ * Mirrors dayJobActivityResponse in server/internal/api/dashboards.go.
+ * partial counts the failed jobs that still succeeded on at least one
+ * destination; it is part of failed.
+ */
 export interface DayJobActivity {
     date: string // "YYYY-MM-DD", a UTC day
     succeeded: number
     failed: number
+    partial?: number
 }
 
 /** Mirrors daySizeActivityResponse in server/internal/api/dashboards.go. */
@@ -34,10 +39,15 @@ export interface ActivityResponse {
     size_activity: DaySizeActivity[]
 }
 
-/** One day of the period shown, everything a chart and its tooltip need. */
+/**
+ * One day of the period shown, everything a chart and its tooltip need.
+ * succeeded, partial and failed do not overlap: failed counts the jobs that
+ * made no copy at all.
+ */
 export interface ActivityDay {
     date: string
     succeeded: number
+    partial: number
     failed: number
     total: number
     /** Share of the day's finished jobs that succeeded, 0 to 1; null without jobs. */
@@ -47,6 +57,7 @@ export interface ActivityDay {
 
 export interface PeriodTotals {
     succeeded: number
+    partial: number
     failed: number
     total: number
     /** Share of finished jobs that succeeded, 0 to 1; null when none finished. */
@@ -79,9 +90,12 @@ export function successRate(succeeded: number, failed: number): number | null {
 function totals(jobs: DayJobActivity[], size: DaySizeActivity[]): PeriodTotals {
     const succeeded = jobs.reduce((s, d) => s + d.succeeded, 0)
     const failed = jobs.reduce((s, d) => s + d.failed, 0)
+    const partial = jobs.reduce((s, d) => s + (d.partial ?? 0), 0)
+    // A partial success is not a success: the rate counts it as failed.
     return {
         succeeded,
-        failed,
+        partial,
+        failed: failed - partial,
         total: succeeded + failed,
         rate: successRate(succeeded, failed),
         bytes: size.reduce((s, d) => s + d.size_bytes, 0),
@@ -104,7 +118,8 @@ export function summarizeActivity(activity: ActivityResponse, range: number): Ac
     const days = curJobs.map((d) => ({
         date: d.date,
         succeeded: d.succeeded,
-        failed: d.failed,
+        partial: d.partial ?? 0,
+        failed: d.failed - (d.partial ?? 0),
         total: d.succeeded + d.failed,
         rate: successRate(d.succeeded, d.failed),
         bytes: bytesByDate.get(d.date) ?? 0,
