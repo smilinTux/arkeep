@@ -124,6 +124,49 @@ describe('DestinationSheet retention options', () => {
         })
     })
 
+    // The options unmount with the retention settings. Their values must
+    // survive, or the save fails on fields nobody can see.
+    async function setRetention(wrapper: Wrapper, on: boolean) {
+        const toggle = wrapper.findAllComponents({ name: 'Switch' }).find((s) =>
+            s.find('button').element.parentElement?.textContent?.includes('Enable retention'))
+        expect(toggle).toBeDefined()
+        toggle!.vm.$emit('update:modelValue', on)
+        await wrapper.vm.$nextTick()
+    }
+
+    it('turns retention off on a destination with stored options', async () => {
+        const wrapper = await openSheet(destination)
+        expect(wrapper.find('[data-testid="retention-options"]').exists()).toBe(true)
+        await setRetention(wrapper, false)
+        expect(wrapper.find('[data-testid="retention-options"]').exists()).toBe(false)
+        await submitForm(wrapper)
+
+        expect(savedBody()).toMatchObject({
+            retention_enabled: false,
+            retention_keep_tags: ['keep'], prune_schedule: '0 4 * * 0', prune_max_unused: '10%',
+        })
+    })
+
+    it('keeps the options when retention is turned off and on again', async () => {
+        const wrapper = await openSheet(destination)
+        await setRetention(wrapper, false)
+        await setRetention(wrapper, true)
+        expect((wrapper.find('#ret-keep-tags').element as HTMLInputElement).value).toBe('keep')
+        expect((wrapper.find('#prune-max-unused').element as HTMLInputElement).value).toBe('10%')
+        await submitForm(wrapper)
+
+        expect(savedBody()).toMatchObject({ retention_enabled: true, retention_keep_tags: ['keep'] })
+    })
+
+    it('does not check hidden options while retention is off', async () => {
+        const wrapper = await withRetention()
+        await wrapper.find('#ret-within-weekly').setValue('3 weeks')
+        await setRetention(wrapper, false)
+        await submitForm(wrapper)
+
+        expect(savedBody()).toMatchObject({ retention_enabled: false })
+    })
+
     it('warns when the maintenance agent is too old for the stored options', async () => {
         const wrapper = await openSheet({ ...destination, retention_options_available: false } as Destination)
         expect(wrapper.find('[data-testid="retention-options-older-agent"]').exists()).toBe(true)
