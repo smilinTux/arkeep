@@ -719,6 +719,27 @@ const en = {
     resetFailed: 'Failed to reset the repository',
     deleteFailed: 'Failed to delete destination',
   },
+  jobsCard: {
+    title: 'Recent jobs',
+    colType: 'Type',
+    colStatus: 'Status',
+    colFor: 'For',
+    colStarted: 'Started',
+    colDuration: 'Duration',
+    empty: 'No jobs yet',
+    emptyDetail: 'Jobs appear here once they run.',
+    allJobs: 'View all jobs',
+  },
+  snapshotList: {
+    title: 'Snapshots',
+    description: {
+      destination: '{n} restore point stored here | {n} restore points stored here',
+      policy: '{n} restore point made by this policy | {n} restore points made by this policy',
+    },
+    openList: 'Open in Snapshots',
+    colHost: 'Host',
+    showMore: 'Show more ({shown} of {total})',
+  },
   policySheet: {
     editTitle: 'Edit Policy',
     cloneTitle: 'Clone Policy',

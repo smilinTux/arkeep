@@ -702,6 +702,27 @@ const zhCN: MessageSchema = {
     resetFailed: '重置仓库失败',
     deleteFailed: '删除目标存储失败',
   },
+  jobsCard: {
+    title: '最近任务',
+    colType: '类型',
+    colStatus: '状态',
+    colFor: '对象',
+    colStarted: '开始时间',
+    colDuration: '耗时',
+    empty: '暂无任务',
+    emptyDetail: '任务运行后会显示在这里。',
+    allJobs: '查看全部任务',
+  },
+  snapshotList: {
+    title: '快照',
+    description: {
+      destination: '此处存储了 {n} 个还原点',
+      policy: '此策略创建了 {n} 个还原点',
+    },
+    openList: '在快照页面打开',
+    colHost: '主机',
+    showMore: '显示更多（{shown} / {total}）',
+  },
   policySheet: {
     editTitle: '编辑策略',
     cloneTitle: '复制策略',
