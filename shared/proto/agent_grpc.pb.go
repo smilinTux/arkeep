@@ -120,8 +120,7 @@ type AgentServiceClient interface {
 	// FetchServerBackup is opened by the agent running a JOB_TYPE_SERVER_BACKUP
 	// job. The server streams a tar archive of its own database dump and data
 	// directory, which the agent pipes into restic. The server answers only the
-	// agent the job is assigned to, and only while the job is pending or
-	// running.
+	// agent the job is assigned to, and only while the job is running.
 	FetchServerBackup(ctx context.Context, in *ServerBackupRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ServerBackupChunk], error)
 }
 
@@ -364,8 +363,7 @@ type AgentServiceServer interface {
 	// FetchServerBackup is opened by the agent running a JOB_TYPE_SERVER_BACKUP
 	// job. The server streams a tar archive of its own database dump and data
 	// directory, which the agent pipes into restic. The server answers only the
-	// agent the job is assigned to, and only while the job is pending or
-	// running.
+	// agent the job is assigned to, and only while the job is running.
 	FetchServerBackup(*ServerBackupRequest, grpc.ServerStreamingServer[ServerBackupChunk]) error
 	mustEmbedUnimplementedAgentServiceServer()
 }
