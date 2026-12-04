@@ -148,7 +148,11 @@ func TestBuild_ContentsAndCredentialNamesOnly(t *testing.T) {
 	// Rendered, the kit has the repository passwords and the server key but
 	// no storage credential value.
 	doc := string(Render(k))
-	for _, want := range []string{testRepoPass, testServerKey, "restic snapshots", "restic dump --tag arkeep-server latest /arkeep-server.tar.age | age -d -i arkeep-server-keys.txt", "chown -R arkeep:arkeep", "ARKEEP_AGENT_SECRET", `'test repo password '\''quoted'\'''`, "Repository password: unknown"} {
+	for _, want := range []string{testRepoPass, testServerKey, "restic snapshots", "restic dump --tag arkeep:server-self-backup latest /arkeep-server.tar.age > arkeep-server.tar.age",
+		"age -d -i arkeep-server-keys.txt -o arkeep-server.tar arkeep-server.tar.age", "tar -x -f arkeep-server.tar -C arkeep-restore",
+		"set -eu", "trap 'rm -f arkeep-server.tar.age arkeep-server.tar' EXIT",
+		"if [ \"$(id -u)\" = 0 ]; then\n  chown -R arkeep:arkeep \"$DATA\"\n  chown arkeep:arkeep \"$DIR\" \"$DB\"\nfi",
+		"DIR=$(dirname \"$DB\")", "mkdir -p \"$DATA\" \"$DIR\"", "ARKEEP_AGENT_SECRET", `'test repo password '\''quoted'\'''`, "Repository password: unknown"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("rendered kit lacks %q", want)
 		}
@@ -156,6 +160,13 @@ func TestBuild_ContentsAndCredentialNamesOnly(t *testing.T) {
 	for _, secret := range []string{testAccessKey, testSecretKey, testSFTPPrivKey} {
 		if strings.Contains(doc, secret) {
 			t.Errorf("rendered kit contains a storage credential")
+		}
+	}
+	// No pipeline: a pipe hides the failure of all but its last command, so
+	// a broken dump or decryption would go unnoticed.
+	for _, line := range strings.Split(doc, "\n") {
+		if strings.Contains(line, "| age") || strings.Contains(line, "| tar") {
+			t.Errorf("the kit pipes into age or tar: %q", line)
 		}
 	}
 	if strings.ContainsAny(doc, "\u2013\u2014") {
