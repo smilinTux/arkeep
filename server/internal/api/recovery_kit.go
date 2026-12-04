@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -23,6 +25,18 @@ const (
 	recoveryKitWindow   = 15 * time.Minute
 )
 
+// RecoveryKitTwoFactorCooloff is how long after two-factor authentication was
+// turned off on an account that account cannot export the kit. Turning it off
+// needs only the password (and an administrator can reset it), so without a
+// wait a stolen password and session could remove the second factor and
+// export at once. A day gives the owner time to notice the notification or
+// the audit entry.
+const RecoveryKitTwoFactorCooloff = 24 * time.Hour
+
+// totpStepKeyPrefix, followed by the user ID, stores the last authenticator
+// time step accepted for an export, so the same code cannot export twice.
+const totpStepKeyPrefix = "recovery_kit.totp_last_step."
+
 // RecoveryKitHandler serves the break-glass recovery kit (ADR 0033). The kit
 // holds every repository password and the server key, so the export is
 // guarded more tightly than any other route: an admin, in an interactive
@@ -36,6 +50,9 @@ type RecoveryKitHandler struct {
 	attempts *RateLimiter
 	logger   *zap.Logger
 	now      func() time.Time
+	cooloff  time.Duration
+	// stepMu serialises the check and the record of an accepted TOTP step.
+	stepMu sync.Mutex
 }
 
 // RecoveryKitCommitter records an export together with its audit entry, in
@@ -55,7 +72,48 @@ func NewRecoveryKitHandler(src recoverykit.Source, users repositories.UserReposi
 		attempts: NewRateLimiter(recoveryKitAttempts, recoveryKitWindow),
 		logger:   logger.Named("recovery_kit_handler"),
 		now:      time.Now,
+		cooloff:  RecoveryKitTwoFactorCooloff,
 	}
+}
+
+// exportBlockedUntil is when the account may export again after two-factor
+// authentication was turned off, nil when it may now.
+func (h *RecoveryKitHandler) exportBlockedUntil(u *db.User) *time.Time {
+	if u.TwoFactorDisabledAt == nil {
+		return nil
+	}
+	until := u.TwoFactorDisabledAt.Add(h.cooloff).UTC()
+	if !h.now().Before(until) {
+		return nil
+	}
+	return &until
+}
+
+// consumeTOTP accepts code once: it must match the account's secret at a
+// time step later than the last one accepted for an export.
+func (h *RecoveryKitHandler) consumeTOTP(ctx context.Context, u *db.User, code string) (bool, error) {
+	step, ok := auth.MatchTOTPStep(string(u.TOTPSecret), code, h.now())
+	if !ok {
+		return false, nil
+	}
+	h.stepMu.Lock()
+	defer h.stepMu.Unlock()
+	key := totpStepKeyPrefix + u.ID.String()
+	row, err := h.src.Settings.Get(ctx, key)
+	switch {
+	case errors.Is(err, repositories.ErrNotFound):
+	case err != nil:
+		return false, err
+	default:
+		last, perr := strconv.ParseInt(string(row.Value), 10, 64)
+		if perr == nil && step <= last {
+			return false, nil
+		}
+	}
+	if err := h.src.Settings.Set(ctx, key, db.EncryptedString(strconv.FormatInt(step, 10))); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Status handles GET /api/v1/settings/recovery-kit (admin, session only):
@@ -72,6 +130,7 @@ func (h *RecoveryKitHandler) Status(w http.ResponseWriter, r *http.Request) {
 		if id, err := parseUUIDString(c.UserID); err == nil {
 			if u, err := h.users.GetByID(r.Context(), id); err == nil {
 				st.SecondFactorRequired = u.TwoFactorEnabled
+				st.ExportBlockedUntil = h.exportBlockedUntil(u)
 			}
 		}
 	}
@@ -147,20 +206,37 @@ func (h *RecoveryKitHandler) Export(w http.ResponseWriter, r *http.Request) {
 		ErrBadRequest(w, "current password is incorrect")
 		return
 	}
-	// The password alone would let a phished password plus a stolen session
-	// past the second factor the account asked for. Only an authenticator
-	// code is accepted: recovery codes are for a lost device, not for this.
-	if user.TwoFactorEnabled {
-		if req.TOTPCode == "" || !totpCodePattern.MatchString(req.TOTPCode) ||
-			!auth.ValidateTOTPCode(string(user.TOTPSecret), req.TOTPCode) {
-			fail("wrong_second_factor")
-			errJSON(w, http.StatusBadRequest, "authentication code is missing or incorrect", "second_factor_required")
-			return
-		}
+	// Turning two-factor off needs only the password: the export waits a
+	// cooling-off period after it, whether it is back on by now or not.
+	if until := h.exportBlockedUntil(user); until != nil {
+		fail("two_factor_recently_disabled")
+		errJSON(w, http.StatusForbidden, fmt.Sprintf("two-factor authentication was turned off on this account recently: the recovery kit can be exported again from %s", until.Format(time.RFC3339)), "two_factor_recently_disabled")
+		return
 	}
+	// Checked before the code, so a weak passphrase does not use one up.
 	if err := recoverykit.ValidatePassphrase(req.Passphrase); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
+	}
+	// The password alone would let a phished password plus a stolen session
+	// past the second factor the account asked for. Only an authenticator
+	// code is accepted: recovery codes are for a lost device, not for this.
+	// Each code exports at most once: a code seen over a shoulder or in a
+	// proxy log cannot be replayed within its validity window.
+	if user.TwoFactorEnabled {
+		ok := false
+		if req.TOTPCode != "" && totpCodePattern.MatchString(req.TOTPCode) {
+			if ok, err = h.consumeTOTP(r.Context(), user, req.TOTPCode); err != nil {
+				h.logger.Error("recovery kit: record the authentication code", zap.Error(err))
+				ErrInternal(w)
+				return
+			}
+		}
+		if !ok {
+			fail("wrong_second_factor")
+			errJSON(w, http.StatusBadRequest, "authentication code is missing, incorrect or already used: wait for the next one", "second_factor_required")
+			return
+		}
 	}
 
 	if h.store == nil {

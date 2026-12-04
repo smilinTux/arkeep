@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -271,8 +272,15 @@ func (h *TwoFactorHandler) Disable(w http.ResponseWriter, r *http.Request) {
 // flag, every recovery code, and any outstanding login challenge. Shared by
 // Disable and AdminReset.
 func (h *TwoFactorHandler) clearTwoFactor(ctx context.Context, user *db.User) error {
+	// Recorded so that a recovery kit export can wait a cooling-off period
+	// after the second factor was removed (ADR 0033).
+	wasEnabled := user.TwoFactorEnabled
 	user.TOTPSecret = ""
 	user.TwoFactorEnabled = false
+	if wasEnabled {
+		now := time.Now().UTC()
+		user.TwoFactorDisabledAt = &now
+	}
 	if err := h.users.Update(ctx, user); err != nil {
 		return err
 	}

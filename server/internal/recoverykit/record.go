@@ -38,6 +38,9 @@ type Status struct {
 	// SecondFactorRequired tells the export form to ask for an
 	// authentication code: the requesting account has two-factor enabled.
 	SecondFactorRequired bool `json:"second_factor_required"`
+	// ExportBlockedUntil is set while the requesting account may not export
+	// because its two-factor authentication was turned off recently.
+	ExportBlockedUntil *time.Time `json:"export_blocked_until,omitempty"`
 }
 
 // Export builds, renders and encrypts a kit. It returns the file, its

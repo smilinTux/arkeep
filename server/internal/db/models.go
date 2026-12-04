@@ -60,6 +60,10 @@ type User struct {
 	// pending enrollment that was never confirmed.
 	TOTPSecret       EncryptedString `gorm:"type:text"`
 	TwoFactorEnabled bool            `gorm:"not null;default:false"`
+	// TwoFactorDisabledAt is when two-factor authentication was last turned
+	// off, by the user or by an administrator; nil when it never was. A
+	// recovery kit export waits a cooling-off period after it.
+	TwoFactorDisabledAt *time.Time
 	// MustChangePassword stops a local login before any session is issued
 	// and asks for a new password. Set by an admin with Set password.
 	MustChangePassword bool `gorm:"not null;default:false"`

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -306,4 +307,105 @@ func TestRecoveryKit_WithheldWhenNotRecorded(t *testing.T) {
 	if st, err := recoverykit.LoadStatus(context.Background(), recoverykit.Source{Destinations: e.deps.dests, Settings: e.deps.settings}); err != nil || st.Generated {
 		t.Errorf("an unaudited export was recorded: %+v %v", st, err)
 	}
+}
+
+// TestRecoveryKit_TOTPSingleUse: an authenticator code exports once. The same
+// code again, still inside its validity window, is refused.
+func TestRecoveryKit_TOTPSingleUse(t *testing.T) {
+	e := newTestEnv(t)
+	seedKitDestination(t, e)
+	adminID := createDBUser(t, e.deps, "kit-admin@test.local", "admin")
+	secret := enable2FA(t, e.deps, adminID)
+	session := e.tokenForUser(t, adminID, "admin")
+
+	code := currentCode(t, secret)
+	body := map[string]string{"current_password": "test-password-123", "totp_code": code, "passphrase": kitTestPassphrase}
+	resp := e.post(t, "/api/v1/settings/recovery-kit", session, body)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+
+	resp = e.post(t, "/api/v1/settings/recovery-kit", session, body)
+	got, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(got), "second_factor_required") || strings.Contains(string(got), "BEGIN AGE") {
+		t.Errorf("replayed code: status %d, body %s", resp.StatusCode, got)
+	}
+	if n := len(kitAudit(t, e, "recovery_kit.export")); n != 1 {
+		t.Errorf("%d exports recorded, want 1", n)
+	}
+}
+
+// TestRecoveryKit_TwoFactorRecentlyDisabled: turning two-factor off needs
+// only the password, so an account whose second factor was removed (by
+// itself or by an administrator) cannot export for a cooling-off period, even
+// with the right password and no code to ask for.
+func TestRecoveryKit_TwoFactorRecentlyDisabled(t *testing.T) {
+	e := newTestEnv(t)
+	seedKitDestination(t, e)
+	adminID := createDBUser(t, e.deps, "kit-admin@test.local", "admin")
+	enable2FA(t, e.deps, adminID)
+	session := e.tokenForUser(t, adminID, "admin")
+
+	// The bypass: the password alone turns the second factor off...
+	resp := e.post(t, "/api/v1/auth/2fa/disable", session, map[string]string{"password": "test-password-123"})
+	assertStatus(t, resp, http.StatusNoContent)
+
+	// ...but the export then refuses, and says until when.
+	resp = exportKit(t, e, session, "test-password-123", kitTestPassphrase)
+	got, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(got), "two_factor_recently_disabled") ||
+		!strings.Contains(string(got), "exported again from") || strings.Contains(string(got), "BEGIN AGE") {
+		t.Fatalf("export right after disabling 2FA: status %d, body %s", resp.StatusCode, got)
+	}
+	failed := kitAudit(t, e, "recovery_kit.export_failed")
+	if len(failed) != 1 || !strings.Contains(failed[0].Details, "two_factor_recently_disabled") {
+		t.Errorf("failed-export audit = %+v", failed)
+	}
+	var st recoverykit.Status
+	resp = e.get(t, "/api/v1/settings/recovery-kit", session)
+	assertStatus(t, resp, http.StatusOK)
+	decodeData(t, resp, &st)
+	if st.ExportBlockedUntil == nil || st.ExportBlockedUntil.Before(time.Now().Add(RecoveryKitTwoFactorCooloff-time.Minute)) {
+		t.Errorf("status export_blocked_until = %v, want about %v from now", st.ExportBlockedUntil, RecoveryKitTwoFactorCooloff)
+	}
+
+	// Once the cooling-off period is over, the export works again.
+	u, err := e.deps.users.GetByID(context.Background(), adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-RecoveryKitTwoFactorCooloff - time.Minute)
+	u.TwoFactorDisabledAt = &past
+	if err := e.deps.users.Update(context.Background(), u); err != nil {
+		t.Fatal(err)
+	}
+	resp = exportKit(t, e, session, "test-password-123", kitTestPassphrase)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+}
+
+// TestRecoveryKit_TwoFactorResetByAdmin: an administrator's reset of another
+// admin's second factor starts the same cooling-off period.
+func TestRecoveryKit_TwoFactorResetByAdmin(t *testing.T) {
+	e := newTestEnv(t)
+	seedKitDestination(t, e)
+	resetterID := createDBUser(t, e.deps, "resetter@test.local", "admin")
+	targetID := createDBUser(t, e.deps, "target@test.local", "admin")
+	enable2FA(t, e.deps, targetID)
+
+	resp := e.post(t, fmt.Sprintf("/api/v1/users/%s/2fa/reset", targetID), e.tokenForUser(t, resetterID, "admin"), nil)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("admin reset: status %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	resp = exportKit(t, e, e.tokenForUser(t, targetID, "admin"), "test-password-123", kitTestPassphrase)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusForbidden)
+
+	// An account that never had two-factor is not held back.
+	resp = exportKit(t, e, e.tokenForUser(t, resetterID, "admin"), "test-password-123", kitTestPassphrase)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
 }
