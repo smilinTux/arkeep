@@ -2266,7 +2266,7 @@
       "get": {
         "summary": "Fleet health: what needs attention",
         "operationId": "fleetHealth",
-        "description": "Every machine with its policies, and every destination with retention or a check on schedule, worst first. health is failing, stale, warning, running, healthy or idle.",
+        "description": "Every machine with its policies, and every destination with retention or a check on schedule, worst first. health is failing, stale, warning, running, healthy or idle. An admin session (never an API token) also gets server_backup, the server's own backup judged the same way.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2427,6 +2427,37 @@
                               }
                             }
                           }
+                        },
+                        "server_backup": {
+                          "type": "object",
+                          "description": "Admin session only, absent otherwise. health is failing (last run failed), stale (overdue), healthy or idle (off).",
+                          "properties": {
+                            "health": {
+                              "type": "string"
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "overdue": {
+                              "type": "boolean"
+                            },
+                            "last_status": {
+                              "type": "string"
+                            },
+                            "last_job_id": {
+                              "type": "string"
+                            },
+                            "last_success_at": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "format": "date-time"
+                            },
+                            "stale_after_hours": {
+                              "type": "integer"
+                            }
+                          }
                         }
                       }
                     }
@@ -2505,6 +2536,914 @@
             "$ref": "#/components/responses/E503"
           }
         }
+      }
+    },
+    "/api/v1/settings/self-backup": {
+      "get": {
+        "summary": "Server self-backup status",
+        "operationId": "getSelfBackup",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "description": "The settings, the last outcome and the archive keys (public parts and fingerprints only).",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "destination_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "schedule": {
+                          "type": "string",
+                          "description": "5-field cron expression or descriptor, in the server's time zone"
+                        },
+                        "keep_last": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 365
+                        },
+                        "stream_timeout_minutes": {
+                          "type": "integer",
+                          "minimum": 10,
+                          "maximum": 1440
+                        },
+                        "configured_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_status": {
+                          "type": "string"
+                        },
+                        "last_error": {
+                          "type": "string"
+                        },
+                        "last_job_id": {
+                          "type": "string"
+                        },
+                        "last_success_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "unsupported_reason": {
+                          "type": "string"
+                        },
+                        "driver": {
+                          "type": "string"
+                        },
+                        "destination_name": {
+                          "type": "string"
+                        },
+                        "agent_name": {
+                          "type": "string"
+                        },
+                        "agent_problem": {
+                          "type": "string"
+                        },
+                        "next_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "overdue": {
+                          "type": "boolean"
+                        },
+                        "stale_after_hours": {
+                          "type": "integer"
+                        },
+                        "archive_public_key": {
+                          "type": "string"
+                        },
+                        "archive_keys": {
+                          "type": "integer"
+                        },
+                        "max_archive_keys": {
+                          "type": "integer"
+                        },
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "fingerprint": {
+                                "type": "string"
+                              },
+                              "public_key": {
+                                "type": "string"
+                              },
+                              "created_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "current": {
+                                "type": "boolean"
+                              },
+                              "tag": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Configure the server self-backup",
+        "operationId": "updateSelfBackup",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. Answers the new status. 400 when the destination does not exist.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "destination_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "schedule": {
+                    "type": "string",
+                    "description": "5-field cron expression or descriptor, in the server's time zone"
+                  },
+                  "keep_last": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 365
+                  },
+                  "stream_timeout_minutes": {
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 1440
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "description": "The settings, the last outcome and the archive keys (public parts and fingerprints only).",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "destination_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "schedule": {
+                          "type": "string",
+                          "description": "5-field cron expression or descriptor, in the server's time zone"
+                        },
+                        "keep_last": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 365
+                        },
+                        "stream_timeout_minutes": {
+                          "type": "integer",
+                          "minimum": 10,
+                          "maximum": 1440
+                        },
+                        "configured_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_status": {
+                          "type": "string"
+                        },
+                        "last_error": {
+                          "type": "string"
+                        },
+                        "last_job_id": {
+                          "type": "string"
+                        },
+                        "last_success_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "unsupported_reason": {
+                          "type": "string"
+                        },
+                        "driver": {
+                          "type": "string"
+                        },
+                        "destination_name": {
+                          "type": "string"
+                        },
+                        "agent_name": {
+                          "type": "string"
+                        },
+                        "agent_problem": {
+                          "type": "string"
+                        },
+                        "next_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "overdue": {
+                          "type": "boolean"
+                        },
+                        "stale_after_hours": {
+                          "type": "integer"
+                        },
+                        "archive_public_key": {
+                          "type": "string"
+                        },
+                        "archive_keys": {
+                          "type": "integer"
+                        },
+                        "max_archive_keys": {
+                          "type": "integer"
+                        },
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "fingerprint": {
+                                "type": "string"
+                              },
+                              "public_key": {
+                                "type": "string"
+                              },
+                              "created_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "current": {
+                                "type": "boolean"
+                              },
+                              "tag": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/settings/self-backup/run": {
+      "post": {
+        "summary": "Run the server self-backup now",
+        "operationId": "runSelfBackup",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. 409 when it cannot run (no destination, maintenance agent offline or without the server_backup capability).",
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "job_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "job_id"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/settings/self-backup/rotate-key": {
+      "post": {
+        "summary": "Rotate the archive key",
+        "operationId": "rotateSelfBackupKey",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. New archives are encrypted to a new key; older keys stay until retired. 409 when the key limit is reached.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "description": "The settings, the last outcome and the archive keys (public parts and fingerprints only).",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "destination_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "schedule": {
+                          "type": "string",
+                          "description": "5-field cron expression or descriptor, in the server's time zone"
+                        },
+                        "keep_last": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 365
+                        },
+                        "stream_timeout_minutes": {
+                          "type": "integer",
+                          "minimum": 10,
+                          "maximum": 1440
+                        },
+                        "configured_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_status": {
+                          "type": "string"
+                        },
+                        "last_error": {
+                          "type": "string"
+                        },
+                        "last_job_id": {
+                          "type": "string"
+                        },
+                        "last_success_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "unsupported_reason": {
+                          "type": "string"
+                        },
+                        "driver": {
+                          "type": "string"
+                        },
+                        "destination_name": {
+                          "type": "string"
+                        },
+                        "agent_name": {
+                          "type": "string"
+                        },
+                        "agent_problem": {
+                          "type": "string"
+                        },
+                        "next_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "overdue": {
+                          "type": "boolean"
+                        },
+                        "stale_after_hours": {
+                          "type": "integer"
+                        },
+                        "archive_public_key": {
+                          "type": "string"
+                        },
+                        "archive_keys": {
+                          "type": "integer"
+                        },
+                        "max_archive_keys": {
+                          "type": "integer"
+                        },
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "fingerprint": {
+                                "type": "string"
+                              },
+                              "public_key": {
+                                "type": "string"
+                              },
+                              "created_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "current": {
+                                "type": "boolean"
+                              },
+                              "tag": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/settings/self-backup/retire-key": {
+      "post": {
+        "summary": "Retire an archive key",
+        "operationId": "retireSelfBackupKey",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. Refused with 409 for the current key, while a self-backup runs, or while a repository may still hold a snapshot encrypted to it (the message says which and how to forget it). force retires it although a deleted destination's repository cannot be checked.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "fingerprint": {
+                    "type": "string"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "description": "The settings, the last outcome and the archive keys (public parts and fingerprints only).",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "destination_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "schedule": {
+                          "type": "string",
+                          "description": "5-field cron expression or descriptor, in the server's time zone"
+                        },
+                        "keep_last": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 365
+                        },
+                        "stream_timeout_minutes": {
+                          "type": "integer",
+                          "minimum": 10,
+                          "maximum": 1440
+                        },
+                        "configured_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "last_status": {
+                          "type": "string"
+                        },
+                        "last_error": {
+                          "type": "string"
+                        },
+                        "last_job_id": {
+                          "type": "string"
+                        },
+                        "last_success_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "unsupported_reason": {
+                          "type": "string"
+                        },
+                        "driver": {
+                          "type": "string"
+                        },
+                        "destination_name": {
+                          "type": "string"
+                        },
+                        "agent_name": {
+                          "type": "string"
+                        },
+                        "agent_problem": {
+                          "type": "string"
+                        },
+                        "next_run_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "overdue": {
+                          "type": "boolean"
+                        },
+                        "stale_after_hours": {
+                          "type": "integer"
+                        },
+                        "archive_public_key": {
+                          "type": "string"
+                        },
+                        "archive_keys": {
+                          "type": "integer"
+                        },
+                        "max_archive_keys": {
+                          "type": "integer"
+                        },
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "fingerprint": {
+                                "type": "string"
+                              },
+                              "public_key": {
+                                "type": "string"
+                              },
+                              "created_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "current": {
+                                "type": "boolean"
+                              },
+                              "tag": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/settings/recovery-kit": {
+      "get": {
+        "summary": "Recovery kit status",
+        "operationId": "getRecoveryKit",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "generated": {
+                          "type": "boolean"
+                        },
+                        "generated_at": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time"
+                        },
+                        "generated_by": {
+                          "type": "string"
+                        },
+                        "stale": {
+                          "type": "boolean",
+                          "description": "Destinations or repository passwords changed since the last export"
+                        },
+                        "second_factor_required": {
+                          "type": "boolean"
+                        },
+                        "export_blocked_until": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date-time",
+                          "description": "Set for a day after two-factor was turned off on the account"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Export the recovery kit",
+        "operationId": "exportRecoveryKit",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). A local admin account only. Needs the current password and, with two-factor on, a current code (each code is accepted once); refused for a day after two-factor was turned off on the account (403 two_factor_recently_disabled), rate limited (429), audited. Answers the kit as a text file encrypted with the passphrase (age, scrypt).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "current_password": {
+                    "type": "string"
+                  },
+                  "totp_code": {
+                    "type": "string"
+                  },
+                  "passphrase": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "current_password",
+                  "passphrase"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The encrypted kit",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "429": {
+            "description": "Too many attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     }
   },

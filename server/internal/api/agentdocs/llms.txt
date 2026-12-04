@@ -35,6 +35,7 @@ Which credential each task needs:
 | Browse a snapshot, restore, delete a snapshot | an admin's `write` token, or an admin session |
 | Set a destination's credentials | admin session only |
 | Create or revoke API tokens | session only (a token cannot manage tokens) |
+| Server self-backup and recovery kit | admin session only, never an API token of any scope |
 
 Log in:
 
@@ -87,7 +88,7 @@ Reading (any API token or session):
 - `GET /api/v1/snapshots`: snapshots, newest first (`?policy_id=`, `?destination_id=`). Item: `id`, `policy_id`, `policy_name`, `destination_id`, `destination_name`, `agent_id`, `agent_name`, `job_id`, `restic_snapshot_id`, `size_bytes`, `hostname`, `created_at`, `summary`.
 - `GET /api/v1/snapshots/{id}`: one snapshot.
 - `GET /api/v1/dashboard`: fleet totals: `agents_total`, `agents_online`, `policies_total`, `policies_active`, `jobs_today_total`, `jobs_today_succeeded`, `jobs_today_failed`, `snapshots_total`, `snapshots_total_size`, `checks_enabled`, `checks_failed`, plus 7-day `job_activity` and `size_activity`.
-- `GET /api/v1/dashboard/health`: what needs attention, worst first. `machines[]`: `agent_id`, `name`, `online`, `health` (`failing`, `stale`, `warning`, `running`, `healthy`, `idle`), `last_success_at`, `policies[]` (each with `health`, `last_success_at`, `stale_after_hours`, `last_job`, `failing_destinations`) and `overdue_maintenance[]`; `destinations[]`: `destination_id`, `name`, `health`, and `retention` and `check` (`overdue`, `last_success_at`, `stale_after_hours`, `stale_since`), null when not on schedule.
+- `GET /api/v1/dashboard/health`: what needs attention, worst first. `machines[]`: `agent_id`, `name`, `online`, `health` (`failing`, `stale`, `warning`, `running`, `healthy`, `idle`), `last_success_at`, `policies[]` (each with `health`, `last_success_at`, `stale_after_hours`, `last_job`, `failing_destinations`) and `overdue_maintenance[]`; `destinations[]`: `destination_id`, `name`, `health`, and `retention` and `check` (`overdue`, `last_success_at`, `stale_after_hours`, `stale_since`), null when not on schedule. With an admin session (never a token) it also carries `server_backup`: the server's own backup, `health` `failing`, `stale`, `healthy` or `idle`.
 - `GET /api/v1/version`: the server version.
 
 Configuring and operating (an admin's token with the scope in the table above, or an admin session):
@@ -111,6 +112,16 @@ Configuring and operating (an admin's token with the scope in the table above, o
 - `POST /api/v1/snapshots/{id}/restore/preview`: what a restore with the same body would do (restic restore --dry-run): counts and sizes per action and a sample of the files. Nothing is written.
 - `POST /api/v1/snapshots/{id}/restore`: restore a snapshot or part of it; answers `{"data":{"job_id":"..."}}`.
 - `DELETE /api/v1/snapshots/{id}`: remove Arkeep's record of a snapshot. The data stays in the repository, and a sync of the destination lists it again.
+
+Server self-backup and recovery kit (an admin session only: every API token, of any scope, answers 403 `api_token_forbidden`; ask the person to do these in the web interface, Settings > Server backup):
+
+- `GET /api/v1/settings/self-backup`: the server's own backup, its schedule, last outcome, whether it is overdue and its archive keys (public parts only).
+- `PUT /api/v1/settings/self-backup`: configure it (`enabled`, `destination_id`, `schedule`, `keep_last`, `stream_timeout_minutes`).
+- `POST /api/v1/settings/self-backup/run`: run it now; answers 202 with `{"data":{"job_id":"..."}}`.
+- `POST /api/v1/settings/self-backup/rotate-key`: encrypt new archives to a new key.
+- `POST /api/v1/settings/self-backup/retire-key`: retire an old key (`{"fingerprint":"..."}`), refused while a snapshot may still need it.
+- `GET /api/v1/settings/recovery-kit`: whether a recovery kit was exported and whether it is out of date.
+- `POST /api/v1/settings/recovery-kit`: export the kit (current password, a current two-factor code when it is on, and a passphrase). It holds every repository password: never export it unless the person asked, and never store or print it.
 
 ## Recipes
 
