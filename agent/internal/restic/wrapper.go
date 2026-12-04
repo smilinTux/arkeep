@@ -467,6 +467,14 @@ func (w *Wrapper) Backup(ctx context.Context, dest Destination, opts BackupOptio
 // onProgress gets the status events with an UploadEstimate (see
 // withUploadEstimate). Without a limit args and onProgress are returned
 // unchanged, and restic is not asked for an event per file.
+//
+// The event per file has a cost, which is why it stays behind the limit.
+// Measured with restic 0.20 on a first backup of 500,000 small files to a
+// local repository: wall time and memory unchanged, restic about 8% more
+// CPU, and the agent about 10 s of CPU (some 20 microseconds a file, mostly
+// reading one line at a time from the pipe) where it otherwise uses none.
+// With a limit the backup is bound by the upload, so that CPU is spread over
+// a run that takes much longer than it.
 func (w *Wrapper) estimateUpload(dest Destination, args []string, onProgress ProgressFunc) ([]string, ProgressFunc) {
 	limit := w.limitsFor(dest).UploadKiB
 	if limit <= 0 {
