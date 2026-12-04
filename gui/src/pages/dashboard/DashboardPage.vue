@@ -11,6 +11,8 @@ import EmptyState from '@/components/shared/EmptyState.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import ServerBackupStatus from '@/components/shared/ServerBackupStatus.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -110,6 +112,8 @@ async function fetchAll({ quiet = false }: FetchOptions = {}) {
 
 onMounted(fetchAll)
 
+const authStore = useAuthStore()
+
 // Refresh in place when something the dashboard counts changes on the server:
 // the recent jobs, and the counters of agents, policies, destinations (checks),
 // snapshots and jobs.
@@ -152,6 +156,9 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
 
         <!-- ── Fleet health: headline, needs attention, machine tiles ──────────── -->
         <FleetHealth ref="fleetHealth" />
+
+        <!-- Arkeep's own backup and recovery kit (ADR 0033), admins only. -->
+        <ServerBackupStatus v-if="authStore.isAdmin" />
 
         <!-- ── Stat cards ──────────────────────────────────────────────────────── -->
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

@@ -250,6 +250,12 @@ const routes: RouteRecordRaw[] = [
             component: () => import('@/pages/settings/ApiTokensPage.vue'),
             meta: { breadcrumb: 'nav.apiTokens', requiresRole: 'admin' },
           },
+          {
+            path: 'server-backup',
+            name: 'settings-server-backup',
+            component: () => import('@/pages/settings/ServerBackupPage.vue'),
+            meta: { breadcrumb: 'nav.serverBackup', requiresRole: 'admin' },
+          },
         ],
       },
 

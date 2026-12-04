@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.uber.org/zap"
@@ -631,6 +632,108 @@ func (w *Wrapper) BackupFromCommand(ctx context.Context, dest Destination, opts 
 		return nil, backupError(dest, err)
 	}
 	return &result, nil
+}
+
+// ReaderBackupOptions carries the parameters for a backup whose content is
+// read from an io.Reader (restic backup --stdin).
+type ReaderBackupOptions struct {
+	// Filename is the name the stream is stored under inside the snapshot.
+	Filename string
+	// Tags are attached to the resulting snapshot.
+	Tags []string
+	// Host is recorded as the snapshot's hostname (--host); see BackupOptions.
+	Host string
+}
+
+// buildReaderBackupArgs assembles the restic arguments of BackupFromReader.
+func buildReaderBackupArgs(opts ReaderBackupOptions) []string {
+	args := []string{"backup", "--json", "--stdin"}
+	if opts.Filename != "" {
+		args = append(args, "--stdin-filename", opts.Filename)
+	}
+	for _, tag := range opts.Tags {
+		args = append(args, "--tag", tag)
+	}
+	if opts.Host != "" {
+		args = append(args, "--host", opts.Host)
+	}
+	return args
+}
+
+// BackupFromReader stores everything read from r as one file of a new
+// snapshot. It is never retried after a lock conflict: the stream cannot be
+// read a second time.
+//
+// A read error from r must not end in a snapshot of a truncated stream, so
+// restic reads its stdin from a pipe this function owns: on an error, restic
+// is interrupted while the pipe is still open, and it exits without saving
+// a snapshot. Closing its stdin first would look like a normal end of input.
+func (w *Wrapper) BackupFromReader(ctx context.Context, dest Destination, opts ReaderBackupOptions, r io.Reader, onProgress ProgressFunc) (*BackupResult, error) {
+	if err := w.prepareRepository(ctx, dest); err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("restic: create stdin pipe: %w", err)
+	}
+	exited := make(chan struct{})
+	copied := make(chan struct{})
+	var copyErr error
+	go func() {
+		defer close(copied)
+		if _, err := io.Copy(pw, r); err != nil {
+			copyErr = err
+			cancel()
+			<-exited
+		}
+		_ = pw.Close()
+	}()
+
+	var result BackupResult
+	runErr := w.runWithProgressOnce(ctx, dest, buildReaderBackupArgs(opts), pr, summaryInterceptor(&result, onProgress))
+	close(exited)
+	// Once restic has exited, closing the read end makes a copy still
+	// blocked on a full pipe fail instead of hanging.
+	_ = pr.Close()
+	<-copied
+
+	// A broken pipe only means restic stopped reading: its own error says why.
+	if copyErr != nil && !errors.Is(copyErr, syscall.EPIPE) {
+		return nil, fmt.Errorf("restic: reading the backup stream: %w", copyErr)
+	}
+	if runErr != nil {
+		return nil, backupError(dest, runErr)
+	}
+	return &result, nil
+}
+
+// ForgetKeepLast forgets all but the newest keep snapshots that carry tag,
+// without pruning: the space is reclaimed by the destination's next retention
+// sweep, which prunes the whole repository. Pruning here would take the
+// repository's exclusive lock for as long as a full prune lasts. tag must not
+// be empty, like for Forget.
+func (w *Wrapper) ForgetKeepLast(ctx context.Context, dest Destination, tag string, keep int) error {
+	args, err := buildForgetKeepLastArgs(tag, keep)
+	if err != nil {
+		return err
+	}
+	return w.run(ctx, dest, args)
+}
+
+func buildForgetKeepLastArgs(tag string, keep int) ([]string, error) {
+	if tag == "" {
+		return nil, fmt.Errorf("restic: refusing to run forget without a tag")
+	}
+	if keep < 1 {
+		return nil, fmt.Errorf("restic: refusing to forget every snapshot tagged %s", tag)
+	}
+	// No grouping: every snapshot carrying tag is one pool, whatever host,
+	// path or other tags (such as the archive key's) it has. --tag matches
+	// the tag exactly and case-sensitively, so no other snapshot is touched.
+	return []string{"forget", "--json", "--group-by", "", "--tag", tag, "--keep-last", strconv.Itoa(keep)}, nil
 }
 
 // Forget runs restic forget --prune to apply the retention policy.
@@ -2079,55 +2182,64 @@ func (w *Wrapper) output(ctx context.Context, dest Destination, args []string) (
 // (e.g. deprecation warnings) are logged at debug level and skipped.
 func (w *Wrapper) runWithProgress(ctx context.Context, dest Destination, args []string, onProgress ProgressFunc) error {
 	return w.withLockRetry(ctx, dest, func() error {
-		cmd := w.buildCmd(ctx, dest, args)
-
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			return fmt.Errorf("restic: failed to open stdout pipe: %w", err)
-		}
-
-		// Collect stderr separately so it can be included in error messages.
-		var stderrBuf strings.Builder
-		cmd.Stderr = &stderrBuf
-
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("restic: failed to start: %w", err)
-		}
-
-		// Read stdout line by line, parsing each as a JSON progress event.
-		scanner := bufio.NewScanner(stdout)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == "" {
-				continue
-			}
-
-			var event ProgressEvent
-			if err := json.Unmarshal([]byte(line), &event); err != nil {
-				// Non-JSON line (e.g. a warning from an older restic version) —
-				// skip silently. The raw line is not forwarded to avoid noise.
-				continue
-			}
-			event.Raw = line
-
-			if onProgress != nil {
-				if err := onProgress(event); err != nil {
-					// Caller signalled cancellation — kill the process.
-					killAndWait(cmd)
-					return fmt.Errorf("restic: progress callback cancelled: %w", err)
-				}
-			}
-		}
-		if err := scanner.Err(); err != nil {
-			killAndWait(cmd)
-			return fmt.Errorf("restic: failed to read stdout: %w", err)
-		}
-
-		if err := cmd.Wait(); err != nil {
-			return commandError(err, stderrBuf.String())
-		}
-		return nil
+		return w.runWithProgressOnce(ctx, dest, args, nil, onProgress)
 	})
+}
+
+// runWithProgressOnce is one attempt of runWithProgress, with stdin as the
+// process's standard input when not nil.
+func (w *Wrapper) runWithProgressOnce(ctx context.Context, dest Destination, args []string, stdin io.Reader, onProgress ProgressFunc) error {
+	cmd := w.buildCmd(ctx, dest, args)
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("restic: failed to open stdout pipe: %w", err)
+	}
+
+	// Collect stderr separately so it can be included in error messages.
+	var stderrBuf strings.Builder
+	cmd.Stderr = &stderrBuf
+
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("restic: failed to start: %w", err)
+	}
+
+	// Read stdout line by line, parsing each as a JSON progress event.
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue
+		}
+
+		var event ProgressEvent
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			// Non-JSON line (e.g. a warning from an older restic version):
+			// skip silently. The raw line is not forwarded to avoid noise.
+			continue
+		}
+		event.Raw = line
+
+		if onProgress != nil {
+			if err := onProgress(event); err != nil {
+				// Caller signalled cancellation: kill the process.
+				killAndWait(cmd)
+				return fmt.Errorf("restic: progress callback cancelled: %w", err)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		killAndWait(cmd)
+		return fmt.Errorf("restic: failed to read stdout: %w", err)
+	}
+
+	if err := cmd.Wait(); err != nil {
+		return commandError(err, stderrBuf.String())
+	}
+	return nil
 }
 
 // killAndWait stops a restic process the caller gave up on and waits for it,

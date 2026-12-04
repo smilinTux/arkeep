@@ -55,6 +55,11 @@ func TestRouter_UserRoleIsReadOnly(t *testing.T) {
 		{http.MethodPost, "/api/v1/settings/notification-providers/test"},
 		{http.MethodPost, "/api/v1/users/" + id + "/password"},
 		{http.MethodGet, "/api/v1/api-tokens"},
+		{http.MethodGet, "/api/v1/settings/self-backup"},
+		{http.MethodPut, "/api/v1/settings/self-backup"},
+		{http.MethodPost, "/api/v1/settings/self-backup/run"},
+		{http.MethodGet, "/api/v1/settings/recovery-kit"},
+		{http.MethodPost, "/api/v1/settings/recovery-kit"},
 		{http.MethodDelete, "/api/v1/api-tokens/" + id},
 	}
 
@@ -112,13 +117,17 @@ var operateRoutes = []string{
 }
 
 // sessionOnly reports whether a route manages accounts or credentials, and
-// so refuses every API token, whatever its scope (ADR 0032).
+// so refuses every API token, whatever its scope (ADR 0032), or is one of the
+// server self-backup and recovery kit routes, which refuse them too, GET
+// included (ADR 0033).
 func sessionOnly(method, pattern string) bool {
 	switch {
 	case strings.HasPrefix(pattern, "/api/v1/users/me/api-tokens"),
 		strings.HasPrefix(pattern, "/api/v1/api-tokens"),
 		strings.HasPrefix(pattern, "/api/v1/settings/oidc"),
-		strings.HasPrefix(pattern, "/api/v1/settings/smtp"):
+		strings.HasPrefix(pattern, "/api/v1/settings/smtp"),
+		strings.HasPrefix(pattern, "/api/v1/settings/self-backup"),
+		strings.HasPrefix(pattern, "/api/v1/settings/recovery-kit"):
 		return true
 	case pattern == "/api/v1/users/me":
 		return method != http.MethodGet

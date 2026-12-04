@@ -37,9 +37,11 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
 	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
+	"github.com/arkeep-io/arkeep/server/internal/recoverykit"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/staleness"
 	"github.com/arkeep-io/arkeep/server/internal/telemetry"
@@ -408,6 +410,39 @@ func run(ctx context.Context, cfg *config) error {
 		}
 	}()
 
+	// --- Server self-backup ---
+	// Backs up the server's own database and data directory to a destination
+	// on a schedule, through that destination's maintenance agent (ADR 0033).
+	// It runs only with auto-PKI, where the archive's recipient agent is
+	// identified by its certificate; the archive must then hold the CA, or a
+	// restored server could not recognise its agents.
+	selfBackupSrc := selfbackup.Source{
+		Driver:             cfg.dbDriver,
+		DSN:                cfg.dbDSN,
+		DB:                 gormDB,
+		DataDir:            cfg.dataDir,
+		Version:            version,
+		AgentIdentityBound: autoCerts != nil,
+	}
+	if autoCerts != nil {
+		selfBackupSrc.Required = []string{"grpc/ca.crt", "grpc/ca.key", "grpc/server.crt", "grpc/server.key"}
+	}
+	selfBackupSvc, err := selfbackup.New(settingsRepo, destinationRepo, jobRepo, agentRepo, agentMgr, selfBackupSrc, logger)
+	if err != nil {
+		return fmt.Errorf("failed to create self-backup service: %w", err)
+	}
+	selfBackupSvc.SetQueue(destQueue)
+	selfBackupSvc.SetSnapshotLister(selfbackup.AgentSnapshotLister{Agents: agentMgr})
+	destQueue.RegisterStarter(selfbackup.JobType, selfBackupSvc)
+	if err := selfBackupSvc.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start self-backup service: %w", err)
+	}
+	defer func() {
+		if err := selfBackupSvc.Stop(); err != nil {
+			logger.Warn("self-backup scheduler shutdown error", zap.Error(err))
+		}
+	}()
+
 	// --- WebSocket Hub ---
 	// The hub must start before the HTTP server so clients can connect
 	// immediately after the server is ready.
@@ -550,6 +585,7 @@ func run(ctx context.Context, cfg *config) error {
 		wsHub,
 		logger,
 	)
+	grpcSrv.SetServerBackup(selfBackupSvc)
 
 	// A listener that fails (port taken, unreadable certificate) shuts the
 	// server down and makes run return its error, so the process exits
@@ -574,6 +610,10 @@ func run(ctx context.Context, cfg *config) error {
 		RetentionScheduler: retentionSched,
 		CheckScheduler:     checkSched,
 		PruneScheduler:     pruneSched,
+		SelfBackup:         selfBackupSvc,
+		SecretKey:          cfg.secretKey,
+		DBDriver:           cfg.dbDriver,
+		RecoveryKitStore:   recoverykit.NewStore(gormDB),
 		AgentManager:       agentMgr,
 		Logger:             logger,
 		Hub:                wsHub,

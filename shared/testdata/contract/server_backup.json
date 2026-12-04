@@ -1,0 +1,19 @@
+{
+  "destination": {
+    "destination_id": "dest-1",
+    "type": "s3",
+    "repo_url": "s3:https://s3.example.com/bucket/repo",
+    "credentials": "{\"access_key_id\":\"key\"}",
+    "config": "{\"endpoint\":\"s3.example.com\"}",
+    "env": {
+      "AWS_ACCESS_KEY_ID": "key"
+    },
+    "repo_must_exist": true
+  },
+  "repo_password": "repo-secret",
+  "tag": "arkeep:server-self-backup",
+  "key_tag": "arkeep:server-key:0123456789abcdef",
+  "filename": "arkeep-server.tar.age",
+  "keep_last": 14,
+  "skip_forget": true
+}

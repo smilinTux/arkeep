@@ -132,3 +132,26 @@ func TestRestorePreviewQueryContract(t *testing.T) {
 		t.Errorf("the golden preview restore does not validate: %v", err)
 	}
 }
+
+// TestServerBackupPayloadContract decodes the golden self-backup payload the
+// server test pins (shared/testdata/contract/server_backup.json), refusing
+// fields the agent would ignore.
+func TestServerBackupPayloadContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../shared/testdata/contract/server_backup.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var p serverBackupPayload
+	if err := dec.Decode(&p); err != nil {
+		t.Fatalf("agent cannot decode the server self-backup payload: %v", err)
+	}
+	if p.RepoPassword == "" || p.Tag == "" || p.KeyTag == "" || p.Filename == "" || p.KeepLast == 0 || !p.SkipForget {
+		t.Errorf("self-backup fields not decoded: %+v", p)
+	}
+	d := p.Destination
+	if d.Type == "" || d.RepoURL == "" || len(d.Env) == 0 || !d.RepoMustExist {
+		t.Errorf("destination not decoded: %+v", d)
+	}
+}

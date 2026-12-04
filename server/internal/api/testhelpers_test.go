@@ -25,6 +25,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/logretention"
+	"github.com/arkeep-io/arkeep/server/internal/recoverykit"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
@@ -208,6 +209,13 @@ func newTestEnv(t *testing.T) *testEnv {
 // request host.
 func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 	t.Helper()
+	return newTestEnvWithConfig(t, func(c *RouterConfig) { c.PublicBaseURL = baseURL })
+}
+
+// newTestEnvWithConfig is newTestEnv with a hook that changes the router
+// configuration before the router is built.
+func newTestEnvWithConfig(t *testing.T, change func(*RouterConfig)) *testEnv {
+	t.Helper()
 
 	deps := newTestDeps(t)
 	authSvc := newTestAuthService(t, deps)
@@ -251,14 +259,18 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		APITokenValidator:     auth.NewAPITokenValidator(deps.apiTokens, deps.users, zap.NewNop()),
 		Mailer:                mailer,
 		Pinger:                healthcheck.NewPinger(deps.jobs, deps.policies, deps.dests, zap.NewNop()),
-		PublicBaseURL:         baseURL,
 		Secure:                false,
 		AutoCerts:             nil,
 		ServerVersion:         "0.0.0-test",
 		AgentSecret:           testAgentSecret,
 		GRPCAddr:              ":9090",
 		GRPCInsecure:          true,
+		SecretKey:             "test-server-key-not-real",
+		RecoveryKitStore:      recoverykit.NewStore(deps.gdb),
 		DB:                    deps.sqlDB,
+	}
+	if change != nil {
+		change(&cfg)
 	}
 
 	router := NewRouter(cfg)

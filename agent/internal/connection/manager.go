@@ -545,6 +545,8 @@ func (m *Manager) register(ctx context.Context, client proto.AgentServiceClient)
 	// embedded restic, pinned at build time, has the repair commands.
 	// RepositoryRetention tells it that this agent runs the repository-wide
 	// retention pass and handles JOB_TYPE_FORGET_PREVIEW (issue #559).
+	// ServerBackup tells it that this agent runs JOB_TYPE_SERVER_BACKUP
+	// (ADR 0033).
 	caps := &proto.AgentCapabilities{
 		Docker:              m.cfg.DockerAvailable,
 		Repair:              true,
@@ -552,6 +554,7 @@ func (m *Manager) register(ctx context.Context, client proto.AgentServiceClient)
 		// The agent applies the keep-within, keep-tag and prune settings of
 		// a retention sweep and runs prune jobs.
 		RetentionOptions: true,
+		ServerBackup:     true,
 	}
 
 	resp, err := client.Register(ctx, &proto.RegisterRequest{
@@ -1542,7 +1545,7 @@ func (m *Manager) protoToJob(p *proto.JobAssignment) (executor.JobAssignment, er
 	}
 
 	switch p.Type {
-	case proto.JobType_JOB_TYPE_BACKUP, proto.JobType_JOB_TYPE_RESTORE, proto.JobType_JOB_TYPE_FORGET, proto.JobType_JOB_TYPE_VERIFY, proto.JobType_JOB_TYPE_REPAIR:
+	case proto.JobType_JOB_TYPE_BACKUP, proto.JobType_JOB_TYPE_RESTORE, proto.JobType_JOB_TYPE_FORGET, proto.JobType_JOB_TYPE_VERIFY, proto.JobType_JOB_TYPE_REPAIR, proto.JobType_JOB_TYPE_SERVER_BACKUP:
 		// Handled by the executor — payload is passed through as-is.
 	default:
 		return executor.JobAssignment{}, fmt.Errorf("unsupported job type: %v", p.Type)

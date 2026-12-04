@@ -17,6 +17,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
+	"github.com/arkeep-io/arkeep/server/internal/recoverykit"
 	"github.com/arkeep-io/arkeep/server/internal/repairs"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
@@ -39,9 +40,21 @@ type RouterConfig struct {
 	// PruneScheduler runs the prune of each destination with its own prune
 	// schedule. Optional, like RetentionScheduler.
 	PruneScheduler *prunescheduler.PruneScheduler
-	AgentManager   *agentmanager.Manager
-	Logger         *zap.Logger
-	Hub            *websocket.Hub
+	// SelfBackup schedules and runs the server's own backup (ADR 0033).
+	// Optional: its routes answer 503 when nil.
+	SelfBackup SelfBackupService
+	// SecretKey is ARKEEP_SECRET_KEY. Only the recovery kit reads it: the kit
+	// is what restores a server whose key was lost with it.
+	SecretKey string
+	// DBDriver is the database driver ("sqlite" or "postgres"); the recovery
+	// kit says how to restore that kind of dump.
+	DBDriver string
+	// RecoveryKitStore writes a kit export's audit entry and record in one
+	// transaction. The export answers 503 when it is nil.
+	RecoveryKitStore RecoveryKitCommitter
+	AgentManager     *agentmanager.Manager
+	Logger           *zap.Logger
+	Hub              *websocket.Hub
 	// Progress holds the last progress of running jobs, added to the jobs in
 	// the job responses. Optional: without it they carry none.
 	Progress *jobprogress.Tracker
@@ -183,6 +196,14 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
 	userHandler := NewUserHandler(cfg.Users, cfg.RefreshTokens, cfg.APITokens, cfg.PasswordChanges, cfg.Audit, cfg.Logger)
 	notificationHandler := NewNotificationHandler(cfg.Notifications, cfg.Logger)
+	selfBackupHandler := NewSelfBackupHandler(cfg.SelfBackup, cfg.Settings, cfg.Destinations, cfg.Audit, cfg.Logger)
+	recoveryKitHandler := NewRecoveryKitHandler(recoverykit.Source{
+		Destinations: cfg.Destinations,
+		Settings:     cfg.Settings,
+		SecretKey:    cfg.SecretKey,
+		Version:      cfg.ServerVersion,
+		Driver:       cfg.DBDriver,
+	}, cfg.Users, cfg.Audit, cfg.RecoveryKitStore, cfg.Logger)
 	settingsHandler := NewSettingsHandler(cfg.OIDCProviders, cfg.Settings, cfg.Audit, cfg.LogRetention, cfg.JobReport, cfg.Logger)
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
@@ -446,6 +467,22 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				// Periodic snapshot sync
 				r.Get("/settings/snapshot-sync", settingsHandler.GetSnapshotSync)
 				r.Put("/settings/snapshot-sync", settingsHandler.UpsertSnapshotSync)
+
+				// Server self-backup and break-glass recovery kit (ADR 0033):
+				// never reachable with an API token, whatever its role or
+				// scope. The reads too: they name the destination holding the
+				// server's database and say when the key was last exported.
+				r.Group(func(r chi.Router) {
+					r.Use(RequireSession)
+					r.Get("/settings/self-backup", selfBackupHandler.Get)
+					r.Put("/settings/self-backup", selfBackupHandler.Update)
+					r.Post("/settings/self-backup/run", selfBackupHandler.Run)
+					r.Post("/settings/self-backup/rotate-key", selfBackupHandler.RotateKey)
+					r.Post("/settings/self-backup/retire-key", selfBackupHandler.RetireKey)
+					r.Get("/settings/recovery-kit", recoveryKitHandler.Status)
+					r.With(RateLimit(NewRateLimiter(5, time.Minute))).
+						Post("/settings/recovery-kit", recoveryKitHandler.Export)
+				})
 
 				// Notification delivery queue visibility
 				r.Get("/notifications/queue", notificationHandler.ListDeliveryQueue)

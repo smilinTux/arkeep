@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -264,19 +265,31 @@ func (s *Service) pickAgent(dest *db.Destination, policies []db.Policy) string {
 	return ""
 }
 
+// ServerBackupTag is selfbackup.SnapshotTag, repeated to avoid an import
+// cycle: snapshots carrying it are the server's own encrypted archive, which
+// is restored with the recovery kit and never listed, downloaded or restored
+// as an ordinary snapshot (ADR 0033).
+const ServerBackupTag = "arkeep:server-self-backup"
+
 // PersistImported records the listed snapshots that are not yet known for this
 // destination, fills in the restic summary of known records that lack it, and
 // caches the repository size the agent reported. The listing succeeded, so it
 // also records that the repository exists.
 //
 // Imported snapshots carry no policy and no job: they were not produced by a
-// backup run, so PolicyID and JobID stay nil.
+// backup run, so PolicyID and JobID stay nil. Server self-backups (tagged
+// ServerBackupTag) are skipped.
 func (s *Service) PersistImported(ctx context.Context, dest *db.Destination, result *agentmanager.SnapshotImportResult) ImportOutcome {
 	var out ImportOutcome
 	if err := s.dests.MarkRepoInitialized(ctx, dest.ID, time.Now().UTC()); err != nil {
 		s.logger.Warn("failed to mark destination repository initialized", zap.Error(err))
 	}
 	for _, info := range result.Snapshots {
+		// Server self-backups (ADR 0033) are never listed as snapshots.
+		if slices.Contains(info.Tags, ServerBackupTag) {
+			out.Skipped++
+			continue
+		}
 		exists, err := s.snapshots.ExistsBySnapshotIDAndDestination(ctx, info.ResticSnapshotId, dest.ID)
 		if err != nil {
 			s.logger.Error("failed to check snapshot existence",

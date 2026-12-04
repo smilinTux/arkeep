@@ -60,6 +60,10 @@ type User struct {
 	// pending enrollment that was never confirmed.
 	TOTPSecret       EncryptedString `gorm:"type:text"`
 	TwoFactorEnabled bool            `gorm:"not null;default:false"`
+	// TwoFactorDisabledAt is when two-factor authentication was last turned
+	// off, by the user or by an administrator; nil when it never was. A
+	// recovery kit export waits a cooling-off period after it.
+	TwoFactorDisabledAt *time.Time
 	// MustChangePassword stops a local login before any session is issued
 	// and asks for a new password. Set by an admin with Set password.
 	MustChangePassword bool `gorm:"not null;default:false"`
@@ -231,6 +235,10 @@ type Agent struct {
 	// refuses those settings on a maintenance agent without it, which would
 	// ignore them and forget more than the destination asks to keep.
 	RetentionOptionsAvailable bool `gorm:"not null;default:false"`
+	// ServerBackupAvailable is true when the agent reported
+	// AgentCapabilities.server_backup: it runs the server's self-backup
+	// (ADR 0033). Agents older than the self-backup leave it false.
+	ServerBackupAvailable bool `gorm:"not null;default:false"`
 	// CertFingerprint is the hex SHA-256 of the mTLS client certificate the
 	// agent is bound to; nil until its first registration with one. Read-only
 	// for GORM so that Save on a stale copy can never undo a binding: it is

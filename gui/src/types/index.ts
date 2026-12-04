@@ -52,6 +52,9 @@ export const JobType = {
   // Prune: a destination's own restic prune, on the prune schedule of its
   // retention options (server prunescheduler).
   Prune: 'prune',
+  // ServerBackup: the server's own database and data directory, written to
+  // a destination's repository by its maintenance agent (ADR 0033).
+  ServerBackup: 'server_backup',
 } as const
 export type JobType = (typeof JobType)[keyof typeof JobType]
 
@@ -938,6 +941,67 @@ export type ReportFrequency = 'off' | 'hourly' | 'daily' | 'weekly' | 'monthly'
 export interface LogRetentionSettings {
   info_days: number
   warn_error_days: number
+}
+
+// SelfBackupSettings is the server self-backup configuration (ADR 0033).
+export interface SelfBackupSettings {
+  enabled: boolean
+  destination_id: string | null
+  schedule: string
+  keep_last: number
+  // stream_timeout_minutes bounds one archive stream; 0 means the default
+  // (240).
+  stream_timeout_minutes: number
+  configured_at?: string
+}
+
+// SelfBackupKey is one archive key, without its secret. tag marks the
+// snapshots encrypted to it.
+export interface SelfBackupKey {
+  fingerprint: string
+  public_key: string
+  created_at: string
+  current: boolean
+  tag: string
+}
+
+// SelfBackupStatus is GET /api/v1/settings/self-backup: the settings, the
+// outcome of the latest run and whether one is overdue.
+export interface SelfBackupStatus extends SelfBackupSettings {
+  last_run_at: string | null
+  last_status: '' | 'succeeded' | 'failed' | 'cancelled'
+  last_error: string
+  last_job_id: string
+  last_success_at: string | null
+  supported: boolean
+  unsupported_reason?: string
+  driver: string
+  destination_name: string
+  agent_name: string
+  agent_problem: string
+  next_run_at: string | null
+  overdue: boolean
+  // archive_public_key is the age recipient new archives are encrypted to,
+  // empty before the first key; archive_keys counts every key the kit carries.
+  archive_public_key: string
+  archive_keys: number
+  max_archive_keys: number
+  keys: SelfBackupKey[]
+}
+
+// RecoveryKitStatus is GET /api/v1/settings/recovery-kit. stale is true when
+// a destination, repository password or the server key changed after the
+// last export.
+export interface RecoveryKitStatus {
+  generated: boolean
+  generated_at?: string
+  generated_by?: string
+  stale: boolean
+  // second_factor_required: the export must carry the current TOTP code.
+  second_factor_required: boolean
+  // export_blocked_until is set while the account may not export because
+  // its two-factor authentication was turned off recently.
+  export_blocked_until?: string
 }
 
 // JobQueueSettings configures the destination queue: how long a job may wait

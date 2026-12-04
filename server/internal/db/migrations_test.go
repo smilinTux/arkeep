@@ -779,7 +779,8 @@ func TestSQLiteMigration_NotificationProviders(t *testing.T) {
 	}
 
 	user := &User{Email: "a@test.local", DisplayName: "A", Role: "admin", IsActive: true}
-	if err := gdb.Create(user).Error; err != nil {
+	// Omitted: the column is added by 000061, after the version this runs at.
+	if err := gdb.Omit("TwoFactorDisabledAt").Create(user).Error; err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 	n := &Notification{UserID: user.ID, Type: "job_failure", Title: "t", Body: "b", Payload: "{}"}
@@ -1009,7 +1010,7 @@ var (
 		[]string{"snapshots_listed_at", "external_removal_at", "external_prune_expected", "probe_results"})
 	policyColumnsAfter48 = []string{"exclude_caches", "exclude_if_present", "one_file_system",
 		"stale_after_hours", "limit_upload_kib", "limit_download_kib"}
-	agentColumnsAfter48 = []string{"repository_retention_available", "retention_options_available"}
+	agentColumnsAfter48 = []string{"repository_retention_available", "retention_options_available", "server_backup_available"}
 )
 
 // TestSQLiteMigration_DestinationRetentionScope checks that 000051 gives

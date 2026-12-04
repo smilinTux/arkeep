@@ -74,3 +74,4 @@ describe the architecture as implemented and are marked **Accepted**.
 | [0030](0030-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md) | Keep delete rights on the maintenance agent with separate credentials | Proposed |
 | [0031](0031-let-retention-sweep-the-whole-repository-after-a-preview.md) | Let retention sweep the whole repository, opt in and after a preview | Proposed |
 | [0032](0032-scoped-api-tokens-read-operate-and-write.md) | Scoped API tokens: read, operate and write | Proposed |
+| [0033](0033-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md) | Back up the server through a maintenance agent, and export a passphrase-encrypted recovery kit | Proposed |

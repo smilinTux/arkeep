@@ -19,6 +19,7 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"gorm.io/gorm"
 
 	"github.com/arkeep-io/arkeep/server/internal/agentmanager"
 	"github.com/arkeep-io/arkeep/server/internal/db"
@@ -54,12 +55,27 @@ type testServer struct {
 	snapshotRepo repositories.SnapshotRepository
 	destRepo     repositories.DestinationRepository
 	progress     *jobprogress.Tracker
+	settingsRepo repositories.SettingsRepository
+	gdb          *gorm.DB
 	cancel       context.CancelFunc // cancels the server context → graceful stop
+	// autoCerts is the server's PKI when it was started with one
+	// (newTestServerWithConfig): agents then connect with newCertAgent.
+	autoCerts *grpcserver.AutoCerts
 }
 
 // newTestServer starts a real gRPC server on a free loopback port backed by a
 // fresh SQLite in-memory database. t.Cleanup stops the server when the test ends.
-func newTestServer(t *testing.T) *testServer {
+//
+// setup, when given, runs on the server and the new testServer before the
+// server starts serving, to wire optional dependencies without a data race.
+func newTestServer(t *testing.T, setup ...func(*grpcserver.Server, *testServer)) *testServer {
+	t.Helper()
+	return newTestServerWithConfig(t, grpcserver.Config{SharedSecret: testAgentSecret}, setup...)
+}
+
+// newTestServerWithConfig is newTestServer with its own server configuration,
+// for instance with AutoCerts to run under mTLS.
+func newTestServerWithConfig(t *testing.T, cfg grpcserver.Config, setup ...func(*grpcserver.Server, *testServer)) *testServer {
 	t.Helper()
 
 	gdb := dbtest.New(t)
@@ -72,9 +88,10 @@ func newTestServer(t *testing.T) *testServer {
 	agentMgr := agentmanager.New(zap.NewNop())
 	hub := websocket.NewHub()
 	progress := jobprogress.New(jobprogress.PublishInterval)
+	cfg.Progress = progress
 
 	srv := grpcserver.New(
-		grpcserver.Config{SharedSecret: testAgentSecret, Progress: progress},
+		cfg,
 		agentMgr,
 		agentRepo,
 		jobRepo,
@@ -92,8 +109,6 @@ func newTestServer(t *testing.T) *testServer {
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	go func() { _ = srv.Serve(ctx, lis) }()
-
 	ts := &testServer{
 		addr:         lis.Addr().String(),
 		agentMgr:     agentMgr,
@@ -103,8 +118,16 @@ func newTestServer(t *testing.T) *testServer {
 		snapshotRepo: snapshotRepo,
 		destRepo:     destinationRepo,
 		progress:     progress,
+		settingsRepo: repositories.NewSettingsRepository(gdb),
+		gdb:          gdb,
 		cancel:       cancel,
+		autoCerts:    cfg.AutoCerts,
 	}
+	for _, f := range setup {
+		f(srv, ts)
+	}
+
+	go func() { _ = srv.Serve(ctx, lis) }()
 
 	t.Cleanup(func() {
 		cancel()

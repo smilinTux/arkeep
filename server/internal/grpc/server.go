@@ -95,6 +95,29 @@ type Server struct {
 	// because StreamJobsRequest does not carry capability fields and the DB
 	// model does not persist them.
 	capabilitiesCache map[string]*proto.AgentCapabilities
+
+	// serverBackup produces the server's self-backup archive and records the
+	// outcome of self-backup jobs. Nil until SetServerBackup is called: the
+	// FetchServerBackup stream is then refused.
+	serverBackup ServerBackupSource
+	// serverBackupGate limits archive streams: one at a time, one per job.
+	serverBackupGate    serverBackupGate
+	serverBackupTimeout time.Duration
+	serverBackupPoll    time.Duration
+}
+
+// ServerBackupSource is the part of selfbackup.Service the gRPC server uses.
+type ServerBackupSource interface {
+	// WriteArchive streams the archive of the self-backup job jobID.
+	WriteArchive(ctx context.Context, jobID uuid.UUID, w io.Writer) error
+	// StreamTimeout is the configured deadline of one archive stream.
+	StreamTimeout(ctx context.Context) time.Duration
+	RecordOutcome(ctx context.Context, jobID uuid.UUID, status, errMsg string, at time.Time)
+}
+
+// SetServerBackup wires the self-backup service. Call before Serve.
+func (s *Server) SetServerBackup(sb ServerBackupSource) {
+	s.serverBackup = sb
 }
 
 // Config holds the configuration for the gRPC server.
@@ -132,6 +155,12 @@ type Config struct {
 	// Progress records the last progress of each running job from its log
 	// stream, for the job lists. Optional: if nil, lists show none.
 	Progress *jobprogress.Tracker
+	// ServerBackupStreamTimeout bounds one FetchServerBackup stream; zero
+	// takes the deadline from the self-backup settings (4 hours by default).
+	// Tests set it. ServerBackupJobPoll is how often an open stream checks
+	// that its job is still running; zero means 5 seconds.
+	ServerBackupStreamTimeout time.Duration
+	ServerBackupJobPoll       time.Duration
 }
 
 // New creates a new Server instance with the given dependencies.
@@ -147,25 +176,27 @@ func New(
 	logger *zap.Logger,
 ) *Server {
 	return &Server{
-		agentManager:      agentManager,
-		agentRepo:         agentRepo,
-		jobRepo:           jobRepo,
-		snapshotRepo:      snapshotRepo,
-		policyRepo:        policyRepo,
-		destRepo:          destRepo,
-		hub:               hub,
-		pendingDispatch:   cfg.PendingDispatch,
-		queue:             cfg.Queue,
-		notifSvc:          cfg.NotifService,
-		pinger:            cfg.Pinger,
-		metrics:           cfg.Metrics,
-		progress:          cfg.Progress,
-		logger:            logger.Named("grpc"),
-		sharedSecret:      cfg.SharedSecret,
-		tlsCertFile:       cfg.TLSCertFile,
-		tlsKeyFile:        cfg.TLSKeyFile,
-		autoCerts:         cfg.AutoCerts,
-		capabilitiesCache: make(map[string]*proto.AgentCapabilities),
+		agentManager:        agentManager,
+		agentRepo:           agentRepo,
+		jobRepo:             jobRepo,
+		snapshotRepo:        snapshotRepo,
+		policyRepo:          policyRepo,
+		destRepo:            destRepo,
+		hub:                 hub,
+		pendingDispatch:     cfg.PendingDispatch,
+		queue:               cfg.Queue,
+		notifSvc:            cfg.NotifService,
+		pinger:              cfg.Pinger,
+		metrics:             cfg.Metrics,
+		progress:            cfg.Progress,
+		logger:              logger.Named("grpc"),
+		sharedSecret:        cfg.SharedSecret,
+		tlsCertFile:         cfg.TLSCertFile,
+		tlsKeyFile:          cfg.TLSKeyFile,
+		autoCerts:           cfg.AutoCerts,
+		capabilitiesCache:   make(map[string]*proto.AgentCapabilities),
+		serverBackupTimeout: cfg.ServerBackupStreamTimeout,
+		serverBackupPoll:    cfg.ServerBackupJobPoll,
 	}
 }
 
@@ -376,6 +407,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			existing.RepairAvailable = req.Capabilities != nil && req.Capabilities.Repair
 			existing.RepositoryRetentionAvailable = req.Capabilities != nil && req.Capabilities.RepositoryRetention
 			existing.RetentionOptionsAvailable = req.Capabilities != nil && req.Capabilities.RetentionOptions
+			existing.ServerBackupAvailable = req.Capabilities != nil && req.Capabilities.ServerBackup
 
 			if err := s.agentRepo.Update(ctx, existing); err != nil {
 				logger.Error("register: failed to update agent record", zap.Error(err))
@@ -420,6 +452,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 		RepairAvailable:              req.Capabilities != nil && req.Capabilities.Repair,
 		RepositoryRetentionAvailable: req.Capabilities != nil && req.Capabilities.RepositoryRetention,
 		RetentionOptionsAvailable:    req.Capabilities != nil && req.Capabilities.RetentionOptions,
+		ServerBackupAvailable:        req.Capabilities != nil && req.Capabilities.ServerBackup,
 	}
 
 	if err := s.agentRepo.Create(ctx, agent); err != nil {
@@ -745,6 +778,12 @@ func (s *Server) ReportJobStatus(ctx context.Context, req *proto.JobStatusReport
 	// Non-fatal: goroutine, like the notifications above.
 	if s.destRepo != nil && (dbStatus == "succeeded" || dbStatus == "failed") {
 		go s.recordCheckOutcome(context.WithoutCancel(ctx), jobID, dbStatus, now)
+	}
+
+	// Record the outcome of a server self-backup (ADR 0033), so its status
+	// outlives job-log retention. Non-fatal: goroutine.
+	if s.serverBackup != nil && (dbStatus == "succeeded" || dbStatus == "failed" || dbStatus == "cancelled") {
+		go s.serverBackup.RecordOutcome(context.WithoutCancel(ctx), jobID, dbStatus, req.Message, now)
 	}
 
 	// Ping the policy's Healthchecks check (start, success, fail). Non-fatal:
@@ -1215,6 +1254,12 @@ func (s *Server) createSnapshotRecord(ctx context.Context, jobID, destID uuid.UU
 			zap.String("job_id", jobID.String()),
 			zap.Error(err),
 		)
+		return
+	}
+	// A server self-backup snapshot (ADR 0033) is not a restore point of any
+	// policy: it stays out of the snapshot list, and so out of its browse,
+	// download and restore actions. The recovery kit is the way to it.
+	if job.Type == serverBackupJobType {
 		return
 	}
 

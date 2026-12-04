@@ -115,6 +115,11 @@ service AgentService {
   // JOB_TYPE_SNAPSHOT_QUERY assignment, with the answer as JSON. The server
   // correlates it to the waiting REST request via the correlation_id.
   rpc ReportSnapshotQuery(SnapshotQueryReport) returns (SnapshotQueryResponse);
+  // FetchServerBackup is opened by the agent running a JOB_TYPE_SERVER_BACKUP
+  // job. The server streams a tar archive of its own database dump and data
+  // directory, which the agent pipes into restic. The server answers only the
+  // agent the job is assigned to, and only while the job is running.
+  rpc FetchServerBackup(ServerBackupRequest) returns (stream ServerBackupChunk);
 }
 
 // ─── Register ────────────────────────────────────────────────────────────────
@@ -171,6 +176,10 @@ message AgentCapabilities {
   // agent that does not report it: an older agent would ignore them and
   // forget more than the destination asks to keep.
   bool retention_options = 6;
+  // server_backup is true when the agent handles JOB_TYPE_SERVER_BACKUP and
+  // the FetchServerBackup stream. The server runs its self-backup only on an
+  // agent that reports it.
+  bool server_backup = 7;
 }
 
 // RegisterResponse contains the identity the server assigns to this agent.
@@ -305,6 +314,13 @@ enum JobType {
   // correlation_id and the agent answers via ReportSnapshotQuery. An agent that
   // does not know an op answers with an error.
   JOB_TYPE_SNAPSHOT_QUERY = 13;
+  // JOB_TYPE_SERVER_BACKUP backs up the Arkeep server itself: the agent opens
+  // FetchServerBackup, stores the archive as one restic snapshot read from
+  // stdin, tagged with the self-backup tag and the tag of its archive key
+  // (both given in the payload), then forgets all but the newest keep_last
+  // snapshots with the self-backup tag. Run by the destination's maintenance
+  // agent.
+  JOB_TYPE_SERVER_BACKUP = 14;
 }
 
 // ─── ReportJobStatus ─────────────────────────────────────────────────────────
@@ -566,6 +582,19 @@ message SnapshotDownloadChunk {
 
 // SnapshotDownloadAck acknowledges the end of an UploadSnapshotDownload stream.
 message SnapshotDownloadAck {}
+
+// ─── FetchServerBackup ───────────────────────────────────────────────────────
+
+// ServerBackupRequest opens the archive of a JOB_TYPE_SERVER_BACKUP job.
+message ServerBackupRequest {
+  string agent_id = 1;
+  string job_id   = 2;
+}
+
+// ServerBackupChunk is the next part of the server's self-backup archive.
+message ServerBackupChunk {
+  bytes data = 1;
+}
 
 // ─── ReportSnapshotImport ────────────────────────────────────────────────────
 

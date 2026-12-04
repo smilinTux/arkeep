@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Hourglass, KeyRound, KeySquare, Mail, RefreshCcw, ScrollText } from '@lucide/vue'
+import { Bell, DatabaseBackup, Hourglass, KeyRound, KeySquare, Mail, RefreshCcw, ScrollText } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
@@ -18,6 +18,7 @@ const sections = computed(() => [
     { name: 'settings-jobs-queue', label: t('nav.jobQueue'), icon: Hourglass },
     { name: 'settings-snapshot-sync', label: t('nav.snapshotSync'), icon: RefreshCcw },
     { name: 'settings-api-tokens', label: t('nav.apiTokens'), icon: KeySquare },
+    { name: 'settings-server-backup', label: t('nav.serverBackup'), icon: DatabaseBackup },
 ])
 
 // On phones the sections are a select above the content, which stays in view.
