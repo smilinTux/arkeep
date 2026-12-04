@@ -37,11 +37,15 @@ servers without `pg_dump`, or when you want the copy outside any repository.
    self-backup and must be at this version or later.
 3. Settings, Server Backup: enable it, choose the destination, a cron schedule
    (default `30 2 * * *`, server time zone) and how many server snapshots to
-   keep (default 14). Save, then **Run now** once and check the job.
+   keep (default 14). The stream time limit (default 240 minutes) bounds one
+   transfer of the archive to the agent; raise it only for a large database
+   over a slow link. Save, then **Run now** once and check the job.
    Enabling creates the **archive key**; export a recovery kit now (below):
    it is the only copy of the key outside the server.
-4. Each run stores one restic snapshot tagged `arkeep-server` in that
-   destination's repository, containing `arkeep-server.tar.age`: a tar
+4. Each run stores one restic snapshot tagged `arkeep:server-self-backup`
+   and `arkeep:server-key:<fingerprint>` (the archive key it is encrypted
+   to) in that destination's repository, containing `arkeep-server.tar.age`:
+   a tar
    archive encrypted with age, on the server, to the archive key. The other
    agents that write to the same repository hold its password and can list
    the snapshot, but cannot read its content. Decrypted, it holds:
@@ -57,12 +61,35 @@ servers without `pg_dump`, or when you want the copy outside any repository.
    Keep the server key in your vault, and in the recovery kit.
 
 These snapshots are not listed under Snapshots and cannot be restored from
-the GUI: only the recovery kit with plain restic and age opens them.
+the GUI: only the recovery kit with plain restic and age opens them. After
+each run, all but the newest N snapshots tagged `arkeep:server-self-backup`
+are forgotten; nothing with another tag is touched.
+
+While a run writes its archive, the server keeps a copy of the database in
+`<data-dir>/.selfbackup-tmp` (mode 0700), so the data directory needs free
+space the size of the database. The copy is removed when the run ends, and
+any copy a crash left behind is removed when the server starts.
 
 **Rotating the archive key.** Settings, Server Backup, Archive key, Rotate
 key. The new key encrypts every archive from the next run on; the old keys
 stay on the server and in every new kit, because older archives still need
-them. After a rotation the kit status turns stale: export a new kit.
+them. After a rotation the kit status turns stale: export a new kit. The
+server keeps at most 10 keys.
+
+**Retiring an archive key.** Once no repository holds a self-backup
+encrypted to an older key, Retire removes it from the server, and kits
+exported afterwards no longer carry it. Forget those snapshots first, in
+each repository the key was used for:
+
+```bash
+restic forget --tag arkeep:server-key:<fingerprint> --prune
+```
+
+The server lists those repositories through their maintenance agents and
+refuses while one still holds such a snapshot, while its agent is offline,
+or while a self-backup is running. If a destination that held self-backups
+with that key was deleted from Arkeep, its repository cannot be checked:
+forget them there by hand, then use "Retire anyway".
 
 The dashboard shows admins the last success and the next run, and warns when
 the self-backup is off, overdue (no success since the last scheduled run plus
@@ -73,8 +100,12 @@ one hour) or failed.
 Settings, Server Backup, Recovery kit. You need a **local** admin account
 (OIDC accounts cannot export: there is no password to confirm), your current
 password, the current code of your authenticator app if your account uses
-two-factor authentication, and a passphrase of at least 16 characters. API
-tokens reach none of these settings, whatever their scope. Arkeep keeps
+two-factor authentication, and a passphrase of at least 16 characters. Each
+code exports once: for a second export, wait for the next code. If
+two-factor authentication was turned off on your account (by you or an
+administrator) in the last 24 hours, the export is refused until then, even
+if it is on again; the page says from when. API tokens reach none of these
+settings, whatever their scope. Arkeep keeps
 neither the passphrase nor the file; every export is in the audit log, and
 the kit is withheld if the audit entry cannot be written.
 
@@ -93,6 +124,27 @@ implementation of the age v1 format works. Export a new kit, and destroy the
 old one, whenever the page says the kit is out of date: a destination, a
 repository password, the archive key or the server key changed since.
 
+**If a kit may have leaked** (check the audit log for
+`recovery_kit.export`):
+
+1. Rotate the archive key, then Run now: the new archive is one the leaked
+   kit cannot open.
+2. In the self-backup repository, forget and prune the snapshots of every key
+   the leaked kit carried (`restic forget --tag
+   arkeep:server-key:<fingerprint> --prune`, fingerprints on the page), then
+   Retire those keys.
+3. Change each repository password: `restic key add` a new one, `restic key
+   remove` the old key (or `restic key passwd`), then give Arkeep the new
+   password through the destination's Import (it stores it) or the policies.
+4. If the leak may reach your storage credentials, rotate them at the
+   provider; the kit holds only their names.
+5. Export a new kit and destroy every old copy.
+
+`ARKEEP_SECRET_KEY` cannot be rotated: Arkeep has no way to re-encrypt its
+stored settings under a new key. The leaked kit keeps opening anything
+encrypted under it in a copy of the database its holder can also reach,
+which steps 1 to 3 remove for the self-backups and repositories.
+
 ### Restore the server from its self-backup
 
 On a new host, with the same Arkeep version installed but not started. The
@@ -110,30 +162,49 @@ KEYS
 # From the kit: the destination's repository, password and variables,
 # plus the storage credentials from your provider or vault.
 export RESTIC_REPOSITORY='...' RESTIC_PASSWORD='...'
-restic snapshots --tag arkeep-server
+
+# Fetch, decrypt and extract, stopping at the first error; the encrypted
+# and decrypted archives are removed however it ends.
+(
+set -eu
+umask 077
+trap 'rm -f arkeep-server.tar.age arkeep-server.tar' EXIT
+restic snapshots --tag arkeep:server-self-backup
+restic dump --tag arkeep:server-self-backup latest /arkeep-server.tar.age > arkeep-server.tar.age
+age -d -i arkeep-server-keys.txt -o arkeep-server.tar arkeep-server.tar.age
 mkdir arkeep-restore
-restic dump --tag arkeep-server latest /arkeep-server.tar.age | age -d -i arkeep-server-keys.txt | tar -x -C arkeep-restore
+tar -x -f arkeep-server.tar -C arkeep-restore
 cat arkeep-restore/arkeep-server/MANIFEST.json
+)
 
-# Data directory (the server's --data-dir)
-DATA=/var/lib/arkeep/data
-mkdir -p "$DATA" && cp -a arkeep-restore/arkeep-server/data/. "$DATA"/
-# SQLite (the server's --db-dsn)
-DB=/var/lib/arkeep/arkeep.db
+# Put the files back (SQLite shown; for PostgreSQL the kit restores the
+# dump with pg_restore into an empty database instead of copying arkeep.db).
+(
+set -eu
+DATA=/var/lib/arkeep/data            # the server's --data-dir
+DB=/var/lib/arkeep/arkeep.db         # the server's --db-dsn
+DIR=$(dirname "$DB")
+case "$DIR" in /|/var|/var/lib|/usr|/usr/local|/etc|/opt|/srv|/home) echo "put the server's files in a directory of their own, not $DIR" >&2; exit 1;; esac
+mkdir -p "$DATA" "$DIR"
+cp -a arkeep-restore/arkeep-server/data/. "$DATA"/
 cp arkeep-restore/arkeep-server/arkeep.db "$DB"
-# or PostgreSQL, into an empty database
-createdb arkeep && pg_restore --no-owner --dbname arkeep arkeep-restore/arkeep-server/arkeep.pgdump
-
-# Ownership: extracted files belong to whoever extracted them. Give them to
-# the user the server runs as: arkeep:arkeep for a package install, 100:101
-# for the Docker image (run this on the volume's path on the host).
-chown -R arkeep:arkeep "$DATA" "$DB"
 chmod 700 "$DATA"/grpc
+# As root, every file copied and directory created belongs to root: give
+# them to the user the server runs as (arkeep:arkeep for a package install,
+# 100:101 for the Docker image, on the volume's path on the host).
+if [ "$(id -u)" = 0 ]; then
+  chown -R arkeep:arkeep "$DATA"
+  chown arkeep:arkeep "$DIR" "$DB"
+fi
+)
 rm -rf arkeep-restore arkeep-server-keys.txt
 ```
 
-Skipping the `chown` after a restore as root leaves a server that cannot
-read its own CA key and refuses to start.
+After a restore as root without the `chown`, the server refuses to start: it
+cannot write next to its SQLite database (the directory `mkdir -p` created
+belongs to root, and SQLite writes its journal there) and cannot read its CA
+key. The block runs the `chown` only as root, so the same commands work for
+a restore as the service user.
 
 Start the server with `ARKEEP_SECRET_KEY` from the kit and the same
 `--data-dir` and `--db-dsn`. Agents reconnect with their existing
@@ -156,10 +227,11 @@ Two things look odd after a restore and are expected:
   snapshot: the page then says no kit was exported. Your kit still works;
   export a new one once the server is back, and destroy the old copy.
 
-The procedure is exercised end to end in the pull request that introduced it:
-self-backup on a schedule, kit export, data directory wiped, restore with only
-the kit, restic and age (as a service user, and as root followed by the
-`chown`), server started and logged in.
+The procedure is exercised end to end in the pull request that introduced it,
+with the kit's blocks run verbatim: self-backup on a schedule, kit export,
+`/var/lib/arkeep` removed entirely, restore with only the kit, restic and
+age, once as the service user and once as root, each time the server started
+as the service user, logged in, and ran a new self-backup.
 
 ---
 
