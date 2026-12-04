@@ -19,6 +19,7 @@ function selfBackup(over: Partial<SelfBackupStatus> = {}): SelfBackupStatus {
     destination_id: DEST_ID,
     schedule: '30 2 * * *',
     keep_last: 14,
+    stream_timeout_minutes: 240,
     last_run_at: null,
     last_status: '',
     last_error: '',
@@ -33,22 +34,27 @@ function selfBackup(over: Partial<SelfBackupStatus> = {}): SelfBackupStatus {
     overdue: false,
     archive_public_key: 'age1testpublickeynotreal',
     archive_keys: 1,
+    max_archive_keys: 10,
+    keys: [{ fingerprint: '1111111111111111', public_key: 'age1testpublickeynotreal', created_at: '2026-01-01T00:00:00Z', current: true, tag: 'arkeep:server-key:1111111111111111' }],
     ...over,
   }
 }
 
 type Opts = { method?: string; body?: unknown }
 
-// openPage mounts the page; kitResult answers the export POST.
-async function openPage(st: SelfBackupStatus = selfBackup(), kit: RecoveryKitStatus = { generated: false, stale: false, second_factor_required: false },
-  kitResult: () => Promise<unknown> = () => Promise.resolve('kit file')) {
+// openPage mounts the page; kitResult answers the export POST, retireResult
+// the retire-key POST. kit may be a function, called at each status fetch.
+async function openPage(st: SelfBackupStatus = selfBackup(), kit: RecoveryKitStatus | (() => RecoveryKitStatus) = { generated: false, stale: false, second_factor_required: false },
+  kitResult: () => Promise<unknown> = () => Promise.resolve('kit file'),
+  retireResult: () => Promise<unknown> = () => Promise.resolve({ data: { keys: 1 } })) {
   vi.mocked(api).mockImplementation(((url: string, opts?: Opts) => {
     if (url.startsWith('/api/v1/destinations')) {
       return Promise.resolve({ data: { items: [{ id: DEST_ID, name: 'offsite' }], total: 1 } })
     }
     if (url === '/api/v1/settings/recovery-kit') {
-      return opts?.method === 'POST' ? kitResult() : Promise.resolve({ data: kit })
+      return opts?.method === 'POST' ? kitResult() : Promise.resolve({ data: typeof kit === 'function' ? kit() : kit })
     }
+    if (url === '/api/v1/settings/self-backup/retire-key') return retireResult()
     if (url === '/api/v1/settings/self-backup') {
       return Promise.resolve({ data: opts?.method === 'PUT' ? { ...st, ...(opts.body as object) } : st })
     }
@@ -87,7 +93,7 @@ describe('ServerBackupPage', () => {
     await wrapper.find('#self-backup-keep-last').setValue('30')
     await submitForm(wrapper)
     expect(call('PUT', '/api/v1/settings/self-backup')?.[1]?.body).toEqual({
-      enabled: true, destination_id: DEST_ID, schedule: '30 2 * * *', keep_last: 30,
+      enabled: true, destination_id: DEST_ID, schedule: '30 2 * * *', keep_last: 30, stream_timeout_minutes: 240,
     })
   })
 
@@ -205,5 +211,65 @@ describe('ServerBackupPage', () => {
     const wrapper = await openPage(selfBackup({ enabled: false, archive_keys: 0, archive_public_key: '' }))
     expect(wrapper.find('[data-testid="rotate-key"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="archive-key"]').text()).toContain('No archive key yet')
+  })
+
+  it('saves the stream time limit and refuses one out of range', async () => {
+    const wrapper = await openPage()
+    await wrapper.find('#self-backup-stream-timeout').setValue('5')
+    await submitForm(wrapper)
+    expect(wrapper.text()).toContain('Must be a whole number between 10 and 1440')
+    expect(call('PUT', '/api/v1/settings/self-backup')).toBeUndefined()
+    await wrapper.find('#self-backup-stream-timeout').setValue('600')
+    await submitForm(wrapper)
+    expect((call('PUT', '/api/v1/settings/self-backup')?.[1]?.body as { stream_timeout_minutes: number }).stream_timeout_minutes).toBe(600)
+  })
+
+  it('reloads the kit status when the export is refused for the second factor', async () => {
+    // Two-factor was turned on elsewhere after the page loaded: the first
+    // status asks for no code, the server then refuses without one.
+    let fetches = 0
+    const wrapper = await openPage(selfBackup(),
+      () => ({ generated: false, stale: false, second_factor_required: fetches++ > 0 }),
+      () => Promise.reject({ data: JSON.stringify({ error: { message: 'authentication code is missing, incorrect or already used: wait for the next one', code: 'second_factor_required' } }) }))
+    expect(wrapper.find('#kit-totp').exists()).toBe(false)
+    await wrapper.find('#kit-current-password').setValue('my password')
+    await wrapper.find('#kit-passphrase').setValue(PASSPHRASE)
+    await wrapper.find('#kit-passphrase-confirm').setValue(PASSPHRASE)
+    await wrapper.find('[data-testid="recovery-kit"] form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="kit-error"]').text()).toContain('authentication code')
+    expect(wrapper.find('#kit-totp').exists()).toBe(true)
+  })
+
+  it('says until when the export is held after two-factor was turned off', async () => {
+    const wrapper = await openPage(selfBackup(), { generated: false, stale: false, second_factor_required: false, export_blocked_until: '2026-01-02T03:04:05Z' })
+    expect(wrapper.find('[data-testid="kit-blocked"]').text()).toContain('can be exported again from')
+    await wrapper.find('#kit-current-password').setValue('my password')
+    await wrapper.find('#kit-passphrase').setValue(PASSPHRASE)
+    await wrapper.find('#kit-passphrase-confirm').setValue(PASSPHRASE)
+    expect(wrapper.find('[data-testid="recovery-kit"] button[type="submit"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('lists the archive keys and retires an older one, showing why the server refuses', async () => {
+    const keys = [
+      { fingerprint: 'aaaaaaaaaaaaaaaa', public_key: 'age1old', created_at: '2026-01-01T00:00:00Z', current: false, tag: 'arkeep:server-key:aaaaaaaaaaaaaaaa' },
+      { fingerprint: 'bbbbbbbbbbbbbbbb', public_key: 'age1new', created_at: '2026-02-01T00:00:00Z', current: true, tag: 'arkeep:server-key:bbbbbbbbbbbbbbbb' },
+    ]
+    const wrapper = await openPage(selfBackup({ archive_keys: 2, keys }), undefined, undefined,
+      () => Promise.reject({ data: { error: { message: 'the archive key is still needed: run restic forget --tag arkeep:server-key:aaaaaaaaaaaaaaaa --prune there first', code: 'conflict' } } }))
+    expect(wrapper.find('[data-testid="archive-keys"]').text()).toContain('aaaaaaaaaaaaaaaa')
+    expect(wrapper.find('[data-testid="retire-bbbbbbbbbbbbbbbb"]').exists()).toBe(false)
+    window.confirm = vi.fn(() => true)
+    await wrapper.find('[data-testid="retire-aaaaaaaaaaaaaaaa"]').trigger('click')
+    await flushPromises()
+    expect(call('POST', '/api/v1/settings/self-backup/retire-key')?.[1]?.body).toEqual({ fingerprint: 'aaaaaaaaaaaaaaaa', force: false })
+    expect(wrapper.find('[data-testid="retire-error"]').text()).toContain('restic forget --tag arkeep:server-key:aaaaaaaaaaaaaaaa')
+    expect(wrapper.find('[data-testid="retire-force"]').exists()).toBe(false)
+  })
+
+  it('disables rotation at the key cap', async () => {
+    const wrapper = await openPage(selfBackup({ archive_keys: 10 }))
+    expect(wrapper.find('[data-testid="rotate-key"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="key-cap"]').text()).toContain('At most 10 keys')
   })
 })

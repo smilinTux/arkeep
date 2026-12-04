@@ -550,7 +550,20 @@ export interface SelfBackupSettings {
   destination_id: string | null
   schedule: string
   keep_last: number
+  // stream_timeout_minutes bounds one archive stream; 0 means the default
+  // (240).
+  stream_timeout_minutes: number
   configured_at?: string
+}
+
+// SelfBackupKey is one archive key, without its secret. tag marks the
+// snapshots encrypted to it.
+export interface SelfBackupKey {
+  fingerprint: string
+  public_key: string
+  created_at: string
+  current: boolean
+  tag: string
 }
 
 // SelfBackupStatus is GET /api/v1/settings/self-backup: the settings, the
@@ -573,6 +586,8 @@ export interface SelfBackupStatus extends SelfBackupSettings {
   // empty before the first key; archive_keys counts every key the kit carries.
   archive_public_key: string
   archive_keys: number
+  max_archive_keys: number
+  keys: SelfBackupKey[]
 }
 
 // RecoveryKitStatus is GET /api/v1/settings/recovery-kit. stale is true when
@@ -585,6 +600,9 @@ export interface RecoveryKitStatus {
   stale: boolean
   // second_factor_required: the export must carry the current TOTP code.
   second_factor_required: boolean
+  // export_blocked_until is set while the account may not export because
+  // its two-factor authentication was turned off recently.
+  export_blocked_until?: string
 }
 
 // JobQueueSettings configures the destination queue: how long a job may wait

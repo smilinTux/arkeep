@@ -24,6 +24,10 @@ import type { ApiResponse, Destination, PaginatedResponse, RecoveryKitStatus, Se
 // Mirror the server: selfbackup.MinKeepLast/MaxKeepLast and
 // recoverykit.MinPassphraseLength/MinPassphraseDistinct.
 const MAX_KEEP_LAST = 365
+// selfbackup.MinStreamTimeoutMinutes/MaxStreamTimeoutMinutes/DefaultStreamTimeoutMinutes.
+const MIN_STREAM_TIMEOUT = 10
+const MAX_STREAM_TIMEOUT = 1440
+const DEFAULT_STREAM_TIMEOUT = 240
 const MIN_PASSPHRASE_LENGTH = 16
 const MIN_PASSPHRASE_DISTINCT = 8
 
@@ -48,6 +52,7 @@ const { handleSubmit, resetForm, isSubmitting, meta } = useForm({
         destination_id: z.string().nullable(),
         schedule: z.string().trim(),
         keep_last: integerInRange(1, MAX_KEEP_LAST),
+        stream_timeout_minutes: integerInRange(MIN_STREAM_TIMEOUT, MAX_STREAM_TIMEOUT),
     }).superRefine((v, ctx) => {
         if (!v.enabled) return
         if (!v.destination_id) {
@@ -57,13 +62,14 @@ const { handleSubmit, resetForm, isSubmitting, meta } = useForm({
             ctx.addIssue({ code: 'custom', path: ['schedule'], message: t('settingsServerBackup.scheduleRequired') })
         }
     })),
-    initialValues: { enabled: false, destination_id: null as string | null, schedule: '', keep_last: 14 },
+    initialValues: { enabled: false, destination_id: null as string | null, schedule: '', keep_last: 14, stream_timeout_minutes: DEFAULT_STREAM_TIMEOUT },
 })
 
 const { value: enabled } = useField<boolean>('enabled')
 const { value: destinationId, errorMessage: destinationError } = useField<string | null>('destination_id')
 const { value: schedule, errorMessage: scheduleError } = useField<string>('schedule')
 const { value: keepLast, errorMessage: keepLastError } = useField<number | string>('keep_last')
+const { value: streamTimeout, errorMessage: streamTimeoutError } = useField<number | string>('stream_timeout_minutes')
 
 function applyStatus(st: SelfBackupStatus) {
     status.value = st
@@ -73,6 +79,7 @@ function applyStatus(st: SelfBackupStatus) {
             destination_id: st.destination_id,
             schedule: st.schedule,
             keep_last: st.keep_last,
+            stream_timeout_minutes: st.stream_timeout_minutes || DEFAULT_STREAM_TIMEOUT,
         },
     })
 }
@@ -114,6 +121,7 @@ const submit = handleSubmit(async (values) => {
                 destination_id: values.destination_id,
                 schedule: values.schedule,
                 keep_last: values.keep_last,
+                stream_timeout_minutes: values.stream_timeout_minutes,
             },
         })
         applyStatus(res.data)
@@ -174,6 +182,34 @@ async function rotateKey() {
     }
 }
 
+const retiring = ref<string | null>(null)
+const retireMessage = ref<string | null>(null)
+const retireError = ref<string | null>(null)
+
+// retireKey removes an older archive key. The server refuses while any
+// repository still holds a snapshot encrypted to it, and says what to forget.
+async function retireKey(fingerprint: string, force = false) {
+    const question = force
+        ? t('settingsServerBackup.archiveKey.retireForceConfirm')
+        : t('settingsServerBackup.archiveKey.retireConfirm', { fingerprint })
+    if (!window.confirm(question)) return
+    retiring.value = fingerprint
+    retireMessage.value = null
+    retireError.value = null
+    try {
+        await api('/api/v1/settings/self-backup/retire-key', { method: 'POST', body: { fingerprint, force } })
+        retireMessage.value = t('settingsServerBackup.archiveKey.retired')
+        await fetchAll()
+    } catch (e: any) {
+        retireError.value = apiErrorMessage(e, t('settingsServerBackup.archiveKey.retireFailed'))
+    } finally {
+        retiring.value = null
+    }
+}
+
+const retireNeedsForce = computed(() => retireError.value?.includes('with force') ?? false)
+const lastRetired = ref<string | null>(null)
+
 function when(iso: string | null | undefined): string {
     return iso ? formatDate(iso) : t('settingsServerBackup.never')
 }
@@ -217,6 +253,7 @@ const confirmProblem = computed(() =>
 const canExport = computed(() =>
     currentPassword.value !== '' && passphrase.value !== '' && !passphraseProblem.value &&
     (!kit.value?.second_factor_required || /^[0-9]{6}$/.test(totpCode.value)) &&
+    !kit.value?.export_blocked_until &&
     passphraseConfirm.value === passphrase.value && !exporting.value)
 
 function saveFile(name: string, content: string) {
@@ -257,6 +294,12 @@ async function exportKit() {
             try { e.data = JSON.parse(e.data) } catch { /* keep the fallback */ }
         }
         kitError.value = apiErrorMessage(e, t('settingsServerBackup.kit.exportFailed'))
+        // The account's two-factor state may have changed since the page
+        // loaded (turned on or off elsewhere): reload what the form asks for.
+        const code = e?.data?.code ?? e?.data?.error?.code
+        if (code === 'second_factor_required' || code === 'two_factor_recently_disabled') {
+            await fetchKitStatus().catch(() => undefined)
+        }
     } finally {
         // Nothing typed here outlives the attempt.
         currentPassword.value = ''
@@ -368,6 +411,14 @@ async function exportKit() {
                     :class="keepLastError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                 <FieldError v-if="keepLastError">{{ keepLastError }}</FieldError>
             </div>
+
+            <div class="flex flex-col gap-2 rounded-lg border px-4 py-3">
+                <Label for="self-backup-stream-timeout" class="text-sm font-medium">{{ t('settingsServerBackup.streamTimeoutLabel') }}</Label>
+                <p class="text-xs text-muted-foreground">{{ t('settingsServerBackup.streamTimeoutHelp', { default: DEFAULT_STREAM_TIMEOUT }) }}</p>
+                <Input id="self-backup-stream-timeout" v-model="streamTimeout" type="number" :min="MIN_STREAM_TIMEOUT" :max="MAX_STREAM_TIMEOUT" class="max-w-40"
+                    :class="streamTimeoutError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                <FieldError v-if="streamTimeoutError">{{ streamTimeoutError }}</FieldError>
+            </div>
         </form>
 
         <!-- ── Archive key ────────────────────────────────────────────── -->
@@ -377,7 +428,8 @@ async function exportKit() {
                     <h3 class="text-sm font-medium">{{ t('settingsServerBackup.archiveKey.title') }}</h3>
                     <p class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.help') }}</p>
                 </div>
-                <Button v-if="status.archive_keys > 0" variant="outline" size="sm" :disabled="rotating" data-testid="rotate-key" @click="rotateKey">
+                <Button v-if="status.archive_keys > 0" variant="outline" size="sm"
+                    :disabled="rotating || status.archive_keys >= status.max_archive_keys" data-testid="rotate-key" @click="rotateKey">
                     <Loader2 v-if="rotating" class="size-4 animate-spin" />
                     <KeyRound v-else class="size-4" />
                     {{ t('settingsServerBackup.archiveKey.rotate') }}
@@ -386,10 +438,35 @@ async function exportKit() {
             <template v-if="status.archive_keys > 0">
                 <code class="break-all text-xs" data-testid="archive-public-key">{{ status.archive_public_key }}</code>
                 <p class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.count', { count: status.archive_keys }, status.archive_keys) }}</p>
+                <p v-if="status.archive_keys >= status.max_archive_keys" class="text-xs text-amber-600 dark:text-amber-400" data-testid="key-cap">
+                    {{ t('settingsServerBackup.archiveKey.atCap', { max: status.max_archive_keys }) }}
+                </p>
+                <ul v-if="(status.keys?.length ?? 0) > 1" class="flex flex-col gap-1" data-testid="archive-keys">
+                    <li v-for="k in status.keys" :key="k.fingerprint" class="flex items-center justify-between gap-3 text-xs">
+                        <span>
+                            <code>{{ k.fingerprint }}</code>
+                            <span class="text-muted-foreground"> {{ formatDate(k.created_at) }}</span>
+                            <Badge v-if="k.current" variant="secondary" class="ml-2">{{ t('settingsServerBackup.archiveKey.current') }}</Badge>
+                        </span>
+                        <Button v-if="!k.current" variant="ghost" size="sm" :disabled="retiring !== null"
+                            :data-testid="`retire-${k.fingerprint}`" @click="lastRetired = k.fingerprint; retireKey(k.fingerprint)">
+                            <Loader2 v-if="retiring === k.fingerprint" class="size-4 animate-spin" />
+                            {{ t('settingsServerBackup.archiveKey.retire') }}
+                        </Button>
+                    </li>
+                </ul>
+                <p v-if="(status.keys?.length ?? 0) > 1" class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.retireHelp') }}</p>
             </template>
             <p v-else class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.none') }}</p>
             <p v-if="rotateMessage" class="text-xs text-emerald-600 dark:text-emerald-400">{{ rotateMessage }}</p>
             <p v-if="rotateError" class="text-xs text-destructive">{{ rotateError }}</p>
+            <p v-if="retireMessage" class="text-xs text-emerald-600 dark:text-emerald-400">{{ retireMessage }}</p>
+            <p v-if="retireError" class="text-xs text-destructive" data-testid="retire-error">{{ retireError }}</p>
+            <div v-if="retireNeedsForce && lastRetired">
+                <Button variant="outline" size="sm" data-testid="retire-force" @click="retireKey(lastRetired, true)">
+                    {{ t('settingsServerBackup.archiveKey.retireForce') }}
+                </Button>
+            </div>
         </div>
 
         <Separator />
@@ -407,6 +484,9 @@ async function exportKit() {
             <p v-else-if="kit" class="text-sm" data-testid="kit-generated">
                 {{ t('settingsServerBackup.kit.generated', { when: formatDate(kit.generated_at), by: kit.generated_by ?? '' }) }}
             </p>
+            <Alert v-if="kit?.export_blocked_until" variant="destructive" data-testid="kit-blocked">
+                <AlertDescription>{{ t('settingsServerBackup.kit.blocked', { when: formatDate(kit.export_blocked_until) }) }}</AlertDescription>
+            </Alert>
             <Alert v-if="kit?.stale" variant="destructive" data-testid="kit-stale">
                 <AlertDescription>{{ t('settingsServerBackup.kit.stale') }}</AlertDescription>
             </Alert>

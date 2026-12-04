@@ -1537,6 +1537,9 @@ const en = {
     keepLastLabel: 'Keep the last (snapshots)',
     keepLastHelp:
       "After each run, older server snapshots beyond this number are forgotten. The destination's own prune frees the space. Append-only destinations keep everything.",
+    streamTimeoutLabel: 'Stream time limit (minutes)',
+    streamTimeoutHelp:
+      'The longest one archive transfer to the agent may take before the server cuts it ({default} by default). Raise it for a large database over a slow link.',
     saved: 'Server backup settings saved.',
     saveFailed: 'Failed to save server backup settings',
     archiveKey: {
@@ -1548,6 +1551,17 @@ const en = {
       rotateConfirm: 'Create a new archive key for the next self-backups? Export a new recovery kit afterwards: the current one lacks the new key.',
       rotated: 'New archive key created. Export a new recovery kit now.',
       rotateFailed: 'Failed to rotate the archive key',
+      atCap: 'At most {max} keys: retire one that no snapshot uses before rotating again.',
+      current: 'current',
+      retire: 'Retire',
+      retireHelp:
+        'Retire an older key once no repository holds a self-backup encrypted to it: forget those snapshots with restic first (the key is in their tag). Kits exported afterwards no longer carry it.',
+      retireConfirm: 'Retire archive key {fingerprint}? Self-backups still encrypted to it can only be opened with a kit exported before now.',
+      retireForce: 'Retire anyway',
+      retireForceConfirm:
+        'A destination that held self-backups with this key was deleted from Arkeep, so its repository cannot be checked. Retire the key only if you have forgotten those snapshots there by hand. Continue?',
+      retired: 'Archive key retired. Export a new recovery kit.',
+      retireFailed: 'Failed to retire the archive key',
     },
     kit: {
       title: 'Recovery kit',
@@ -1571,6 +1585,8 @@ const en = {
       passphraseMismatch: 'The passphrases do not match',
       export: 'Export recovery kit',
       exportFailed: 'Failed to export the recovery kit',
+      blocked:
+        'Two-factor authentication was turned off on your account recently. The recovery kit can be exported again from {when}.',
       downloaded: 'Saved as {name}. Store it offline, then test that it opens.',
     },
   },
