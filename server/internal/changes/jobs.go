@@ -90,6 +90,13 @@ func (r *jobRepository) isServerBackup(id uuid.UUID) bool {
 	return job.Type == serverBackupJobType
 }
 
+// IsServerBackup reports whether id is a server self-backup job, from the
+// type cache the job changes use, so other publishers of a job ID can route
+// it the same way. A job that cannot be read counts as one.
+func (r *jobRepository) IsServerBackup(id uuid.UUID) bool {
+	return r.isServerBackup(id)
+}
+
 // after publishes a change of the job id when err is nil, on the admin
 // topic for a server self-backup job. It shadows notifier.after.
 func (r *jobRepository) after(id uuid.UUID, err error) error {

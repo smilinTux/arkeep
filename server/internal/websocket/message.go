@@ -63,7 +63,8 @@ const (
 
 	// MsgJobProgress is published on ChangesTopic with the progress of a
 	// running job (jobprogress.Event), at most once a second per job, so
-	// that job lists show it without following each job's own topic.
+	// that job lists show it without following each job's own topic. The
+	// progress of a server self-backup job goes on AdminChangesTopic.
 	MsgJobProgress MessageType = "job.progress"
 
 	// MsgAgentStatus is sent when an agent connects, disconnects, or errors.

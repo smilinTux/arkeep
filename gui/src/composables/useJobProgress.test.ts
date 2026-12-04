@@ -7,6 +7,7 @@ const { handlers, unsubscribe } = vi.hoisted(() => ({
 }))
 vi.mock('@/services/websocket', () => ({
     CHANGES_TOPIC: 'changes',
+    ADMIN_CHANGES_TOPIC: 'changes:admin',
     wsClient: {
         subscribe: (topic: string, handler: (msg: unknown) => void) => {
             handlers.set(topic, handler)
@@ -45,10 +46,14 @@ describe('useJobProgress', () => {
         send({ type: 'change', payload: { type: 'jobs', id: 'job-1' } })
         expect(progressOf(job('running'))?.percent_done).toBe(0.4)
 
+        // The progress of a server self-backup job comes on the admin topic.
+        handlers.get('changes:admin')!({ type: 'job.progress', payload: { job_id: 'job-2', ...progress(0.7, '2026-12-03T02:53:07Z') } })
+        expect(progressOf({ id: 'job-2', status: 'running' })?.percent_done).toBe(0.7)
+
         // A job that is no longer running has no progress.
         expect(progressOf(job('succeeded', fromApi))).toBeUndefined()
 
         scope.stop()
-        expect(unsubscribe).toHaveBeenCalled()
+        expect(unsubscribe).toHaveBeenCalledTimes(2)
     })
 })
