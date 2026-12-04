@@ -35,6 +35,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/logretention"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
+	"github.com/arkeep-io/arkeep/server/internal/recoverykit"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
@@ -387,13 +388,21 @@ func run(ctx context.Context, cfg *config) error {
 	// --- Server self-backup ---
 	// Backs up the server's own database and data directory to a destination
 	// on a schedule, through that destination's maintenance agent (ADR 0033).
-	selfBackupSvc, err := selfbackup.New(settingsRepo, destinationRepo, jobRepo, agentRepo, agentMgr, selfbackup.Source{
-		Driver:  cfg.dbDriver,
-		DSN:     cfg.dbDSN,
-		DB:      gormDB,
-		DataDir: cfg.dataDir,
-		Version: version,
-	}, logger)
+	// It runs only with auto-PKI, where the archive's recipient agent is
+	// identified by its certificate; the archive must then hold the CA, or a
+	// restored server could not recognise its agents.
+	selfBackupSrc := selfbackup.Source{
+		Driver:             cfg.dbDriver,
+		DSN:                cfg.dbDSN,
+		DB:                 gormDB,
+		DataDir:            cfg.dataDir,
+		Version:            version,
+		AgentIdentityBound: autoCerts != nil,
+	}
+	if autoCerts != nil {
+		selfBackupSrc.Required = []string{"grpc/ca.crt", "grpc/ca.key", "grpc/server.crt", "grpc/server.key"}
+	}
+	selfBackupSvc, err := selfbackup.New(settingsRepo, destinationRepo, jobRepo, agentRepo, agentMgr, selfBackupSrc, logger)
 	if err != nil {
 		return fmt.Errorf("failed to create self-backup service: %w", err)
 	}
@@ -552,6 +561,7 @@ func run(ctx context.Context, cfg *config) error {
 		SelfBackup:         selfBackupSvc,
 		SecretKey:          cfg.secretKey,
 		DBDriver:           cfg.dbDriver,
+		RecoveryKitStore:   recoverykit.NewStore(gormDB),
 		AgentManager:       agentMgr,
 		Logger:             logger,
 		Hub:                wsHub,

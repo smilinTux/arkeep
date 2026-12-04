@@ -18,6 +18,8 @@ type SelfBackupService interface {
 	Status(ctx context.Context) (selfbackup.Status, error)
 	Reload(ctx context.Context) error
 	TriggerNow(ctx context.Context, requestedBy string) (*db.Job, error)
+	EnsureKey(ctx context.Context) (selfbackup.Keyring, error)
+	RotateKey(ctx context.Context) (selfbackup.Keyring, error)
 }
 
 // SelfBackupHandler serves the server self-backup settings (ADR 0033).
@@ -84,6 +86,15 @@ func (h *SelfBackupHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The archive key exists from the moment the self-backup is enabled, so
+	// a kit exported before the first run already opens it.
+	if req.Enabled {
+		if _, err := h.svc.EnsureKey(r.Context()); err != nil {
+			h.logger.Error("failed to create the self-backup archive key", zap.Error(err))
+			ErrInternal(w)
+			return
+		}
+	}
 	saved, err := selfbackup.SaveSettings(r.Context(), h.settings, req, h.now())
 	if err != nil {
 		h.logger.Error("failed to save self-backup settings", zap.Error(err))
@@ -132,4 +143,27 @@ func (h *SelfBackupHandler) Run(w http.ResponseWriter, r *http.Request) {
 	}
 	logAudit(r, h.auditRepo, h.logger, "self_backup.trigger", "job", job.ID.String(), map[string]any{})
 	JSON(w, http.StatusAccepted, map[string]string{"job_id": job.ID.String(), "status": job.Status})
+}
+
+// RotateKey handles POST /api/v1/settings/self-backup/rotate-key (admin,
+// session only): add an archive key that encrypts every archive from the
+// next run on. Older keys stay, so a kit exported after this still opens
+// every archive; the kit status turns stale until one is.
+func (h *SelfBackupHandler) RotateKey(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		ErrServiceUnavailable(w, "the server self-backup is not available")
+		return
+	}
+	keys, err := h.svc.RotateKey(r.Context())
+	if err != nil {
+		h.logger.Error("failed to rotate the self-backup archive key", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	pub := keys.Current().Recipient().String()
+	logAudit(r, h.auditRepo, h.logger, "settings.self_backup.rotate_key", "settings", "", map[string]any{
+		"public_key": pub,
+		"keys":       len(keys),
+	})
+	Ok(w, map[string]any{"public_key": pub, "keys": len(keys)})
 }

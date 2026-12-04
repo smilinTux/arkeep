@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
+	"gorm.io/gorm"
+
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/db/dbtest"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
@@ -46,6 +49,8 @@ func TestEncrypt_DefaultWorkFactor(t *testing.T) {
 
 type fixture struct {
 	src   Source
+	gdb   *gorm.DB
+	store *Store
 	s3    *db.Destination
 	local *db.Destination
 	sftp  *db.Destination
@@ -58,7 +63,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	gdb := dbtest.New(t)
 	ctx := context.Background()
-	f := &fixture{src: Source{
+	f := &fixture{gdb: gdb, store: NewStore(gdb), src: Source{
 		Destinations: repositories.NewDestinationRepository(gdb),
 		Settings:     repositories.NewSettingsRepository(gdb),
 		SecretKey:    testServerKey,
@@ -143,7 +148,7 @@ func TestBuild_ContentsAndCredentialNamesOnly(t *testing.T) {
 	// Rendered, the kit has the repository passwords and the server key but
 	// no storage credential value.
 	doc := string(Render(k))
-	for _, want := range []string{testRepoPass, testServerKey, "restic snapshots", "restic dump --tag arkeep-server latest /arkeep-server.tar", `'test repo password '\''quoted'\'''`, "Repository password: unknown"} {
+	for _, want := range []string{testRepoPass, testServerKey, "restic snapshots", "restic dump --tag arkeep-server latest /arkeep-server.tar.age | age -d -i arkeep-server-keys.txt", "chown -R arkeep:arkeep", "ARKEEP_AGENT_SECRET", `'test repo password '\''quoted'\'''`, "Repository password: unknown"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("rendered kit lacks %q", want)
 		}
@@ -226,6 +231,19 @@ func TestEncrypt_RoundTripAndFormat(t *testing.T) {
 	}
 }
 
+// export runs Export and commits it the way the API does.
+func (f *fixture) export(t *testing.T, now time.Time) []byte {
+	t.Helper()
+	file, _, rec, err := Export(context.Background(), f.src, "admin@example.com", testPassphrase, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.CommitExport(context.Background(), &db.AuditLog{Action: "recovery_kit.export", UserEmail: "admin@example.com"}, rec); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
 func TestExportAndStaleness(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -235,15 +253,12 @@ func TestExportAndStaleness(t *testing.T) {
 		t.Fatalf("status before export = %+v, %v", st, err)
 	}
 
-	if _, _, err := Export(ctx, f.src, "admin@example.com", "weak", time.Now()); !errors.Is(err, ErrWeakPassphrase) {
+	if _, _, _, err := Export(ctx, f.src, "admin@example.com", "weak", time.Now()); !errors.Is(err, ErrWeakPassphrase) {
 		t.Fatalf("Export with a weak passphrase = %v", err)
-	}
-	if st, _ := LoadStatus(ctx, f.src); st.Generated {
-		t.Fatal("a refused export was recorded")
 	}
 
 	now := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
-	file, name, err := Export(ctx, f.src, "admin@example.com", testPassphrase, now)
+	file, name, rec, err := Export(ctx, f.src, "admin@example.com", testPassphrase, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,6 +268,13 @@ func TestExportAndStaleness(t *testing.T) {
 	doc, err := Decrypt(file, testPassphrase)
 	if err != nil || !bytes.Contains(doc, []byte(testRepoPass)) {
 		t.Fatalf("exported kit does not decrypt to the kit: %v", err)
+	}
+	// Export alone records nothing: only a committed export counts.
+	if st, _ := LoadStatus(ctx, f.src); st.Generated {
+		t.Fatal("an uncommitted export was recorded")
+	}
+	if err := f.store.CommitExport(ctx, &db.AuditLog{Action: "recovery_kit.export"}, rec); err != nil {
+		t.Fatal(err)
 	}
 
 	st, err = LoadStatus(ctx, f.src)
@@ -279,9 +301,7 @@ func TestExportAndStaleness(t *testing.T) {
 	}
 
 	// A fresh export clears it; then a new destination makes it stale again.
-	if _, _, err := Export(ctx, f.src, "admin@example.com", testPassphrase, now); err != nil {
-		t.Fatal(err)
-	}
+	f.export(t, now)
 	if st, _ := LoadStatus(ctx, f.src); st.Stale {
 		t.Error("stale right after an export")
 	}
@@ -292,12 +312,79 @@ func TestExportAndStaleness(t *testing.T) {
 		t.Error("a new destination did not make the kit stale")
 	}
 
-	// So does a different server key.
-	if _, _, err := Export(ctx, f.src, "admin@example.com", testPassphrase, now); err != nil {
+	// So does a new archive key.
+	f.export(t, now)
+	if _, err := selfbackup.RotateKey(ctx, f.src.Settings, now); err != nil {
 		t.Fatal(err)
 	}
+	if st, _ := LoadStatus(ctx, f.src); !st.Stale {
+		t.Error("a new archive key did not make the kit stale")
+	}
+
+	// And a different server key.
+	f.export(t, now)
 	f.src.SecretKey = "test-server-key-rotated"
 	if st, _ := LoadStatus(ctx, f.src); !st.Stale {
 		t.Error("a different server key did not make the kit stale")
+	}
+}
+
+// The audit entry and the record are one transaction: when the audit write
+// fails, nothing is recorded (and the API withholds the kit).
+func TestCommitExport_AuditFailureRecordsNothing(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	_, _, rec, err := Export(ctx, f.src, "admin@example.com", testPassphrase, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.gdb.Migrator().DropTable(&db.AuditLog{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.CommitExport(ctx, &db.AuditLog{Action: "recovery_kit.export"}, rec); err == nil {
+		t.Fatal("CommitExport succeeded without an audit table")
+	}
+	if st, err := LoadStatus(ctx, f.src); err != nil || st.Generated {
+		t.Fatalf("status after a failed commit = %+v, %v", st, err)
+	}
+}
+
+// Every archive key is in the kit, oldest first, in a form `age -d -i`
+// reads, and each opens what was encrypted to it.
+func TestKitCarriesEveryArchiveKey(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := selfbackup.SaveSettings(ctx, f.src.Settings, selfbackup.Settings{
+		Enabled: true, DestinationID: &f.local.ID, Schedule: "0 3 * * *", KeepLast: 5,
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	k1, err := selfbackup.EnsureKey(ctx, f.src.Settings, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := selfbackup.RotateKey(ctx, f.src.Settings, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(k2) != 2 || k2[0].Identity.String() != k1[0].Identity.String() {
+		t.Fatalf("rotation did not keep the first key: %d keys", len(k2))
+	}
+	doc, err := Decrypt(f.export(t, now), testPassphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := age.ParseIdentities(bytes.NewReader([]byte(k2.IdentityFile())))
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("identity file: %d identities, %v", len(ids), err)
+	}
+	for _, key := range k2 {
+		if !bytes.Contains(doc, []byte(key.Identity.String())) {
+			t.Errorf("the kit lacks the archive key created %s", key.CreatedAt)
+		}
+	}
+	if !bytes.Contains(doc, []byte("age -d -i arkeep-server-keys.txt")) {
+		t.Error("the kit does not say how to decrypt the archive")
 	}
 }

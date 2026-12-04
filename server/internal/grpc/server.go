@@ -97,6 +97,8 @@ type Server struct {
 	// outcome of self-backup jobs. Nil until SetServerBackup is called: the
 	// FetchServerBackup stream is then refused.
 	serverBackup ServerBackupSource
+	// serverBackupGate limits archive streams: one at a time, one per job.
+	serverBackupGate serverBackupGate
 }
 
 // ServerBackupSource is the part of selfbackup.Service the gRPC server uses.
@@ -1154,6 +1156,12 @@ func (s *Server) createSnapshotRecord(ctx context.Context, jobID, destID uuid.UU
 			zap.String("job_id", jobID.String()),
 			zap.Error(err),
 		)
+		return
+	}
+	// A server self-backup snapshot (ADR 0033) is not a restore point of any
+	// policy: it stays out of the snapshot list, and so out of its browse,
+	// download and restore actions. The recovery kit is the way to it.
+	if job.Type == serverBackupJobType {
 		return
 	}
 

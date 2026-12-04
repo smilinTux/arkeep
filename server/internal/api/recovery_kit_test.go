@@ -192,7 +192,7 @@ func TestRecoveryKit_Refused(t *testing.T) {
 func TestRecoveryKit_RateLimitedPerAccount(t *testing.T) {
 	e := newTestEnv(t)
 	adminID := createDBUser(t, e.deps, "kit-admin@test.local", "admin")
-	h := NewRecoveryKitHandler(recoverykit.Source{Destinations: e.deps.dests, Settings: e.deps.settings}, e.deps.users, e.deps.audit, zap.NewNop())
+	h := NewRecoveryKitHandler(recoverykit.Source{Destinations: e.deps.dests, Settings: e.deps.settings}, e.deps.users, e.deps.audit, recoverykit.NewStore(e.deps.gdb), zap.NewNop())
 	claims := &auth.Claims{UserID: adminID.String(), Email: "kit-admin@test.local", Role: "admin"}
 	for i := 0; i <= recoveryKitAttempts; i++ {
 		body := strings.NewReader(`{"current_password":"wrong-guess","passphrase":"` + kitTestPassphrase + `"}`)

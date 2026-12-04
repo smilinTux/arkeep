@@ -9,11 +9,13 @@
 // destination's own repository. It then forgets all but the newest KeepLast
 // of those snapshots.
 //
-// The snapshot is encrypted with the destination's repository password, which
-// lives in the very database it protects. The recovery kit
-// (server/internal/recoverykit) is what makes the backup usable after the
-// server is lost: it holds that password, the server key and the commands to
-// restore with plain restic.
+// The archive is encrypted with age on the server, to the newest X25519 key of
+// the self-backup keyring (keys.go), before it is streamed: the maintenance
+// agent, every other agent writing to the repository and anyone holding the
+// repository password only ever see ciphertext. The keyring is an encrypted
+// setting; the recovery kit (server/internal/recoverykit) carries all of its
+// keys, the repository password, the server key and the commands to restore
+// with plain restic and age.
 package selfbackup
 
 import (
@@ -100,6 +102,11 @@ type Status struct {
 	AgentProblem string     `json:"agent_problem"`
 	NextRunAt    *time.Time `json:"next_run_at"`
 	Overdue      bool       `json:"overdue"`
+	// ArchivePublicKey is the age recipient new archives are encrypted to,
+	// empty before the first key exists; ArchiveKeys counts all the keys a
+	// recovery kit carries.
+	ArchivePublicKey string `json:"archive_public_key"`
+	ArchiveKeys      int    `json:"archive_keys"`
 }
 
 // Service schedules and dispatches the self-backup. Create it with New.
@@ -234,6 +241,9 @@ var ErrNotReady = errors.New("the self-backup cannot run")
 // run checks that the self-backup can run, creates its job and starts it, or
 // queues it when the destination is busy.
 func (s *Service) run(ctx context.Context, cfg Settings, requestedBy string) (*db.Job, error) {
+	if err := s.identityBound(); err != nil {
+		return nil, err
+	}
 	if err := Supported(s.src.Driver); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNotReady, err)
 	}
@@ -258,6 +268,9 @@ func (s *Service) run(ctx context.Context, cfg Settings, requestedBy string) (*d
 	if active {
 		return nil, fmt.Errorf("%w: a self-backup is already queued or running", ErrNotReady)
 	}
+	if _, err := s.EnsureKey(ctx); err != nil {
+		return nil, err
+	}
 
 	job := &db.Job{AgentID: agentID, Type: JobType, Status: "pending", RequestedBy: requestedBy}
 	if err := s.jobs.Create(ctx, job); err != nil {
@@ -272,6 +285,28 @@ func (s *Service) run(ctx context.Context, cfg Settings, requestedBy string) (*d
 		return job, s.queue.Enqueue(ctx, job.ID)
 	}
 	return job, err
+}
+
+// errIdentityUnbound is why the self-backup refuses to run without auto-PKI.
+var errIdentityUnbound = fmt.Errorf("%w: agents are not authenticated by their certificate (the server does not use its own PKI), so any holder of the agent secret could fetch the archive in the maintenance agent's name", ErrNotReady)
+
+func (s *Service) identityBound() error {
+	if !s.src.AgentIdentityBound {
+		return errIdentityUnbound
+	}
+	return nil
+}
+
+// EnsureKey creates the archive encryption key if there is none yet. It is
+// called when the self-backup is enabled, so a recovery kit exported from
+// then on already holds the key, and before each run.
+func (s *Service) EnsureKey(ctx context.Context) (Keyring, error) {
+	return EnsureKey(ctx, s.settings, s.now())
+}
+
+// RotateKey adds a new archive encryption key, used from the next run on.
+func (s *Service) RotateKey(ctx context.Context) (Keyring, error) {
+	return RotateKey(ctx, s.settings, s.now())
 }
 
 // readiness returns the agent that runs the self-backup of dest and the
@@ -399,7 +434,20 @@ func (s *Service) dispatch(job *db.Job, dest *db.Destination, cfg Settings, pass
 // WriteArchive streams the self-backup archive to w. Called by the gRPC
 // server for the agent running a self-backup job.
 func (s *Service) WriteArchive(ctx context.Context, w io.Writer) error {
-	return WriteArchive(ctx, w, s.src)
+	if err := s.identityBound(); err != nil {
+		return err
+	}
+	keys, err := LoadKeyring(ctx, s.settings)
+	if err != nil {
+		return err
+	}
+	id := keys.Current()
+	if id == nil {
+		return ErrNoKey
+	}
+	src := s.src
+	src.Recipient = id.Recipient()
+	return WriteArchive(ctx, w, src)
 }
 
 // RecordOutcome stores the terminal status of a self-backup job. Jobs of any
@@ -408,6 +456,10 @@ func (s *Service) RecordOutcome(ctx context.Context, jobID uuid.UUID, status, er
 	job, err := s.jobs.GetByID(ctx, jobID)
 	if err != nil || job.Type != JobType {
 		return
+	}
+	// The agent's final message is a success note, not an error.
+	if status == "succeeded" {
+		errMsg = ""
 	}
 	if err := saveOutcome(ctx, s.settings, jobID, status, errMsg, at); err != nil {
 		s.logger.Warn("self-backup: record outcome", zap.String("job_id", jobID.String()), zap.Error(err))
@@ -429,6 +481,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err := Supported(s.src.Driver); err != nil {
 		st.Supported, st.Reason = false, err.Error()
 	}
+	if err := s.identityBound(); err != nil {
+		st.Supported, st.Reason = false, err.Error()
+	}
 	if cfg.DestinationID != nil {
 		if dest, err := s.dests.GetByID(ctx, *cfg.DestinationID); err == nil {
 			st.DestinationName = dest.Name
@@ -444,6 +499,14 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			st.AgentProblem = fmt.Sprintf("%v: the configured destination no longer exists", ErrNotReady)
 		}
 	}
+	keys, err := LoadKeyring(ctx, s.settings)
+	if err != nil {
+		return Status{}, err
+	}
+	if id := keys.Current(); id != nil {
+		st.ArchivePublicKey = id.Recipient().String()
+	}
+	st.ArchiveKeys = len(keys)
 	if cfg.Enabled {
 		st.NextRunAt = cfg.NextRun(now)
 		st.Overdue = overdue(cfg, out, now)

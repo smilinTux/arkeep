@@ -43,10 +43,13 @@ type RouterConfig struct {
 	SecretKey string
 	// DBDriver is the database driver ("sqlite" or "postgres"); the recovery
 	// kit says how to restore that kind of dump.
-	DBDriver     string
-	AgentManager *agentmanager.Manager
-	Logger       *zap.Logger
-	Hub          *websocket.Hub
+	DBDriver string
+	// RecoveryKitStore writes a kit export's audit entry and record in one
+	// transaction. The export answers 503 when it is nil.
+	RecoveryKitStore RecoveryKitCommitter
+	AgentManager     *agentmanager.Manager
+	Logger           *zap.Logger
+	Hub              *websocket.Hub
 
 	// Repositories — used directly by handlers that do not need service-layer logic.
 	Users         repositories.UserRepository
@@ -183,7 +186,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 		SecretKey:    cfg.SecretKey,
 		Version:      cfg.ServerVersion,
 		Driver:       cfg.DBDriver,
-	}, cfg.Users, cfg.Audit, cfg.Logger)
+	}, cfg.Users, cfg.Audit, cfg.RecoveryKitStore, cfg.Logger)
 	settingsHandler := NewSettingsHandler(cfg.OIDCProviders, cfg.Settings, cfg.Audit, cfg.LogRetention, cfg.JobReport, cfg.Logger)
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
@@ -407,14 +410,20 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				r.Get("/settings/snapshot-sync", settingsHandler.GetSnapshotSync)
 				r.Put("/settings/snapshot-sync", settingsHandler.UpsertSnapshotSync)
 
-				// Server self-backup (ADR 0033)
-				r.Get("/settings/self-backup", selfBackupHandler.Get)
-				r.Put("/settings/self-backup", selfBackupHandler.Update)
-				r.Post("/settings/self-backup/run", selfBackupHandler.Run)
-				// Break-glass recovery kit: never reachable with an API token.
-				r.With(RequireInteractiveSession).Get("/settings/recovery-kit", recoveryKitHandler.Status)
-				r.With(RequireInteractiveSession, RateLimit(NewRateLimiter(5, time.Minute))).
-					Post("/settings/recovery-kit", recoveryKitHandler.Export)
+				// Server self-backup and break-glass recovery kit (ADR 0033):
+				// never reachable with an API token, whatever its role or
+				// scope. The reads too: they name the destination holding the
+				// server's database and say when the key was last exported.
+				r.Group(func(r chi.Router) {
+					r.Use(RequireInteractiveSession)
+					r.Get("/settings/self-backup", selfBackupHandler.Get)
+					r.Put("/settings/self-backup", selfBackupHandler.Update)
+					r.Post("/settings/self-backup/run", selfBackupHandler.Run)
+					r.Post("/settings/self-backup/rotate-key", selfBackupHandler.RotateKey)
+					r.Get("/settings/recovery-kit", recoveryKitHandler.Status)
+					r.With(RateLimit(NewRateLimiter(5, time.Minute))).
+						Post("/settings/recovery-kit", recoveryKitHandler.Export)
+				})
 
 				// Notification delivery queue visibility
 				r.Get("/notifications/queue", notificationHandler.ListDeliveryQueue)

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
@@ -24,9 +25,10 @@ import (
 // that extracting it never scatters files into the current directory.
 const (
 	// ArchiveFilename is the name the archive is stored under in the restic
-	// snapshot (restic backup --stdin-filename): `restic dump latest
-	// /arkeep-server.tar` reads it back.
-	ArchiveFilename = "arkeep-server.tar"
+	// snapshot (restic backup --stdin-filename). It is a tar archive encrypted
+	// with age: `restic dump latest /arkeep-server.tar.age | age -d -i KEYS |
+	// tar -x` reads it back.
+	ArchiveFilename = "arkeep-server.tar.age"
 	// SnapshotTag marks every self-backup snapshot, so they can be listed
 	// without Arkeep: `restic snapshots --tag arkeep-server`.
 	SnapshotTag = "arkeep-server"
@@ -67,6 +69,18 @@ type Source struct {
 	// TempDir is where the dump is written before it is streamed. Empty uses
 	// os.TempDir.
 	TempDir string
+	// Required lists files, relative to DataDir, that must be in the archive:
+	// the CA under auto-PKI. A data directory without them fails the backup
+	// instead of producing an archive that cannot bring the agents back.
+	Required []string
+	// AgentIdentityBound is true when agents are authenticated by their
+	// certificate (auto-PKI). Without it any holder of the shared agent secret
+	// could claim to be the maintenance agent, so the self-backup refuses to
+	// run.
+	AgentIdentityBound bool
+	// Recipient is the age recipient the archive is encrypted to. Set by the
+	// service from the newest key of the keyring.
+	Recipient *age.X25519Recipient
 }
 
 // Manifest is the first file of the archive. It says what the archive holds
@@ -78,11 +92,16 @@ type Manifest struct {
 	Driver        string    `json:"driver"`
 	Database      string    `json:"database"`
 	DataDir       string    `json:"data_dir,omitempty"`
-	Restore       []string  `json:"restore"`
+	// Recipient is the age public key the archive was encrypted to.
+	Recipient string `json:"recipient"`
+	// Entries lists every entry of the archive after the manifest.
+	Entries []string `json:"entries"`
+	Restore []string `json:"restore"`
 }
 
-// manifestFormat is bumped when the archive layout changes.
-const manifestFormat = 1
+// manifestFormat is bumped when the archive layout changes. Format 2: the tar
+// archive is encrypted with age, has directory entries and keeps file modes.
+const manifestFormat = 2
 
 // Supported reports whether the self-backup can dump the database of driver:
 // always for SQLite, and for PostgreSQL only when pg_dump is installed.
@@ -100,11 +119,16 @@ func Supported(driver string) error {
 	}
 }
 
-// WriteArchive writes the server's self-backup to w as a tar archive: a
-// manifest, a consistent dump of the database, and the regular files of the
-// data directory. The dump is first written to a private temporary file
-// (tar needs each entry's size up front) which is removed before returning.
+// WriteArchive writes the server's self-backup to w: a tar archive of a
+// manifest, a consistent dump of the database and the data directory,
+// encrypted with age to src.Recipient before a byte leaves the server, so the
+// agent and the repository only ever hold ciphertext. The dump is first
+// written to a private temporary directory (tar needs each entry's size up
+// front), which is removed on every path out of this function.
 func WriteArchive(ctx context.Context, w io.Writer, src Source) error {
+	if src.Recipient == nil {
+		return ErrNoKey
+	}
 	tmp, err := os.MkdirTemp(src.TempDir, "arkeep-selfbackup-")
 	if err != nil {
 		return fmt.Errorf("selfbackup: create temporary directory: %w", err)
@@ -115,6 +139,19 @@ func WriteArchive(ctx context.Context, w io.Writer, src Source) error {
 	if driver == "" {
 		driver = DriverSQLite
 	}
+
+	// Walk the data directory first: the manifest lists every entry, and
+	// required files must be checked before anything is sent.
+	var data []dataEntry
+	if src.DataDir != "" {
+		if data, err = listDataDir(ctx, src.DataDir, skipList(driver, src.DSN)); err != nil {
+			return err
+		}
+		if err := checkRequired(data, src.Required); err != nil {
+			return err
+		}
+	}
+
 	var dumpPath, dumpName string
 	switch driver {
 	case DriverSQLite:
@@ -131,35 +168,59 @@ func WriteArchive(ctx context.Context, w io.Writer, src Source) error {
 		return fmt.Errorf("selfbackup: unsupported database driver %q", driver)
 	}
 
-	tw := tar.NewWriter(w)
 	m := Manifest{
 		Format:        manifestFormat,
 		CreatedAt:     time.Now().UTC().Truncate(time.Second),
 		ServerVersion: src.Version,
 		Driver:        driver,
 		Database:      dumpName,
+		Recipient:     src.Recipient.String(),
+		Entries:       []string{dumpName},
 		Restore:       restoreSteps(driver),
 	}
 	if src.DataDir != "" {
 		m.DataDir = dataDirName
+		for _, e := range data {
+			m.Entries = append(m.Entries, e.name)
+		}
 	}
 	manifest, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fmt.Errorf("selfbackup: encode manifest: %w", err)
 	}
+
+	enc, err := age.Encrypt(w, src.Recipient)
+	if err != nil {
+		return fmt.Errorf("selfbackup: start encryption: %w", err)
+	}
+	tw := tar.NewWriter(enc)
+	if err := writeDir(tw, archiveRoot, 0o700, m.CreatedAt); err != nil {
+		return err
+	}
 	if err := writeBytes(tw, manifestName, append(manifest, '\n'), m.CreatedAt); err != nil {
 		return err
 	}
-	if err := writeFile(tw, dumpName, dumpPath); err != nil {
+	if err := writeFile(tw, dumpName, dumpPath, 0o600); err != nil {
 		return err
 	}
-	if src.DataDir != "" {
-		if err := writeDataDir(ctx, tw, src.DataDir, skipList(driver, src.DSN)); err != nil {
+	for _, e := range data {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if e.dir {
+			err = writeDir(tw, e.name, e.mode, e.modTime)
+		} else {
+			err = writeFile(tw, e.name, e.path, e.mode)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	if err := tw.Close(); err != nil {
 		return fmt.Errorf("selfbackup: finish archive: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return fmt.Errorf("selfbackup: finish encryption: %w", err)
 	}
 	return nil
 }
@@ -175,6 +236,7 @@ func restoreSteps(driver string) []string {
 	} else {
 		steps = append(steps, "Copy "+sqliteDumpName+" to the server's --db-dsn path.")
 	}
+	steps = append(steps, "Give the data directory (and an SQLite file) to the user the server runs as, for example chown -R arkeep:arkeep, or 100:101 for the Docker image; keep "+dataDirName+"/grpc at mode 0700.")
 	return append(steps, "Start the server with the same ARKEEP_SECRET_KEY: agents reconnect with their existing certificates.")
 }
 
@@ -261,6 +323,13 @@ func skipList(driver, dsn string) func(path string) bool {
 	if err != nil {
 		return func(string) bool { return false }
 	}
+	// The data directory is walked through its resolved path, so compare
+	// against the resolved path of the database too.
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = r
+	} else if r, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(r, filepath.Base(abs))
+	}
 	return func(path string) bool {
 		p, err := filepath.Abs(path)
 		if err != nil {
@@ -275,39 +344,98 @@ func skipList(driver, dsn string) func(path string) bool {
 	}
 }
 
-// writeDataDir adds the regular files of dir under dataDirName. Symlinks,
-// sockets and other special files are left out.
-func writeDataDir(ctx context.Context, tw *tar.Writer, dir string, skip func(string) bool) error {
-	info, err := os.Stat(dir)
+// dataEntry is one directory or regular file of the data directory.
+type dataEntry struct {
+	name    string // name in the archive
+	path    string // path on disk
+	dir     bool
+	mode    fs.FileMode
+	modTime time.Time
+}
+
+// listDataDir lists the directories and regular files of dir, under
+// dataDirName. dir itself may be a symbolic link (a common way to put the data
+// on another disk): it is resolved first, because filepath.WalkDir does not
+// follow a link at its root and would silently list nothing. Links, sockets
+// and other special files inside it are left out.
+func listDataDir(ctx context.Context, dir string, skip func(string) bool) ([]dataEntry, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("selfbackup: read the data directory: %w", err)
+		return nil, fmt.Errorf("selfbackup: resolve the data directory: %w", err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("selfbackup: read the data directory: %w", err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("selfbackup: the data directory %s is not a directory", dir)
+		return nil, fmt.Errorf("selfbackup: the data directory %s is not a directory", dir)
 	}
-	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	var out []dataEntry
+	err = filepath.WalkDir(resolved, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("selfbackup: read the data directory: %w", err)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !d.Type().IsRegular() || skip(path) {
+		if (!d.IsDir() && !d.Type().IsRegular()) || skip(path) {
 			return nil
 		}
-		rel, err := filepath.Rel(dir, path)
+		info, err := d.Info()
+		if err != nil {
+			return fmt.Errorf("selfbackup: read the data directory: %w", err)
+		}
+		rel, err := filepath.Rel(resolved, path)
 		if err != nil {
 			return err
 		}
-		return writeFile(tw, dataDirName+"/"+filepath.ToSlash(rel), path)
+		name := dataDirName
+		if rel != "." {
+			name += "/" + filepath.ToSlash(rel)
+		}
+		out = append(out, dataEntry{name: name, path: path, dir: d.IsDir(), mode: info.Mode().Perm(), modTime: info.ModTime().UTC()})
+		return nil
 	})
+	return out, err
 }
 
-// writeFile adds the file at path to the archive as name, with mode 0600.
-func writeFile(tw *tar.Writer, name, path string) error {
+// checkRequired fails when a required file is not among the entries.
+func checkRequired(entries []dataEntry, required []string) error {
+	have := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		if !e.dir {
+			have[e.name] = true
+		}
+	}
+	for _, r := range required {
+		if !have[dataDirName+"/"+filepath.ToSlash(r)] {
+			return fmt.Errorf("selfbackup: the data directory has no %s: refusing to make an archive that cannot restore the server", r)
+		}
+	}
+	return nil
+}
+
+// writeDir adds a directory entry, so extraction recreates it with its mode
+// (the gRPC directory is 0700) instead of the extracting user's default.
+func writeDir(tw *tar.Writer, name string, mode fs.FileMode, modTime time.Time) error {
+	if err := tw.WriteHeader(&tar.Header{
+		Typeflag: tar.TypeDir,
+		Name:     name + "/",
+		Mode:     int64(mode.Perm()),
+		ModTime:  modTime,
+	}); err != nil {
+		return fmt.Errorf("selfbackup: write %s: %w", name, err)
+	}
+	return nil
+}
+
+// writeFile adds the file at path to the archive as name, with mode. Owner
+// and group are 0 with no names: the restore steps chown to the user the
+// server runs as.
+func writeFile(tw *tar.Writer, name, path string, mode fs.FileMode) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("selfbackup: open %s: %w", name, err)
@@ -321,7 +449,7 @@ func writeFile(tw *tar.Writer, name, path string) error {
 		Typeflag: tar.TypeReg,
 		Name:     name,
 		Size:     info.Size(),
-		Mode:     0o600,
+		Mode:     int64(mode.Perm()),
 		ModTime:  info.ModTime().UTC(),
 	}); err != nil {
 		return fmt.Errorf("selfbackup: write %s: %w", name, err)

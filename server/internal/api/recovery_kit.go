@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -31,17 +32,26 @@ type RecoveryKitHandler struct {
 	src      recoverykit.Source
 	users    repositories.UserRepository
 	audit    repositories.AuditRepository
+	store    RecoveryKitCommitter
 	attempts *RateLimiter
 	logger   *zap.Logger
 	now      func() time.Time
 }
 
-// NewRecoveryKitHandler creates a RecoveryKitHandler.
-func NewRecoveryKitHandler(src recoverykit.Source, users repositories.UserRepository, audit repositories.AuditRepository, logger *zap.Logger) *RecoveryKitHandler {
+// RecoveryKitCommitter records an export together with its audit entry, in
+// one transaction (recoverykit.Store).
+type RecoveryKitCommitter interface {
+	CommitExport(ctx context.Context, entry *db.AuditLog, rec recoverykit.Record) error
+}
+
+// NewRecoveryKitHandler creates a RecoveryKitHandler. With a nil store the
+// export answers 503: it is never handed out unrecorded.
+func NewRecoveryKitHandler(src recoverykit.Source, users repositories.UserRepository, audit repositories.AuditRepository, store RecoveryKitCommitter, logger *zap.Logger) *RecoveryKitHandler {
 	return &RecoveryKitHandler{
 		src:      src,
 		users:    users,
 		audit:    audit,
+		store:    store,
 		attempts: NewRateLimiter(recoveryKitAttempts, recoveryKitWindow),
 		logger:   logger.Named("recovery_kit_handler"),
 		now:      time.Now,
@@ -61,7 +71,8 @@ func RequireInteractiveSession(next http.Handler) http.Handler {
 }
 
 // Status handles GET /api/v1/settings/recovery-kit (admin, session only):
-// when the last kit was exported, by whom, and whether it is out of date.
+// when the last kit was exported, by whom, whether it is out of date, and
+// whether the export form must ask the requesting admin for a 2FA code.
 func (h *RecoveryKitHandler) Status(w http.ResponseWriter, r *http.Request) {
 	st, err := recoverykit.LoadStatus(r.Context(), h.src)
 	if err != nil {
@@ -69,12 +80,22 @@ func (h *RecoveryKitHandler) Status(w http.ResponseWriter, r *http.Request) {
 		ErrInternal(w)
 		return
 	}
+	if c := claimsFromCtx(r.Context()); c != nil {
+		if id, err := parseUUIDString(c.UserID); err == nil {
+			if u, err := h.users.GetByID(r.Context(), id); err == nil {
+				st.SecondFactorRequired = u.TwoFactorEnabled
+			}
+		}
+	}
 	Ok(w, st)
 }
 
 type exportRecoveryKitRequest struct {
 	CurrentPassword string `json:"current_password"`
-	Passphrase      string `json:"passphrase"`
+	// TOTPCode is the current authenticator code, required when the account
+	// has two-factor authentication enabled.
+	TOTPCode   string `json:"totp_code"`
+	Passphrase string `json:"passphrase"`
 }
 
 // Export handles POST /api/v1/settings/recovery-kit (admin, session only).
@@ -138,12 +159,27 @@ func (h *RecoveryKitHandler) Export(w http.ResponseWriter, r *http.Request) {
 		ErrBadRequest(w, "current password is incorrect")
 		return
 	}
+	// The password alone would let a phished password plus a stolen session
+	// past the second factor the account asked for. Only an authenticator
+	// code is accepted: recovery codes are for a lost device, not for this.
+	if user.TwoFactorEnabled {
+		if req.TOTPCode == "" || !totpCodePattern.MatchString(req.TOTPCode) ||
+			!auth.ValidateTOTPCode(string(user.TOTPSecret), req.TOTPCode) {
+			fail("wrong_second_factor")
+			errJSON(w, http.StatusBadRequest, "authentication code is missing or incorrect", "second_factor_required")
+			return
+		}
+	}
 	if err := recoverykit.ValidatePassphrase(req.Passphrase); err != nil {
 		ErrBadRequest(w, err.Error())
 		return
 	}
 
-	file, name, err := recoverykit.Export(r.Context(), h.src, user.Email, req.Passphrase, h.now())
+	if h.store == nil {
+		ErrServiceUnavailable(w, "the recovery kit export is not available")
+		return
+	}
+	file, name, rec, err := recoverykit.Export(r.Context(), h.src, user.Email, req.Passphrase, h.now())
 	if err != nil {
 		h.logger.Error("recovery kit: export failed", zap.Error(err))
 		ErrInternal(w)
@@ -158,8 +194,10 @@ func (h *RecoveryKitHandler) Export(w http.ResponseWriter, r *http.Request) {
 		Details:      mustJSON(map[string]any{"file": name}),
 		IPAddress:    clientIP(r),
 	}
-	if err := h.audit.Create(r.Context(), entry); err != nil {
-		h.logger.Error("recovery kit: audit write failed, kit withheld", zap.Error(err))
+	// The audit entry and the export record are written together, before a
+	// single byte of the kit leaves: no audit, no record, no kit.
+	if err := h.store.CommitExport(r.Context(), entry, rec); err != nil {
+		h.logger.Error("recovery kit: audit or record write failed, kit withheld", zap.Error(err))
 		ErrInternal(w)
 		return
 	}

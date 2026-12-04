@@ -30,12 +30,15 @@ import (
 
 // Kit is the content of a recovery kit, before it is rendered and encrypted.
 type Kit struct {
-	GeneratedAt   time.Time     `json:"generated_at"`
-	GeneratedBy   string        `json:"generated_by"`
-	ServerVersion string        `json:"server_version"`
-	SecretKey     string        `json:"secret_key"`
-	SelfBackup    *SelfBackup   `json:"self_backup"`
-	Destinations  []Destination `json:"destinations"`
+	GeneratedAt   time.Time `json:"generated_at"`
+	GeneratedBy   string    `json:"generated_by"`
+	ServerVersion string    `json:"server_version"`
+	SecretKey     string    `json:"secret_key"`
+	// ArchiveKeys is the age identity file that decrypts every server
+	// self-backup archive: all keys of the keyring, oldest first.
+	ArchiveKeys  string        `json:"archive_keys"`
+	SelfBackup   *SelfBackup   `json:"self_backup"`
+	Destinations []Destination `json:"destinations"`
 }
 
 // SelfBackup says where the server's own backups are.
@@ -123,6 +126,11 @@ func Build(ctx context.Context, src Source, generatedBy string, now time.Time) (
 	if err != nil {
 		return Kit{}, err
 	}
+	keys, err := selfbackup.LoadKeyring(ctx, src.Settings)
+	if err != nil {
+		return Kit{}, err
+	}
+	k.ArchiveKeys = keys.IdentityFile()
 	if cfg.DestinationID != nil {
 		sb := &SelfBackup{
 			Enabled:       cfg.Enabled,
@@ -210,7 +218,8 @@ func describe(d *db.Destination, password string) Destination {
 	return out
 }
 
-// Fingerprint identifies what a kit must contain: the server key and every
+// Fingerprint identifies what a kit must contain: the server key, the archive
+// keys and every
 // destination's repository, password and variable names. When the current
 // fingerprint differs from the one recorded at the last export, the kit is
 // out of date. It is a SHA-256 over secrets, so it is stored encrypted like
@@ -223,9 +232,10 @@ func Fingerprint(k Kit) string {
 	}
 	v := struct {
 		SecretKey    string
+		ArchiveKeys  string
 		SelfBackup   string
 		Destinations []entry
-	}{SecretKey: k.SecretKey}
+	}{SecretKey: k.SecretKey, ArchiveKeys: k.ArchiveKeys}
 	if k.SelfBackup != nil {
 		v.SelfBackup = k.SelfBackup.DestinationID.String() + "/" + k.SelfBackup.Driver
 	}

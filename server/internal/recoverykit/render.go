@@ -63,23 +63,50 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 	if name == "" {
 		name = sb.DestinationID.String() + " (no longer exists)"
 	}
-	w("The server backs up its database (%s) and its data directory (the CA that signed the agents) to\n", sb.Driver)
-	w("the repository of destination **%s**, as snapshots tagged `%s`. On a new host:\n\n", name, sb.Tag)
+	w("The server backs up its database (%s) and its data directory (the CA that signed the agents)\n", sb.Driver)
+	w("to the repository of destination **%s**, as snapshots tagged `%s`. Each archive is encrypted\n", name, sb.Tag)
+	w("with age before it leaves the server: the repository password alone does not open it, the\n")
+	w("archive keys below do. You need `restic` and `age` (https://age-encryption.org). On a new host:\n\n")
 	w("1. Install the same Arkeep server version, and do not start it yet.\n")
-	w("2. Set the repository variables from that destination's section below, then:\n\n")
-	w("```sh\nrestic snapshots --tag %s\nmkdir arkeep-restore\nrestic dump --tag %s latest /%s | tar -x -C arkeep-restore\ncat arkeep-restore/arkeep-server/MANIFEST.json\n```\n\n", sb.Tag, sb.Tag, sb.Filename)
-	w("3. Put the files back. The data directory keeps the agents' trust: they reconnect with\n")
-	w("   their existing certificates.\n\n")
-	w("```sh\ncp -a arkeep-restore/arkeep-server/data/. /var/lib/arkeep/data/   # the server's --data-dir\n")
+	w("2. Save the archive keys to a file only you can read. They are all the keys the server has\n")
+	w("   used, so this kit opens every self-backup still in the repository.\n\n")
+	if k.ArchiveKeys == "" {
+		w("   (No archive key existed when this kit was exported: no self-backup had run yet.)\n\n")
+	} else {
+		w("```sh\numask 077\ncat > arkeep-server-keys.txt <<'EOF'\n%sEOF\n```\n\n", k.ArchiveKeys)
+	}
+	w("3. Set the repository variables from that destination's section below, then:\n\n")
+	w("```sh\nrestic snapshots --tag %s\nmkdir arkeep-restore\n", sb.Tag)
+	w("restic dump --tag %s latest /%s | age -d -i arkeep-server-keys.txt | tar -x -C arkeep-restore\n", sb.Tag, sb.Filename)
+	w("cat arkeep-restore/arkeep-server/MANIFEST.json\n```\n\n")
+	w("4. Put the files back, as root or as the user the server runs as. The data directory keeps\n")
+	w("   the agents' trust: they reconnect with their existing certificates.\n\n")
+	w("```sh\nDATA=/var/lib/arkeep/data            # the server's --data-dir\n")
+	w("mkdir -p \"$DATA\" && cp -a arkeep-restore/arkeep-server/data/. \"$DATA\"/\n")
 	if sb.Driver == "postgres" {
 		w("createdb arkeep   # an empty database\npg_restore --no-owner --dbname arkeep arkeep-restore/arkeep-server/arkeep.pgdump\n")
 	} else {
-		w("cp arkeep-restore/arkeep-server/arkeep.db /var/lib/arkeep/arkeep.db   # the server's --db-dsn\n")
+		w("DB=/var/lib/arkeep/arkeep.db         # the server's --db-dsn\n")
+		w("cp arkeep-restore/arkeep-server/arkeep.db \"$DB\"\n")
 	}
-	w("```\n\n")
-	w("4. Start the server with `ARKEEP_SECRET_KEY` from section 1 and the same `--data-dir` and\n")
-	w("   `--db-dsn`, then log in. The backups made since the self-backup are in the repositories;\n")
-	w("   Arkeep finds their snapshots at the next snapshot sync.\n\n")
+	w("# Files come back owned by whoever extracted them. Give them to the user the server runs as:\n")
+	w("# arkeep:arkeep for a package install, 100:101 for the Docker image (on the volume's host path).\n")
+	if sb.Driver == "postgres" {
+		w("chown -R arkeep:arkeep \"$DATA\"\n")
+	} else {
+		w("chown -R arkeep:arkeep \"$DATA\" \"$DB\"\n")
+	}
+	w("chmod 700 \"$DATA\"/grpc\n")
+	w("rm -rf arkeep-restore arkeep-server-keys.txt   # they hold the CA key and the archive keys\n```\n\n")
+	w("5. Start the server with `ARKEEP_SECRET_KEY` from section 1 and the same `--data-dir` and\n")
+	w("   `--db-dsn`, then log in. `ARKEEP_AGENT_SECRET` is not in this kit: the server needs one to\n")
+	w("   start and new agents enroll with it, but agents already enrolled reconnect with their\n")
+	w("   certificates, so any value works for them. (Installs that use an external TLS certificate or\n")
+	w("   insecure mode authenticate agents with that secret on every call and need the original one;\n")
+	w("   the self-backup does not run on those.)\n")
+	w("6. Expect one interrupted server backup job in the job list: the one that made this archive,\n")
+	w("   which was still running when its database was copied. The backups made since are in the\n")
+	w("   repositories; Arkeep finds their snapshots at the next snapshot sync.\n\n")
 }
 
 func renderDestination(b *strings.Builder, d Destination) {

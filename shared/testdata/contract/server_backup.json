@@ -12,7 +12,7 @@
   },
   "repo_password": "repo-secret",
   "tag": "arkeep-server",
-  "filename": "arkeep-server.tar",
+  "filename": "arkeep-server.tar.age",
   "keep_last": 14,
   "skip_forget": true
 }
