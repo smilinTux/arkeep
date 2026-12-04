@@ -183,6 +183,11 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	authHandler := NewAuthHandler(cfg.AuthService, cfg.Users, cfg.Challenges, cfg.RecoveryCodes, cfg.PasswordChanges, cfg.Audit, cfg.Logger, cfg.Secure)
 	apiTokenHandler := NewAPITokenHandler(cfg.APITokens, cfg.Users, cfg.Audit, cfg.Logger)
 	twoFactorHandler := NewTwoFactorHandler(cfg.Users, cfg.Challenges, cfg.RecoveryCodes, cfg.RefreshTokens, cfg.APITokens, cfg.Audit, cfg.Logger)
+	// One record of accepted authenticator codes for every place a code is
+	// typed, so a code accepted at login cannot turn two-factor off.
+	totpSteps := NewTOTPSteps(cfg.Settings)
+	authHandler.totpSteps = totpSteps
+	twoFactorHandler.totpSteps = totpSteps
 	passwordResetHandler := NewPasswordResetHandler(cfg.Users, cfg.ResetTokens, cfg.RefreshTokens, cfg.APITokens, cfg.Mailer, cfg.Audit, cfg.Logger, cfg.PublicBaseURL)
 	// Registered without auto-PKI too: it then answers 405 with a proof that
 	// the agent can check (ADR 0023), instead of an unauthenticated 405.
@@ -204,6 +209,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 		Version:      cfg.ServerVersion,
 		Driver:       cfg.DBDriver,
 	}, cfg.Users, cfg.Audit, cfg.RecoveryKitStore, cfg.Logger)
+	recoveryKitHandler.totpSteps = totpSteps
 	settingsHandler := NewSettingsHandler(cfg.OIDCProviders, cfg.Settings, cfg.Audit, cfg.LogRetention, cfg.JobReport, cfg.Logger)
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
@@ -331,7 +337,8 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.Get("/auth/2fa/status", twoFactorHandler.Status)
 			r.With(RequireSession).Post("/auth/2fa/setup", twoFactorHandler.Setup)
 			r.With(RequireSession).Post("/auth/2fa/verify", twoFactorHandler.Verify)
-			r.With(RequireSession).Post("/auth/2fa/disable", twoFactorHandler.Disable)
+			// Turning two-factor off is rate limited like a login.
+			r.With(RequireSession, RateLimit(NewRateLimiter(5, time.Minute))).Post("/auth/2fa/disable", twoFactorHandler.Disable)
 			r.With(RequireSession).Post("/auth/2fa/recovery-codes/regenerate", twoFactorHandler.RegenerateRecoveryCodes)
 
 			// Agents

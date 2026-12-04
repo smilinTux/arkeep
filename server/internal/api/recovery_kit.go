@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -27,15 +26,12 @@ const (
 
 // RecoveryKitTwoFactorCooloff is how long after two-factor authentication was
 // turned off on an account that account cannot export the kit. Turning it off
-// needs only the password (and an administrator can reset it), so without a
-// wait a stolen password and session could remove the second factor and
-// export at once. A day gives the owner time to notice the notification or
-// the audit entry.
+// takes the password and a current code, but an administrator can reset it,
+// so without a wait a stolen password and session (with a code seen once, or
+// a reset by another admin) could remove the second factor and export at
+// once. A day gives the owner time to notice the notification or the audit
+// entry.
 const RecoveryKitTwoFactorCooloff = 24 * time.Hour
-
-// totpStepKeyPrefix, followed by the user ID, stores the last authenticator
-// time step accepted for an export, so the same code cannot export twice.
-const totpStepKeyPrefix = "recovery_kit.totp_last_step."
 
 // RecoveryKitHandler serves the break-glass recovery kit (ADR 0033). The kit
 // holds every repository password and the server key, so the export is
@@ -51,8 +47,10 @@ type RecoveryKitHandler struct {
 	logger   *zap.Logger
 	now      func() time.Time
 	cooloff  time.Duration
-	// stepMu serialises the check and the record of an accepted TOTP step.
-	stepMu sync.Mutex
+	// totpSteps accepts each authenticator code once, the record shared with
+	// the login and the two-factor routes (set by NewRouter), so a code used
+	// to sign in cannot export the kit.
+	totpSteps *TOTPSteps
 }
 
 // RecoveryKitCommitter records an export together with its audit entry, in
@@ -65,14 +63,15 @@ type RecoveryKitCommitter interface {
 // export answers 503: it is never handed out unrecorded.
 func NewRecoveryKitHandler(src recoverykit.Source, users repositories.UserRepository, audit repositories.AuditRepository, store RecoveryKitCommitter, logger *zap.Logger) *RecoveryKitHandler {
 	return &RecoveryKitHandler{
-		src:      src,
-		users:    users,
-		audit:    audit,
-		store:    store,
-		attempts: NewRateLimiter(recoveryKitAttempts, recoveryKitWindow),
-		logger:   logger.Named("recovery_kit_handler"),
-		now:      time.Now,
-		cooloff:  RecoveryKitTwoFactorCooloff,
+		src:       src,
+		users:     users,
+		audit:     audit,
+		store:     store,
+		attempts:  NewRateLimiter(recoveryKitAttempts, recoveryKitWindow),
+		logger:    logger.Named("recovery_kit_handler"),
+		now:       time.Now,
+		cooloff:   RecoveryKitTwoFactorCooloff,
+		totpSteps: NewTOTPSteps(src.Settings),
 	}
 }
 
@@ -90,30 +89,9 @@ func (h *RecoveryKitHandler) exportBlockedUntil(u *db.User) *time.Time {
 }
 
 // consumeTOTP accepts code once: it must match the account's secret at a
-// time step later than the last one accepted for an export.
+// time step later than the last one accepted from the account anywhere.
 func (h *RecoveryKitHandler) consumeTOTP(ctx context.Context, u *db.User, code string) (bool, error) {
-	step, ok := auth.MatchTOTPStep(string(u.TOTPSecret), code, h.now())
-	if !ok {
-		return false, nil
-	}
-	h.stepMu.Lock()
-	defer h.stepMu.Unlock()
-	key := totpStepKeyPrefix + u.ID.String()
-	row, err := h.src.Settings.Get(ctx, key)
-	switch {
-	case errors.Is(err, repositories.ErrNotFound):
-	case err != nil:
-		return false, err
-	default:
-		last, perr := strconv.ParseInt(string(row.Value), 10, 64)
-		if perr == nil && step <= last {
-			return false, nil
-		}
-	}
-	if err := h.src.Settings.Set(ctx, key, db.EncryptedString(strconv.FormatInt(step, 10))); err != nil {
-		return false, err
-	}
-	return true, nil
+	return h.totpSteps.Consume(ctx, u.ID, string(u.TOTPSecret), code)
 }
 
 // Status handles GET /api/v1/settings/recovery-kit (admin, session only):

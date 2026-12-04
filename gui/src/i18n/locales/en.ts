@@ -2767,7 +2767,8 @@ const en = {
     download: 'Download',
     disableTitle: 'Disable two-factor authentication?',
     disableDescription:
-      'Your account will only require a password to sign in. Enter your password to confirm.',
+      'Your account will only require a password to sign in. Enter your password and a code from your authenticator app (or a recovery code) to confirm.',
+    disableCode: 'Authenticator code or recovery code',
     disabling: 'Disabling…',
     regenerateTitle: 'Regenerate recovery codes?',
     regenerateDescription:
@@ -2783,6 +2784,7 @@ const en = {
     validation: {
       allDigits: 'Enter all 6 digits',
       passwordRequired: 'Password is required',
+      codeRequired: 'Enter a code from your authenticator app or a recovery code',
     },
   },
   setPasswordDialog: {

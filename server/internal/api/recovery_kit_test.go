@@ -335,19 +335,19 @@ func TestRecoveryKit_TOTPSingleUse(t *testing.T) {
 	}
 }
 
-// TestRecoveryKit_TwoFactorRecentlyDisabled: turning two-factor off needs
-// only the password, so an account whose second factor was removed (by
-// itself or by an administrator) cannot export for a cooling-off period, even
-// with the right password and no code to ask for.
+// TestRecoveryKit_TwoFactorRecentlyDisabled: an account whose second factor
+// was removed (by itself, with the password and one code, or by an
+// administrator) cannot export for a cooling-off period, even with the right
+// password and no code to ask for.
 func TestRecoveryKit_TwoFactorRecentlyDisabled(t *testing.T) {
 	e := newTestEnv(t)
 	seedKitDestination(t, e)
 	adminID := createDBUser(t, e.deps, "kit-admin@test.local", "admin")
-	enable2FA(t, e.deps, adminID)
+	secret := enable2FA(t, e.deps, adminID)
 	session := e.tokenForUser(t, adminID, "admin")
 
-	// The bypass: the password alone turns the second factor off...
-	resp := e.post(t, "/api/v1/auth/2fa/disable", session, map[string]string{"password": "test-password-123"})
+	// The second factor is turned off...
+	resp := e.post(t, "/api/v1/auth/2fa/disable", session, map[string]string{"password": "test-password-123", "code": currentCode(t, secret)})
 	assertStatus(t, resp, http.StatusNoContent)
 
 	// ...but the export then refuses, and says until when.
@@ -408,4 +408,36 @@ func TestRecoveryKit_TwoFactorResetByAdmin(t *testing.T) {
 	resp = exportKit(t, e, e.tokenForUser(t, resetterID, "admin"), "test-password-123", kitTestPassphrase)
 	_ = resp.Body.Close()
 	assertStatus(t, resp, http.StatusOK)
+}
+
+// TestRecoveryKit_CodeUsedElsewhereCannotExport: the export shares the
+// record of accepted authenticator codes with the login, so a code that
+// signed in cannot export the kit, and a code that exported cannot sign in.
+func TestRecoveryKit_CodeUsedElsewhereCannotExport(t *testing.T) {
+	e := newTestEnv(t)
+	seedKitDestination(t, e)
+	adminID := createDBUser(t, e.deps, "kit-admin@test.local", "admin")
+	secret := enable2FA(t, e.deps, adminID)
+	session := e.tokenForUser(t, adminID, "admin")
+
+	code := currentCode(t, secret)
+	out := loginStepOne(t, e, "kit-admin@test.local")
+	assertStatus(t, e.post(t, "/api/v1/auth/login/2fa", "", map[string]string{"challenge_token": out.ChallengeToken, "code": code}), http.StatusOK)
+
+	body := map[string]string{"current_password": "test-password-123", "totp_code": code, "passphrase": kitTestPassphrase}
+	resp := e.post(t, "/api/v1/settings/recovery-kit", session, body)
+	got, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || strings.Contains(string(got), "BEGIN AGE") {
+		t.Fatalf("export with the login code: status %d, kit returned %v", resp.StatusCode, strings.Contains(string(got), "BEGIN AGE"))
+	}
+
+	next := codeAt(t, secret, time.Now().Add(30*time.Second))
+	body["totp_code"] = next
+	resp = e.post(t, "/api/v1/settings/recovery-kit", session, body)
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+
+	out = loginStepOne(t, e, "kit-admin@test.local")
+	assertStatus(t, e.post(t, "/api/v1/auth/login/2fa", "", map[string]string{"challenge_token": out.ChallengeToken, "code": next}), http.StatusBadRequest)
 }

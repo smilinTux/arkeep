@@ -495,16 +495,21 @@ func TestTwoFactorEnrollment(t *testing.T) {
 		assertStatus(t, resp, http.StatusBadRequest)
 	})
 
-	t.Run("disable requires the correct password", func(t *testing.T) {
+	t.Run("disable requires the correct password and a current code", func(t *testing.T) {
 		e := newTestEnv(t)
 		id := createDBUser(t, e.deps, "u@test.local", "user")
-		enable2FA(t, e.deps, id)
+		secret := enable2FA(t, e.deps, id)
 		token := e.tokenForUser(t, id, "user")
 
-		wrong := e.post(t, "/api/v1/auth/2fa/disable", token, map[string]string{"password": "wrong-password"})
+		wrong := e.post(t, "/api/v1/auth/2fa/disable", token, map[string]string{"password": "wrong-password", "code": currentCode(t, secret)})
 		assertStatus(t, wrong, http.StatusBadRequest)
+		// The password alone is not enough while two-factor is on.
+		noCode := e.post(t, "/api/v1/auth/2fa/disable", token, map[string]string{"password": "test-password-123"})
+		assertStatus(t, noCode, http.StatusBadRequest)
+		badCode := e.post(t, "/api/v1/auth/2fa/disable", token, map[string]string{"password": "test-password-123", "code": "000000"})
+		assertStatus(t, badCode, http.StatusBadRequest)
 
-		ok := e.post(t, "/api/v1/auth/2fa/disable", token, map[string]string{"password": "test-password-123"})
+		ok := e.post(t, "/api/v1/auth/2fa/disable", token, map[string]string{"password": "test-password-123", "code": currentCode(t, secret)})
 		assertStatus(t, ok, http.StatusNoContent)
 
 		statusResp := e.get(t, "/api/v1/auth/2fa/status", token)
@@ -513,6 +518,34 @@ func TestTwoFactorEnrollment(t *testing.T) {
 		if status.Enabled {
 			t.Error("status.enabled = true after disable, want false")
 		}
+	})
+
+	t.Run("disable accepts a recovery code once", func(t *testing.T) {
+		e := newTestEnv(t)
+		id := createDBUser(t, e.deps, "u@test.local", "user")
+		token := e.tokenForUser(t, id, "user")
+		setupResp := e.post(t, "/api/v1/auth/2fa/setup", token, nil)
+		var setup twoFactorSetup
+		decodeData(t, setupResp, &setup)
+		verifyResp := e.post(t, "/api/v1/auth/2fa/verify", token, map[string]string{"code": currentCode(t, setup.Secret)})
+		var codes twoFactorRecoveryCodes
+		decodeData(t, verifyResp, &codes)
+
+		body := map[string]string{"password": "test-password-123", "code": codes.RecoveryCodes[0]}
+		assertStatus(t, e.post(t, "/api/v1/auth/2fa/disable", token, body), http.StatusNoContent)
+
+		// Enabled again: the old recovery codes are gone with the old secret.
+		enable2FA(t, e.deps, id)
+		assertStatus(t, e.post(t, "/api/v1/auth/2fa/disable", token, body), http.StatusBadRequest)
+	})
+
+	t.Run("disable without two-factor enabled needs only the password", func(t *testing.T) {
+		e := newTestEnv(t)
+		id := createDBUser(t, e.deps, "u@test.local", "user")
+		token := e.tokenForUser(t, id, "user")
+		// A pending setup, never verified.
+		assertStatus(t, e.post(t, "/api/v1/auth/2fa/setup", token, nil), http.StatusOK)
+		assertStatus(t, e.post(t, "/api/v1/auth/2fa/disable", token, map[string]string{"password": "test-password-123"}), http.StatusNoContent)
 	})
 
 	t.Run("recovery code is single use at login", func(t *testing.T) {

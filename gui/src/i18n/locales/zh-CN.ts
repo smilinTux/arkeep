@@ -2704,7 +2704,8 @@ const zhCN: MessageSchema = {
     copy: '复制',
     download: '下载',
     disableTitle: '停用双因素认证？',
-    disableDescription: '你的账户将只需密码即可登录。请输入密码以确认。',
+    disableDescription: '你的账户将只需密码即可登录。请输入密码和身份验证器应用中的验证码（或一个恢复码）以确认。',
+    disableCode: '身份验证器验证码或恢复码',
     disabling: '正在停用…',
     regenerateTitle: '重新生成恢复码？',
     regenerateDescription: '现有恢复码将失效。请输入密码以确认。',
@@ -2719,6 +2720,7 @@ const zhCN: MessageSchema = {
     validation: {
       allDigits: '请输入全部 6 位数字',
       passwordRequired: '密码为必填项',
+      codeRequired: '请输入身份验证器应用中的验证码或一个恢复码',
     },
   },
   setPasswordDialog: {

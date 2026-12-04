@@ -273,13 +273,15 @@ We will let an administrator export, on demand, one encrypted file:
   login limiter: a restart resets them, and several server replicas would
   each count on their own. Arkeep has no persistent limiter to reuse; the
   password, the code and the cooling-off below do not depend on them.
-- **Each authenticator code exports once.** The time step the code matched
-  is recorded per account (`recovery_kit.totp_last_step.<user>`), and a code
+- **Each authenticator code is accepted once.** The time step the code
+  matched is recorded per account (`auth.totp_last_step.<user>`), and a code
   at the same or an earlier step is refused, so a code seen over a shoulder
-  or in a proxy log cannot be replayed within its validity window.
+  or in a proxy log cannot be replayed within its validity window. The
+  record is shared with the login, two-factor enrollment and turning
+  two-factor off: a code that signed in cannot export the kit.
 - **Cooling-off after two-factor is turned off.** Turning two-factor off
-  needs only the password, and an administrator can reset another
-  account's. So the time it was last turned off is recorded
+  takes the password and a current code, but an administrator can reset
+  another account's, and a code can be seen once. So the time it was last turned off is recorded
   (`users.two_factor_disabled_at`), and that account cannot export for 24
   hours after it, whether two-factor is on again by then or not. The refusal
   (403 `two_factor_recently_disabled`) and the kit status say when the
@@ -288,9 +290,9 @@ We will let an administrator export, on demand, one encrypted file:
 - **No API token, whatever its scope.** Every `/settings/self-backup*` and
   `/settings/recovery-kit` route, reads included, sits behind
   `RequireSession`, the middleware that already keeps API tokens off token
-  management: it refuses any request authenticated with an API token. Today tokens are read-only and act as
-  role `user`, but scoped tokens that carry their owner's role (and a write
-  scope) would otherwise reach these admin routes. The reads are guarded
+  management: it refuses any request authenticated with an API token.
+  Scoped tokens (ADR 0032) carry their owner's role, so an admin's `write`
+  token would otherwise reach these admin routes. The reads are guarded
   too: they name the destination that holds the server's database and when
   a key was last exported, and no integration needs them. A router test
   walks every route under those prefixes and fails if one lacks the guard
