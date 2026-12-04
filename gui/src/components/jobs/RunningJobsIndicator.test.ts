@@ -15,6 +15,7 @@ vi.mock('@/composables/useLiveRefresh', () => ({
 }))
 vi.mock('@/services/websocket', () => ({
     CHANGES_TOPIC: 'changes',
+    ADMIN_CHANGES_TOPIC: 'changes:admin',
     wsClient: { subscribe: () => () => {} },
 }))
 
