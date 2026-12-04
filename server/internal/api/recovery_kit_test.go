@@ -232,3 +232,78 @@ func TestRequireInteractiveSession(t *testing.T) {
 		t.Error("a session request did not reach the handler")
 	}
 }
+
+// TestRecoveryKit_SecondFactor: an admin with two-factor enabled must give a
+// current authenticator code as well as the password. The status tells the
+// form to ask for it; without it, or with a wrong one, nothing is exported.
+func TestRecoveryKit_SecondFactor(t *testing.T) {
+	e := newTestEnv(t)
+	seedKitDestination(t, e)
+	adminID := createDBUser(t, e.deps, "kit-admin@test.local", "admin")
+	secret := enable2FA(t, e.deps, adminID)
+	session := e.tokenForUser(t, adminID, "admin")
+
+	var st recoverykit.Status
+	resp := e.get(t, "/api/v1/settings/recovery-kit", session)
+	assertStatus(t, resp, http.StatusOK)
+	decodeData(t, resp, &st)
+	if !st.SecondFactorRequired {
+		t.Error("status does not ask for the second factor")
+	}
+
+	wrong := "000000"
+	if currentCode(t, secret) == wrong {
+		wrong = "111111"
+	}
+	for name, code := range map[string]string{"missing": "", "wrong": wrong, "not a code": "abc"} {
+		resp := e.post(t, "/api/v1/settings/recovery-kit", session, map[string]string{
+			"current_password": "test-password-123",
+			"totp_code":        code,
+			"passphrase":       kitTestPassphrase,
+		})
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "second_factor_required") {
+			t.Errorf("%s code: status %d, body %s", name, resp.StatusCode, body)
+		}
+		if strings.Contains(string(body), "BEGIN AGE") {
+			t.Errorf("%s code: a kit was returned", name)
+		}
+	}
+	if got := kitAudit(t, e, "recovery_kit.export"); len(got) != 0 {
+		t.Fatalf("an export was recorded without the second factor: %+v", got)
+	}
+	failed := kitAudit(t, e, "recovery_kit.export_failed")
+	if len(failed) != 3 || !strings.Contains(failed[0].Details, "wrong_second_factor") {
+		t.Errorf("failed-export audit = %+v", failed)
+	}
+
+	resp = e.post(t, "/api/v1/settings/recovery-kit", session, map[string]string{
+		"current_password": "test-password-123",
+		"totp_code":        currentCode(t, secret),
+		"passphrase":       kitTestPassphrase,
+	})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+}
+
+// TestRecoveryKit_WithheldWhenNotRecorded: when the audit entry and the
+// export record cannot be written, no kit leaves the server.
+func TestRecoveryKit_WithheldWhenNotRecorded(t *testing.T) {
+	e := newTestEnv(t)
+	seedKitDestination(t, e)
+	adminID := createDBUser(t, e.deps, "kit-admin@test.local", "admin")
+	session := e.tokenForUser(t, adminID, "admin")
+	if err := e.deps.gdb.Migrator().DropTable(&db.AuditLog{}); err != nil {
+		t.Fatal(err)
+	}
+	resp := exportKit(t, e, session, "test-password-123", kitTestPassphrase)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError || strings.Contains(string(body), "BEGIN AGE") {
+		t.Fatalf("status %d, kit in body %v", resp.StatusCode, strings.Contains(string(body), "BEGIN AGE"))
+	}
+	if st, err := recoverykit.LoadStatus(context.Background(), recoverykit.Source{Destinations: e.deps.dests, Settings: e.deps.settings}); err != nil || st.Generated {
+		t.Errorf("an unaudited export was recorded: %+v %v", st, err)
+	}
+}

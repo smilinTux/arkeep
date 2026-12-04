@@ -435,6 +435,25 @@ func TestPersistImported(t *testing.T) {
 		}
 	})
 
+	t.Run("skips the server self-backup", func(t *testing.T) {
+		e := newTestEnv(t)
+		dest := e.createDestination(t, "imported")
+		res := listing("aaa111", "srv111")
+		res.Snapshots[1].Tags = []string{ServerBackupTag}
+
+		out := e.svc.PersistImported(context.Background(), dest, &res)
+		if out != (ImportOutcome{Imported: 1, Skipped: 1}) {
+			t.Fatalf("outcome = %+v, want {Imported:1 Skipped:1}", out)
+		}
+		rows, _, err := e.snaps.ListByDestination(context.Background(), dest.ID, repositories.ListOptions{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].SnapshotID != "aaa111" {
+			t.Errorf("stored %+v, want only aaa111", rows)
+		}
+	})
+
 	t.Run("records that the repository exists, even when it holds no snapshot", func(t *testing.T) {
 		e := newTestEnv(t)
 		dest := e.createDestination(t, "imported")

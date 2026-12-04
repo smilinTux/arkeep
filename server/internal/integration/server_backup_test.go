@@ -27,6 +27,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/destqueue"
 	grpcserver "github.com/arkeep-io/arkeep/server/internal/grpc"
+	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 )
@@ -357,6 +358,18 @@ func TestServerBackup_EndToEnd(t *testing.T) {
 	}
 	if left := env.tempLeft(t); len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
+	}
+
+	// The snapshot the agent stores is the encrypted archive: it never shows
+	// up as an ordinary snapshot to list, download or restore.
+	if _, err := agent.client.ReportDestinationStatus(context.Background(), &proto.DestinationStatusReport{
+		JobId: a.JobId, AgentId: agent.agentID, DestinationId: dest.ID.String(),
+		Status: "succeeded", SnapshotId: "0123456789abcdef",
+	}); err != nil {
+		t.Fatalf("ReportDestinationStatus: %v", err)
+	}
+	if _, total, err := env.ts.snapshotRepo.ListByDestination(context.Background(), dest.ID, repositories.ListOptions{Limit: 10}); err != nil || total != 0 {
+		t.Errorf("self-backup snapshot recorded: %d rows, %v", total, err)
 	}
 
 	agent.reportStatus(t, a.JobId, proto.JobStatus_JOB_STATUS_COMPLETED)
