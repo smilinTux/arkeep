@@ -427,3 +427,71 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+// TestWriteArchive_WorkingDirectoryInDataDir: without TempDir the database
+// copy is made under <data-dir>/.selfbackup-tmp at mode 0700, which is never
+// part of the archive and is empty afterwards; a working directory a crash
+// left behind there is swept, other entries are not.
+func TestWriteArchive_WorkingDirectoryInDataDir(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	writeTestDataDir(t, dataDir)
+	base := filepath.Join(dataDir, TempDirName)
+	// A run killed mid-way, from an earlier start, and an unrelated file.
+	leftover := filepath.Join(base, tempPrefix+"123")
+	if err := os.MkdirAll(leftover, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leftover, "arkeep.db"), []byte("plaintext copy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "keep.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	src := Source{Driver: DriverSQLite, DB: dbtest.New(t), DataDir: dataDir}
+	n, err := SweepTemp(src)
+	if err != nil || n != 1 {
+		t.Fatalf("SweepTemp = %d, %v; want 1 removed", n, err)
+	}
+	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the leftover working directory survived the sweep: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "keep.txt")); err != nil {
+		t.Errorf("the sweep removed an unrelated file: %v", err)
+	}
+
+	id := testKey(t)
+	src.Recipient = id.Recipient()
+	var buf bytes.Buffer
+	if err := WriteArchive(ctx, &buf, src); err != nil {
+		t.Fatalf("WriteArchive: %v", err)
+	}
+	info, err := os.Stat(base)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("working directory mode = %v, %v; want 0700", info.Mode().Perm(), err)
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), tempPrefix) {
+			t.Errorf("working directory left behind: %s", e.Name())
+		}
+	}
+	names, _ := untar(t, decrypt(t, buf.Bytes(), id), t.TempDir())
+	for _, n := range names {
+		if strings.Contains(n, TempDirName) {
+			t.Errorf("the archive holds the working directory: %s", n)
+		}
+	}
+
+	// Without a data directory nothing is swept from the shared /tmp.
+	if n, err := SweepTemp(Source{TempDir: t.TempDir()}); err != nil || n != 0 {
+		t.Errorf("SweepTemp of an empty directory = %d, %v", n, err)
+	}
+}
