@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -318,47 +319,52 @@ func TestWriteArchive_PostgresRoundTrip(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	gdb, err := db.New(db.Config{Driver: "postgres", DSN: dsn, Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
+	// A database of its own: pg_dump dumps a whole database, and other
+	// packages' tests change schemas in the given one while they run.
+	sqlDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	suffix := strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	source, restored := "arkeep_dump_test_"+suffix, "arkeep_restore_test_"+suffix
+	for _, name := range []string{source, restored} {
+		if _, err := sqlDB.Exec("CREATE DATABASE " + name); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = sqlDB.Exec("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)") })
+	}
+	sourceDSN := withDatabase(t, dsn, source)
+	gdb, err := db.New(db.Config{Driver: "postgres", DSN: sourceDSN, Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	sqlDB, _ := gdb.DB()
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := gdb.Exec("DELETE FROM settings WHERE key = 'roundtrip.marker'").Error; err != nil {
-		t.Fatal(err)
-	}
+	gsql, _ := gdb.DB()
+	t.Cleanup(func() { _ = gsql.Close() })
 	if err := gdb.Exec("INSERT INTO settings (key, value, updated_at) VALUES ('roundtrip.marker', 'pg', NOW())").Error; err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
 	var buf bytes.Buffer
 	id := testKey(t)
-	if err := WriteArchive(ctx, &buf, Source{Driver: DriverPostgres, DSN: dsn, DB: gdb, TempDir: t.TempDir(), Recipient: id.Recipient()}); err != nil {
+	if err := WriteArchive(ctx, &buf, Source{Driver: DriverPostgres, DSN: sourceDSN, DB: gdb, TempDir: t.TempDir(), Recipient: id.Recipient()}); err != nil {
 		t.Fatalf("WriteArchive: %v", err)
 	}
 	out := t.TempDir()
 	untar(t, decrypt(t, buf.Bytes(), id), out)
 
-	if _, err := sqlDB.Exec("DROP DATABASE IF EXISTS arkeep_restore_test"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sqlDB.Exec("CREATE DATABASE arkeep_restore_test"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = sqlDB.Exec("DROP DATABASE IF EXISTS arkeep_restore_test") })
-
 	conn, password, err := splitPostgresPassword(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := withDatabase(t, conn, "arkeep_restore_test")
+	target := withDatabase(t, conn, restored)
 	cmd := exec.Command("pg_restore", "--no-owner", "--dbname="+target, filepath.Join(out, postgresDumpName))
 	cmd.Env = append(os.Environ(), "PGPASSWORD="+password)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("pg_restore: %v: %s", err, b)
 	}
 
-	rdb, err := sql.Open("pgx", withDatabase(t, dsn, "arkeep_restore_test"))
+	rdb, err := sql.Open("pgx", withDatabase(t, dsn, restored))
 	if err != nil {
 		t.Fatal(err)
 	}
