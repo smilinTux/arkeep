@@ -106,11 +106,14 @@ func newCertAgent(t *testing.T, ts *testServer) *fakeAgent {
 	}
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(ts.autoCerts.CACertPEM)
+	// Fixed flow-control windows: with the default dynamic window the client
+	// takes megabytes without reading, so a stalled reader would not stall
+	// the server's stream and the cancel and timeout tests would race it.
 	conn, err := grpc.NewClient(ts.addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
 		Certificates: []tls.Certificate{cert},
 		RootCAs:      pool,
 		ServerName:   grpcserver.GRPCServerName,
-	})))
+	})), grpc.WithInitialWindowSize(64<<10), grpc.WithInitialConnWindowSize(64<<10))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
