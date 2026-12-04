@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -178,6 +179,10 @@ func describe(d *db.Destination, password string) Destination {
 		RepoPassword: password,
 		Env:          map[string]string{},
 	}
+	if repo, ok := withoutURLUser(out.Repository); ok {
+		out.Repository = repo
+		out.Notes = append(out.Notes, "The repository URL had a user and password in it: they are not in this kit. Add them back from your vault (rest:https://USER:PASSWORD@host/path).")
+	}
 	creds := map[string]bool{}
 	for _, name := range credentialNames[d.Type] {
 		creds[name] = true
@@ -216,6 +221,36 @@ func describe(d *db.Destination, password string) Destination {
 		out.Notes = append(out.Notes, "The destination is not fully configured: no repository location could be derived.")
 	}
 	return out
+}
+
+// withoutURLUser removes the user and password from a rest: repository URL,
+// reporting whether there were any. They are storage credentials, which the
+// kit never holds.
+func withoutURLUser(repo string) (string, bool) {
+	rest, ok := strings.CutPrefix(repo, "rest:")
+	if !ok {
+		return repo, false
+	}
+	u, err := url.Parse(rest)
+	if err != nil {
+		// An unparsable URL may still carry them: keep only what is after
+		// the last @ of the authority.
+		scheme, after, found := strings.Cut(rest, "://")
+		if !found {
+			return repo, false
+		}
+		host, path, _ := strings.Cut(after, "/")
+		at := strings.LastIndex(host, "@")
+		if at < 0 {
+			return repo, false
+		}
+		return "rest:" + scheme + "://" + host[at+1:] + "/" + path, true
+	}
+	if u.User == nil {
+		return repo, false
+	}
+	u.User = nil
+	return "rest:" + u.String(), true
 }
 
 // Fingerprint identifies what a kit must contain: the server key, the archive

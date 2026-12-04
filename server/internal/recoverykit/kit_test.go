@@ -151,7 +151,8 @@ func TestBuild_ContentsAndCredentialNamesOnly(t *testing.T) {
 	for _, want := range []string{testRepoPass, testServerKey, "restic snapshots", "restic dump --tag arkeep:server-self-backup latest /arkeep-server.tar.age > arkeep-server.tar.age",
 		"age -d -i arkeep-server-keys.txt -o arkeep-server.tar arkeep-server.tar.age", "tar -x -f arkeep-server.tar -C arkeep-restore",
 		"set -eu", "trap 'rm -f arkeep-server.tar.age arkeep-server.tar' EXIT",
-		"if [ \"$(id -u)\" = 0 ]; then\n  chown -R arkeep:arkeep \"$DATA\"\n  chown arkeep:arkeep \"$DIR\" \"$DB\"\nfi",
+		"OWNER=arkeep:arkeep ", "if [ \"$(id -u)\" = 0 ]; then\n  chown -R \"$OWNER\" \"$DATA\"\n  chown \"$OWNER\" \"$DIR\" \"$DB\"\nfi",
+		"docker volume inspect <volume> -f '{{.Mountpoint}}'", "docker service scale <service>=0", "OWNER=100:101", "root_squash",
 		"DIR=$(dirname \"$DB\")", "mkdir -p \"$DATA\" \"$DIR\"", "ARKEEP_AGENT_SECRET", `'test repo password '\''quoted'\'''`, "Repository password: unknown"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("rendered kit lacks %q", want)
@@ -162,6 +163,7 @@ func TestBuild_ContentsAndCredentialNamesOnly(t *testing.T) {
 			t.Errorf("rendered kit contains a storage credential")
 		}
 	}
+	checkChownUsesOwner(t, doc)
 	// No pipeline: a pipe hides the failure of all but its last command, so
 	// a broken dump or decryption would go unnoticed.
 	for _, line := range strings.Split(doc, "\n") {
@@ -169,6 +171,51 @@ func TestBuild_ContentsAndCredentialNamesOnly(t *testing.T) {
 			t.Errorf("the kit pipes into age or tar: %q", line)
 		}
 	}
+	if strings.ContainsAny(doc, "\u2013\u2014") {
+		t.Error("rendered kit contains an en or em dash")
+	}
+}
+
+// checkChownUsesOwner fails when a chown in the kit names a user instead of
+// $OWNER: a Docker host has no arkeep user, and under set -eu the block would
+// stop after cp had left root-owned files the container cannot write.
+func checkChownUsesOwner(t *testing.T, doc string) {
+	t.Helper()
+	n := 0
+	for _, line := range strings.Split(doc, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "chown") {
+			continue
+		}
+		n++
+		if strings.Contains(line, "arkeep:arkeep") || !strings.Contains(line, `"$OWNER"`) {
+			t.Errorf("chown does not use $OWNER: %q", line)
+		}
+	}
+	if n == 0 {
+		t.Error("the kit has no chown")
+	}
+}
+
+func TestRender_PostgresRestoresAsTheAppRole(t *testing.T) {
+	k := Kit{SecretKey: testServerKey, ArchiveKeys: "AGE-SECRET-KEY-1TEST\n", SelfBackup: &SelfBackup{
+		Enabled: true, DestinationName: "d", Driver: selfbackup.DriverPostgres, Tag: selfbackup.SnapshotTag, Filename: "arkeep-server.tar.age",
+	}}
+	doc := string(Render(k))
+	for _, want := range []string{
+		"APP_ROLE=arkeep ", "PGDB=arkeep ", "OWNER=arkeep:arkeep ",
+		`$PG createdb -O "$APP_ROLE" "$PGDB"`,
+		`$PG pg_restore --no-owner --role="$APP_ROLE" --dbname "$PGDB" < arkeep-restore/arkeep-server/arkeep.pgdump`,
+		"docker exec -i -e PGUSER=<superuser>",
+		"DIR=$(dirname \"$DATA\")",
+	} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("rendered kit lacks %q", want)
+		}
+	}
+	if strings.Contains(doc, "DB=/var/lib/arkeep/arkeep.db") {
+		t.Error("a PostgreSQL kit sets the SQLite path")
+	}
+	checkChownUsesOwner(t, doc)
 	if strings.ContainsAny(doc, "\u2013\u2014") {
 		t.Error("rendered kit contains an en or em dash")
 	}
@@ -397,5 +444,27 @@ func TestKitCarriesEveryArchiveKey(t *testing.T) {
 	}
 	if !bytes.Contains(doc, []byte("age -d -i arkeep-server-keys.txt")) {
 		t.Error("the kit does not say how to decrypt the archive")
+	}
+}
+
+func TestDescribe_RestURLWithoutCredentials(t *testing.T) {
+	for _, tc := range []struct{ config, want string }{
+		{`{"url":"https://backup:TEST-REST-PASS-not-real@rest.example.com:8000/repo"}`, "rest:https://rest.example.com:8000/repo"},
+		{`{"url":"https://rest.example.com/repo"}`, "rest:https://rest.example.com/repo"},
+	} {
+		d := describe(&db.Destination{Name: "r", Type: "rest", Config: tc.config}, "p")
+		if d.Repository != tc.want {
+			t.Errorf("repository = %q, want %q", d.Repository, tc.want)
+		}
+		hasNote := false
+		for _, n := range d.Notes {
+			hasNote = hasNote || strings.Contains(n, "user and password")
+		}
+		if hasNote != strings.Contains(tc.config, "@") {
+			t.Errorf("%s: credentials note = %v", tc.config, hasNote)
+		}
+		if strings.Contains(string(Render(Kit{Destinations: []Destination{d}})), "TEST-REST-PASS-not-real") {
+			t.Error("the kit carries the REST password")
+		}
 	}
 }

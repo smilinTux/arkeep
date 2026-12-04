@@ -86,42 +86,65 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 	w("mkdir arkeep-restore\n")
 	w("tar -x -f arkeep-server.tar -C arkeep-restore\n")
 	w("cat arkeep-restore/arkeep-server/MANIFEST.json\n)\n```\n\n")
-	w("4. Put the files back, as root or as the user the server runs as. The data directory keeps\n")
-	w("   the agents' trust: they reconnect with their existing certificates. As root, everything\n")
-	w("   copied and every directory created comes out owned by root, so the block gives the data\n")
-	w("   directory and the directory around it")
+	w("4. Put the files back. Stop the server first if it is running. The data directory keeps the\n")
+	w("   agents' trust: they reconnect with their existing certificates. Set OWNER to the user the\n")
+	w("   server runs as: `arkeep:arkeep` for a package install, `100:101` for the Docker image. As\n")
+	w("   root, everything copied and every directory created comes out owned by root, so the block\n")
+	w("   gives the data directory and the directory around it")
 	if sb.Driver != "postgres" {
 		w(" (SQLite writes its journal next to the database file)")
 	}
-	w(" to the user\n   the server runs as: `arkeep:arkeep` for a package install, `100:101` for the Docker image\n")
-	w("   (on the volume's host path). Keep the database in a directory of its own.\n\n")
+	w(" to OWNER.\n   Run as that user instead and the block skips the `chown`. Keep the files in a directory of their own.\n\n")
 	w("```sh\n(\nset -eu\n")
 	w("DATA=/var/lib/arkeep/data            # the server's --data-dir\n")
+	if sb.Driver != "postgres" {
+		w("DB=/var/lib/arkeep/arkeep.db         # the server's --db-dsn\n")
+	}
+	w("OWNER=arkeep:arkeep                  # 100:101 for the Docker image\n")
 	if sb.Driver == "postgres" {
+		w("PGDB=arkeep                          # the database name in --db-dsn; it must not exist yet\n")
+		w("APP_ROLE=arkeep                      # the role in --db-dsn, which will own every object\n")
+		w("PG=\"sudo -u postgres\"                # runs a client as a database superuser\n")
 		w("DIR=$(dirname \"$DATA\")\n")
 	} else {
-		w("DB=/var/lib/arkeep/arkeep.db         # the server's --db-dsn\n")
 		w("DIR=$(dirname \"$DB\")\n")
 	}
 	w("case \"$DIR\" in /|/var|/var/lib|/usr|/usr/local|/etc|/opt|/srv|/home) echo \"put the server's files in a directory of their own, not $DIR\" >&2; exit 1;; esac\n")
 	w("mkdir -p \"$DATA\" \"$DIR\"\n")
 	w("cp -a arkeep-restore/arkeep-server/data/. \"$DATA\"/\n")
 	if sb.Driver == "postgres" {
-		w("createdb arkeep   # an empty database, as a database superuser\n")
-		w("pg_restore --no-owner --dbname arkeep arkeep-restore/arkeep-server/arkeep.pgdump\n")
+		w("$PG createdb -O \"$APP_ROLE\" \"$PGDB\"\n")
+		w("$PG pg_restore --no-owner --role=\"$APP_ROLE\" --dbname \"$PGDB\" < arkeep-restore/arkeep-server/arkeep.pgdump\n")
 	} else {
 		w("cp arkeep-restore/arkeep-server/arkeep.db \"$DB\"\n")
 	}
 	w("chmod 700 \"$DATA\"/grpc\n")
 	w("if [ \"$(id -u)\" = 0 ]; then\n")
-	w("  chown -R arkeep:arkeep \"$DATA\"\n")
+	w("  chown -R \"$OWNER\" \"$DATA\"\n")
 	if sb.Driver == "postgres" {
-		w("  chown arkeep:arkeep \"$DIR\"\n")
+		w("  chown \"$OWNER\" \"$DIR\"\n")
 	} else {
-		w("  chown arkeep:arkeep \"$DIR\" \"$DB\"\n")
+		w("  chown \"$OWNER\" \"$DIR\" \"$DB\"\n")
 	}
 	w("fi\n)\n")
 	w("rm -rf arkeep-restore arkeep-server-keys.txt   # they hold the CA key and the archive keys\n```\n\n")
+	if sb.Driver == "postgres" {
+		w("   `--no-owner --role` makes every restored object belong to APP_ROLE; restored as the\n")
+		w("   superuser without them, the server would get permission denied on its own tables. With\n")
+		w("   PostgreSQL in a container, run both clients there: `PG=\"docker exec -i -e PGUSER=<superuser>\n")
+		w("   <postgres container>\"` (the dump is read from standard input, so it stays on the host).\n\n")
+	}
+	w("   **In a container (Docker, Compose, Swarm):** stop the server first\n")
+	w("   (`docker service scale <service>=0`, or `docker stop <container>`). If its volume was removed,\n")
+	w("   create it again (`docker volume create <volume>`). Run the block on the host with\n")
+	w("   OWNER=100:101 and DATA")
+	if sb.Driver != "postgres" {
+		w(" and\n   DB")
+	}
+	w(" under the host path of the volume or bind mount mounted at /var/lib/arkeep: for a named\n")
+	w("   volume, `docker volume inspect <volume> -f '{{.Mountpoint}}'` gives it. Then start the\n")
+	w("   server again (`docker service scale <service>=1`, or `docker start <container>`). On NFS with\n")
+	w("   root_squash, root cannot chown: run the block on the NFS server, or as uid 100.\n\n")
 	w("5. Start the server with `ARKEEP_SECRET_KEY` from section 1 and the same `--data-dir` and\n")
 	w("   `--db-dsn`, then log in. `ARKEEP_AGENT_SECRET` is not in this kit: the server needs one to\n")
 	w("   start and new agents enroll with it, but agents already enrolled reconnect with their\n")

@@ -203,6 +203,15 @@ type serverBackupHealthResponse struct {
 	StaleAfterHours int     `json:"stale_after_hours"`
 }
 
+// jobLink returns id, or "" for the nil UUID: a tick that could not start a
+// job records its failure under it, and there is no job to open.
+func jobLink(id string) string {
+	if id == uuid.Nil.String() {
+		return ""
+	}
+	return id
+}
+
 // serverBackupHealth returns the self-backup's fleet health for an admin
 // session, nil for anyone else or when its status cannot be read.
 func (h *DashboardHandler) serverBackupHealth(r *http.Request) *serverBackupHealthResponse {
@@ -221,7 +230,7 @@ func (h *DashboardHandler) serverBackupHealth(r *http.Request) *serverBackupHeal
 	switch {
 	case !st.Enabled:
 		health = "idle"
-	case st.LastStatus == "failed":
+	case st.Failing:
 		health = "failing"
 	case st.Overdue:
 		health = "stale"
@@ -231,7 +240,7 @@ func (h *DashboardHandler) serverBackupHealth(r *http.Request) *serverBackupHeal
 		Enabled:         st.Enabled,
 		Overdue:         st.Overdue,
 		LastStatus:      st.LastStatus,
-		LastJobID:       st.LastJobID,
+		LastJobID:       jobLink(st.LastJobID),
 		LastSuccessAt:   rfc3339(st.LastSuccessAt),
 		StaleAfterHours: st.StaleAfterHours,
 	}

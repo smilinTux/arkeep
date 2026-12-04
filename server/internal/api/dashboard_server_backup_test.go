@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/arkeep-io/arkeep/server/internal/auth"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
@@ -63,6 +65,7 @@ func TestDashboardHandler_HealthServerBackup(t *testing.T) {
 		st := selfbackup.Status{Overdue: overdue, StaleAfterHours: 48}
 		st.Enabled = enabled
 		st.LastStatus, st.LastJobID, st.LastSuccessAt = last, "job-1", &success
+		st.Failing = st.Outcome.Failing()
 		return st
 	}
 	admin := func(e *testEnv) string { return e.adminToken(t) }
@@ -74,6 +77,8 @@ func TestDashboardHandler_HealthServerBackup(t *testing.T) {
 	}{
 		{"off", status(false, "", false), "idle"},
 		{"last run failed", status(true, "failed", true), "failing"},
+		{"last run interrupted", status(true, "interrupted", false), "failing"},
+		{"last run cancelled", status(true, "cancelled", false), "failing"},
 		{"overdue", status(true, "succeeded", true), "stale"},
 		{"on time", status(true, "succeeded", false), "healthy"},
 	} {
@@ -87,6 +92,14 @@ func TestDashboardHandler_HealthServerBackup(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("no job to link after a tick that started none", func(t *testing.T) {
+		st := status(true, "failed", false)
+		st.LastJobID = uuid.Nil.String()
+		if got := fetch(t, st, admin); got == nil || got.LastJobID != "" || got.Health != "failing" {
+			t.Errorf("server_backup = %+v, want failing without a job id", got)
+		}
+	})
 
 	t.Run("absent for the user role", func(t *testing.T) {
 		if got := fetch(t, status(true, "failed", true), func(e *testEnv) string { return e.userToken(t) }); got != nil {

@@ -295,13 +295,32 @@ func dumpPostgres(ctx context.Context, dsn, path string) error {
 	if err != nil {
 		return err
 	}
+	conn, sslPassword, err := splitSSLPassword(conn)
+	if err != nil {
+		return err
+	}
+	env := os.Environ()
+	if password != "" {
+		env = append(env, "PGPASSWORD="+password)
+	}
+	if sslPassword != "" {
+		// libpq reads sslpassword from no environment variable: it goes in a
+		// service file of its own, mode 0600, next to the dump.
+		if strings.ContainsAny(sslPassword, "\r\n") {
+			return errors.New("selfbackup: the PostgreSQL sslpassword contains a line break")
+		}
+		svc := filepath.Join(filepath.Dir(path), "pg_service.conf")
+		if err := os.WriteFile(svc, []byte("["+pgService+"]\nsslpassword="+sslPassword+"\n"), 0o600); err != nil {
+			return fmt.Errorf("selfbackup: write the pg_dump service file: %w", err)
+		}
+		defer func() { _ = os.Remove(svc) }()
+		env = append(env, "PGSERVICEFILE="+svc)
+		conn = withService(conn)
+	}
 	cmd := exec.CommandContext(ctx, bin,
 		"--format=custom", "--no-owner", "--no-privileges",
 		"--file="+path, "--dbname="+conn)
-	cmd.Env = os.Environ()
-	if password != "" {
-		cmd.Env = append(cmd.Env, "PGPASSWORD="+password)
-	}
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("selfbackup: pg_dump failed: %w: %s", err, strings.TrimSpace(string(out)))
@@ -313,6 +332,58 @@ func dumpPostgres(ctx context.Context, dsn, path string) error {
 // The whitespace after it goes too, so the remaining options stay separated
 // by one space.
 var kvPassword = regexp.MustCompile(`(?i)(^|\s)password\s*=\s*('(?:[^'\\]|\\.)*'|\S+)\s*`)
+
+// kvSSLPassword matches the sslpassword of a key=value PostgreSQL DSN, which
+// decrypts the client's TLS key.
+var kvSSLPassword = regexp.MustCompile(`(?i)(^|\s)sslpassword\s*=\s*('(?:[^'\\]|\\.)*'|\S+)\s*`)
+
+// pgService names the section of the service file dumpPostgres writes.
+const pgService = "arkeep-selfbackup"
+
+// splitSSLPassword returns conn without its sslpassword, and the sslpassword.
+func splitSSLPassword(conn string) (string, string, error) {
+	if strings.HasPrefix(conn, "postgres://") || strings.HasPrefix(conn, "postgresql://") {
+		u, err := url.Parse(conn)
+		if err != nil {
+			return "", "", fmt.Errorf("selfbackup: parse the PostgreSQL DSN: %w", err)
+		}
+		q := u.Query()
+		v := q.Get("sslpassword")
+		if v == "" {
+			return conn, "", nil
+		}
+		q.Del("sslpassword")
+		u.RawQuery = q.Encode()
+		return u.String(), v, nil
+	}
+	m := kvSSLPassword.FindStringSubmatch(conn)
+	if m == nil {
+		return conn, "", nil
+	}
+	v := m[2]
+	if len(v) >= 2 && v[0] == '\'' {
+		var b strings.Builder
+		for i := 1; i < len(v)-1; i++ {
+			if v[i] == '\\' && i+1 < len(v)-1 {
+				i++
+			}
+			b.WriteByte(v[i])
+		}
+		v = b.String()
+	}
+	return strings.TrimSpace(kvSSLPassword.ReplaceAllString(conn, "$1")), v, nil
+}
+
+// withService adds service=pgService to conn.
+func withService(conn string) string {
+	if u, err := url.Parse(conn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		q := u.Query()
+		q.Set("service", pgService)
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	return strings.TrimSpace(conn) + " service=" + pgService
+}
 
 // splitPostgresPassword returns dsn without its password, and the password.
 // Both the URL form and the key=value form are accepted.

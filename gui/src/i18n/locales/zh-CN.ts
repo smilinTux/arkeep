@@ -2805,6 +2805,7 @@ const zhCN: MessageSchema = {
     statusSucceeded: '成功',
     statusFailed: '失败',
     statusCancelled: '已取消',
+    statusInterrupted: '已中断',
     enabledLabel: '按计划备份服务器',
     enabledHelp: '默认关闭。不开启时，服务器主机丢失将导致所有备份配置一并丢失。',
     destinationLabel: '目标存储',

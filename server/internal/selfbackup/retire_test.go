@@ -149,6 +149,11 @@ func TestRetireKey_Refusals(t *testing.T) {
 			if n := len(e.keys(t)); n != 2 {
 				t.Errorf("%d keys after a refused retirement, want 2", n)
 			}
+			// A run in flight is refused before any repository is listed:
+			// it could write its snapshot after the listing.
+			if tt.message == "queued or running" && e.lister.calls != 0 {
+				t.Errorf("the repository was listed %d times while a self-backup ran", e.lister.calls)
+			}
 		})
 	}
 }

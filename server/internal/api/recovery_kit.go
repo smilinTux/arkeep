@@ -184,8 +184,9 @@ func (h *RecoveryKitHandler) Export(w http.ResponseWriter, r *http.Request) {
 		ErrBadRequest(w, "current password is incorrect")
 		return
 	}
-	// Turning two-factor off needs only the password: the export waits a
-	// cooling-off period after it, whether it is back on by now or not.
+	// Two-factor can be turned off by an administrator's reset, without the
+	// account's code: the export waits a cooling-off period after it was
+	// turned off, whether it is back on by now or not.
 	if until := h.exportBlockedUntil(user); until != nil {
 		fail("two_factor_recently_disabled")
 		errJSON(w, http.StatusForbidden, fmt.Sprintf("two-factor authentication was turned off on this account recently: the recovery kit can be exported again from %s", until.Format(time.RFC3339)), "two_factor_recently_disabled")

@@ -610,6 +610,9 @@ func applyJobFilter(q *gorm.DB, filter JobFilter) *gorm.DB {
 	if filter.Type != "" {
 		q = q.Where("jobs.type = ?", filter.Type)
 	}
+	if len(filter.ExcludeTypes) > 0 {
+		q = q.Where("jobs.type NOT IN ?", filter.ExcludeTypes)
+	}
 	if filter.PolicyID != nil {
 		q = q.Where("jobs.policy_id = ?", *filter.PolicyID)
 	}

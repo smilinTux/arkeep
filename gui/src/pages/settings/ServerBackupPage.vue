@@ -158,6 +158,7 @@ const lastStatusLabel = computed(() => {
         case 'succeeded': return t('settingsServerBackup.statusSucceeded')
         case 'failed': return t('settingsServerBackup.statusFailed')
         case 'cancelled': return t('settingsServerBackup.statusCancelled')
+        case 'interrupted': return t('settingsServerBackup.statusInterrupted')
         default: return t('settingsServerBackup.never')
     }
 })
@@ -341,7 +342,7 @@ async function exportKit() {
                 <div class="flex items-center gap-2">
                     <p class="text-sm font-medium">{{ t('settingsServerBackup.statusTitle') }}</p>
                     <Badge v-if="status.overdue" variant="destructive">{{ t('settingsServerBackup.overdue') }}</Badge>
-                    <Badge v-else-if="status.last_status === 'failed'" variant="destructive">{{ t('settingsServerBackup.statusFailed') }}</Badge>
+                    <Badge v-else-if="status.failing" variant="destructive">{{ t('settingsServerBackup.statusFailed') }}</Badge>
                 </div>
                 <Button type="button" variant="outline" size="sm"
                     :disabled="running || !status.enabled || !status.supported || meta.dirty" @click="runNow">
@@ -362,7 +363,7 @@ async function exportKit() {
                     <dd>{{ status.agent_name }}</dd>
                 </template>
             </dl>
-            <p v-if="status.last_status === 'failed' && status.last_error" class="text-xs text-destructive">{{ status.last_error }}</p>
+            <p v-if="status.failing && status.last_error" class="text-xs text-destructive">{{ status.last_error }}</p>
             <p v-if="status.enabled && status.agent_problem" class="text-xs text-destructive">{{ status.agent_problem }}</p>
             <p v-if="runMessage" class="text-xs text-emerald-600 dark:text-emerald-400">{{ runMessage }}</p>
             <p v-if="runError" class="text-xs text-destructive">{{ runError }}</p>

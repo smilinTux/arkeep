@@ -2872,6 +2872,7 @@ const en = {
     statusSucceeded: 'succeeded',
     statusFailed: 'Failed',
     statusCancelled: 'cancelled',
+    statusInterrupted: 'interrupted',
     enabledLabel: 'Back up the server on a schedule',
     enabledHelp: 'Off by default. Without it, losing the server host loses the configuration of every backup.',
     destinationLabel: 'Destination',

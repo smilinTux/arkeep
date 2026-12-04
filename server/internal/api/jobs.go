@@ -16,6 +16,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 )
 
@@ -339,6 +340,11 @@ func (h *JobHandler) Counts(w http.ResponseWriter, r *http.Request) {
 // returns the message of a bad request when a parameter is invalid.
 func parseJobFilter(r *http.Request) (repositories.JobFilter, string) {
 	var filter repositories.JobFilter
+	// Server self-backup jobs exist only for an admin session: left out of
+	// both the list and its counts for anyone else.
+	if !seesServerBackupJobs(r) {
+		filter.ExcludeTypes = []string{selfbackup.JobType}
+	}
 	q := r.URL.Query()
 	for _, f := range []struct {
 		param string
@@ -432,6 +438,11 @@ func (h *JobHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if job.Type == selfbackup.JobType && !seesServerBackupJobs(r) {
+		ErrNotFound(w)
+		return
+	}
+
 	resp := jobToResponse(job, destinations, commandSources, retentionTags, logs)
 	resp.withDestinationResults(countDestinationResults(destinations))
 	resp.RequestedBy = requesterFor(r, resp.RequestedBy)
@@ -445,6 +456,19 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(w, r, "id")
 	if !ok {
 		return
+	}
+
+	if !seesServerBackupJobs(r) {
+		job, err := h.repo.GetByID(r.Context(), id)
+		if errors.Is(err, repositories.ErrNotFound) || (err == nil && job.Type == selfbackup.JobType) {
+			ErrNotFound(w)
+			return
+		}
+		if err != nil {
+			h.logger.Error("failed to get job", zap.String("id", id.String()), zap.Error(err))
+			ErrInternal(w)
+			return
+		}
 	}
 
 	logs, err := h.repo.GetLogs(r.Context(), id)
@@ -493,6 +517,19 @@ func (h *JobHandler) ListByPolicy(w http.ResponseWriter, r *http.Request) {
 // -----------------------------------------------------------------------------
 // Internal helpers
 // -----------------------------------------------------------------------------
+
+// seesServerBackupJobs reports whether the request may read or cancel server
+// self-backup jobs: only an admin's interactive session, like every other
+// part of the self-backup (ADR 0033). For anyone else those jobs do not
+// exist: their logs describe the server's own archive, and cancelling one
+// would stop the server's backup.
+func seesServerBackupJobs(r *http.Request) bool {
+	if apiTokenFromCtx(r.Context()) != nil {
+		return false
+	}
+	claims := claimsFromCtx(r.Context())
+	return claims != nil && claims.Role == "admin"
+}
 
 // writeJobList converts a slice of JobWithNames to a listJobsResponse and writes it.
 // Destinations are not included in list responses — only in single-job detail.
@@ -549,6 +586,10 @@ func (h *JobHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 		}
 		h.logger.Error("failed to get job for cancellation", zap.String("id", id.String()), zap.Error(err))
 		ErrInternal(w)
+		return
+	}
+	if job.Type == selfbackup.JobType && !seesServerBackupJobs(r) {
+		ErrNotFound(w)
 		return
 	}
 

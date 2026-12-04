@@ -450,6 +450,7 @@ type JobFilter struct {
 	CreatedFrom   *time.Time // jobs created at or after this instant
 	CreatedBefore *time.Time // jobs created before this instant
 	Day           *time.Time // jobs created on this UTC day (its midnight)
+	ExcludeTypes  []string   // jobs of none of these types
 }
 
 // JobFacetCounts counts the jobs of a filter by status and by type. Each

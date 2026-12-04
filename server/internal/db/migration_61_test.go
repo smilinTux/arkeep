@@ -187,6 +187,30 @@ func checkMigration61(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 		}
 	}
 
+	// A database recorded at 61 without the column (an earlier draft of
+	// 000061 ran on it) is refused with the fix, not left to fail later.
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver := gdb.Dialector.Name()
+	if err := requireMigration61Columns(m, sqlDB, driver); err != nil {
+		t.Fatalf("complete schema refused: %v", err)
+	}
+	if _, err := sqlDB.Exec("ALTER TABLE users DROP COLUMN two_factor_disabled_at"); err != nil {
+		t.Fatal(err)
+	}
+	err = requireMigration61Columns(m, sqlDB, driver)
+	if err == nil || !strings.Contains(err.Error(), "ALTER TABLE users ADD COLUMN two_factor_disabled_at") {
+		t.Fatalf("schema without the column: err = %v, want the fix named", err)
+	}
+	if _, err := sqlDB.Exec("ALTER TABLE users ADD COLUMN two_factor_disabled_at TIMESTAMP NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireMigration61Columns(m, sqlDB, driver); err != nil {
+		t.Fatalf("schema fixed as the message says, still refused: %v", err)
+	}
+
 	// The new column takes a value and reads back.
 	now := time.Now().UTC().Truncate(time.Second)
 	user := &User{Email: "u@test.local", DisplayName: "U", Role: "admin", IsActive: true, TwoFactorDisabledAt: &now}

@@ -119,6 +119,12 @@ func (s *Service) RetireKey(ctx context.Context, fp string, force bool) (Keyring
 	if cfg, _, err := LoadSettings(ctx, s.settings); err == nil && cfg.DestinationID != nil && !slices.Contains(destIDs, cfg.DestinationID.String()) {
 		destIDs = append(destIDs, cfg.DestinationID.String())
 	}
+	// A run still in flight may be encrypting to this key and write its
+	// snapshot after the listing below: refuse before listing, and again
+	// under the lock.
+	if err := s.refuseWhileRunning(ctx, destIDs); err != nil {
+		return nil, err
+	}
 	for _, id := range destIDs {
 		if err := s.checkRepositoryFree(ctx, id, fp, force); err != nil {
 			return nil, err
@@ -128,22 +134,31 @@ func (s *Service) RetireKey(ctx context.Context, fp string, force bool) (Keyring
 	// newest never goes back), so once the repositories are clear and no run
 	// is in flight, nothing can add a snapshot of it.
 	return removeKey(ctx, s.settings, fp, func(Keyring) error {
-		for _, id := range destIDs {
-			destID, err := uuid.Parse(id)
-			if err != nil {
-				continue
-			}
-			active, err := s.jobs.HasActiveJobOfType(ctx, JobType, destID)
-			if err != nil {
-				return err
-			}
-			if active {
-				return fmt.Errorf("%w: a self-backup is queued or running: retire the key after it ends", ErrKeyInUse)
-			}
+		if err := s.refuseWhileRunning(ctx, destIDs); err != nil {
+			return err
 		}
 		delete(usage, fp)
 		return saveJSON(ctx, s.settings, KeyUsage, usage)
 	})
+}
+
+// refuseWhileRunning returns ErrKeyInUse while a self-backup to any of the
+// destinations destIDs is queued or running.
+func (s *Service) refuseWhileRunning(ctx context.Context, destIDs []string) error {
+	for _, id := range destIDs {
+		destID, err := uuid.Parse(id)
+		if err != nil {
+			continue
+		}
+		active, err := s.jobs.HasActiveJobOfType(ctx, JobType, destID)
+		if err != nil {
+			return err
+		}
+		if active {
+			return fmt.Errorf("%w: a self-backup is queued or running: retire the key after it ends", ErrKeyInUse)
+		}
+	}
+	return nil
 }
 
 // checkRepositoryFree refuses when the repository of destination id may still

@@ -25,6 +25,7 @@ function selfBackup(over: Partial<SelfBackupStatus> = {}): SelfBackupStatus {
     last_error: '',
     last_job_id: '',
     last_success_at: null,
+    failing: false,
     supported: true,
     driver: 'sqlite',
     destination_name: 'offsite',
@@ -76,7 +77,7 @@ describe('ServerBackupPage', () => {
   })
 
   it('shows the status and an overdue badge', async () => {
-    const wrapper = await openPage(selfBackup({ overdue: true, last_status: 'failed', last_error: 'agent offline', last_run_at: '2026-01-01T02:30:00Z' }))
+    const wrapper = await openPage(selfBackup({ overdue: true, last_status: 'failed', failing: true, last_error: 'agent offline', last_run_at: '2026-01-01T02:30:00Z' }))
     const status = wrapper.find('[data-testid="self-backup-status"]').text()
     expect(status).toContain('Overdue')
     expect(status).toContain('agent offline')

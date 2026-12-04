@@ -333,6 +333,18 @@ func TestRecoveryKit_TOTPSingleUse(t *testing.T) {
 	if n := len(kitAudit(t, e, "recovery_kit.export")); n != 1 {
 		t.Errorf("%d exports recorded, want 1", n)
 	}
+
+	// Deleting the account removes its step record.
+	key := totpStepKeyPrefix + adminID.String()
+	if _, err := e.deps.settings.Get(context.Background(), key); err != nil {
+		t.Fatalf("no step record after an export: %v", err)
+	}
+	resp = e.del(t, "/api/v1/users/"+adminID.String(), e.adminToken(t))
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusNoContent)
+	if _, err := e.deps.settings.Get(context.Background(), key); err == nil {
+		t.Error("the step record outlived the account")
+	}
 }
 
 // TestRecoveryKit_TwoFactorRecentlyDisabled: an account whose second factor
