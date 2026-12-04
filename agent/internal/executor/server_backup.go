@@ -93,7 +93,7 @@ func (e *Executor) executeServerBackup(ctx context.Context, job JobAssignment, s
 		fail(fmt.Sprintf("could not fetch the server backup: %v", err))
 		return
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 
 	result, err := e.wrapper.BackupFromReader(ctx, d, restic.ReaderBackupOptions{
 		Filename: payload.Filename,

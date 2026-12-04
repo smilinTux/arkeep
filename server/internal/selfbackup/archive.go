@@ -108,7 +108,7 @@ func WriteArchive(ctx context.Context, w io.Writer, src Source) error {
 	if err != nil {
 		return fmt.Errorf("selfbackup: create temporary directory: %w", err)
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 
 	driver := src.Driver
 	if driver == "" {
@@ -311,7 +311,7 @@ func writeFile(tw *tar.Writer, name, path string) error {
 	if err != nil {
 		return fmt.Errorf("selfbackup: open %s: %w", name, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read only: a close error is non-actionable
 	info, err := f.Stat()
 	if err != nil {
 		return fmt.Errorf("selfbackup: stat %s: %w", name, err)

@@ -210,7 +210,7 @@ func TestWriteArchive_PostgresRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	var v string
 	if err := rdb.QueryRow("SELECT value FROM settings WHERE key = 'roundtrip.marker'").Scan(&v); err != nil || v != "pg" {
 		t.Fatalf("marker = %q, %v", v, err)
