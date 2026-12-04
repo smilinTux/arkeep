@@ -11,10 +11,11 @@ import (
 type notifier struct {
 	pub        Publisher
 	changeType string
+	topic      string
 }
 
 func newNotifier(pub Publisher, changeType string) notifier {
-	return notifier{pub: pub, changeType: changeType}
+	return notifier{pub: pub, changeType: changeType, topic: websocket.ChangeTopic(changeType)}
 }
 
 // changed publishes a change of the object id, or of several objects when id
@@ -24,7 +25,7 @@ func (n notifier) changed(id uuid.UUID) {
 	if id != uuid.Nil {
 		change.ID = id.String()
 	}
-	n.pub.Publish(websocket.ChangeTopic(n.changeType), websocket.Message{Type: websocket.MsgChange, Payload: change})
+	n.pub.Publish(n.topic, websocket.Message{Type: websocket.MsgChange, Payload: change})
 }
 
 // after publishes a change of id when err is nil, and returns err.

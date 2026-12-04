@@ -15,6 +15,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/db/dbtest"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 )
 
@@ -210,5 +211,57 @@ func TestJobRepository_BulkWrites(t *testing.T) {
 	}
 	if got := f.rec.take(t); !slices.Equal(got, []string{""}) {
 		t.Errorf("bulk write published %q, want one change without ID", got)
+	}
+}
+
+// TestJobRepository_ServerBackupChangesForAdminsOnly: every write of a
+// server self-backup job is announced on the admin changes topic, never on
+// the topic every client hears, also when the decorator meets the job by ID
+// only; other jobs stay on the common topic.
+func TestJobRepository_ServerBackupChangesForAdminsOnly(t *testing.T) {
+	if serverBackupJobType != selfbackup.JobType {
+		t.Fatalf("serverBackupJobType = %q, selfbackup.JobType = %q", serverBackupJobType, selfbackup.JobType)
+	}
+	ctx := context.Background()
+	f := newFixture(t)
+	now := time.Now().UTC()
+	topics := func() []string {
+		f.rec.mu.Lock()
+		defer f.rec.mu.Unlock()
+		got := f.rec.tops
+		f.rec.sent, f.rec.tops = nil, nil
+		return got
+	}
+
+	sb := &db.Job{AgentID: f.agentID, Status: "pending", Type: serverBackupJobType}
+	if err := f.jobs.Create(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.jobs.UpdateStatus(ctx, sb.ID, "running", &now, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.jobs.CreateDestination(ctx, &db.JobDestination{JobID: sb.ID, DestinationID: f.destID, Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := topics(); !slices.Equal(got, []string{websocket.AdminChangesTopic, websocket.AdminChangesTopic, websocket.AdminChangesTopic}) {
+		t.Errorf("server backup job changes went to %v, want the admin topic only", got)
+	}
+
+	// A decorator that never saw the job created reads its type.
+	inner := f.jobs.(*jobRepository).JobRepository
+	fresh := NewJobRepository(inner, f.rec)
+	if err := fresh.UpdateStatus(ctx, sb.ID, "succeeded", &now, &now, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := topics(); !slices.Equal(got, []string{websocket.AdminChangesTopic}) {
+		t.Errorf("by ID only: %v, want the admin topic", got)
+	}
+
+	other := f.createJob(t, "pending")
+	if err := fresh.UpdateStatus(ctx, other.ID, "running", &now, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := topics(); !slices.Equal(got, []string{websocket.ChangesTopic, websocket.ChangesTopic}) {
+		t.Errorf("backup job changes went to %v, want the common topic", got)
 	}
 }

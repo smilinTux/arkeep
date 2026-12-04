@@ -191,6 +191,9 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	settingsHandler := NewSettingsHandler(cfg.OIDCProviders, cfg.Settings, cfg.Audit, cfg.LogRetention, cfg.JobReport, cfg.Logger)
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
+	if cfg.Jobs != nil {
+		wsHandler.jobs = cfg.Jobs
+	}
 	dashboardHandler := NewDashboardHandler(cfg.Dashboard, cfg.Logger)
 	versionHandler := newVersionHandler(cfg.ServerVersion, cfg.UpdateCheck)
 	auditHandler := NewAuditHandler(cfg.Audit, cfg.Logger)
