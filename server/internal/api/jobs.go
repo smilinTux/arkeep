@@ -310,6 +310,10 @@ func (h *JobHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.hidesServerBackupJob(w, r, id) {
+		return
+	}
+
 	job, destinations, commandSources, retentionTags, logs, err := h.repo.GetByIDWithDetails(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, repositories.ErrNotFound) {
@@ -318,11 +322,6 @@ func (h *JobHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		}
 		h.logger.Error("failed to get job", zap.String("id", id.String()), zap.Error(err))
 		ErrInternal(w)
-		return
-	}
-
-	if job.Type == selfbackup.JobType && !seesServerBackupJobs(r) {
-		ErrNotFound(w)
 		return
 	}
 
@@ -339,17 +338,8 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !seesServerBackupJobs(r) {
-		job, err := h.repo.GetByID(r.Context(), id)
-		if errors.Is(err, repositories.ErrNotFound) || (err == nil && job.Type == selfbackup.JobType) {
-			ErrNotFound(w)
-			return
-		}
-		if err != nil {
-			h.logger.Error("failed to get job", zap.String("id", id.String()), zap.Error(err))
-			ErrInternal(w)
-			return
-		}
+	if h.hidesServerBackupJob(w, r, id) {
+		return
 	}
 
 	logs, err := h.repo.GetLogs(r.Context(), id)
@@ -370,6 +360,27 @@ func (h *JobHandler) GetLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	Ok(w, items)
+}
+
+// hidesServerBackupJob answers 404 to a caller who may not see server backup
+// jobs when job id is one, or does not exist, and reports whether it answered.
+// It reads the job alone, so neither details nor logs of a hidden job are
+// loaded.
+func (h *JobHandler) hidesServerBackupJob(w http.ResponseWriter, r *http.Request, id uuid.UUID) bool {
+	if seesServerBackupJobs(r) {
+		return false
+	}
+	job, err := h.repo.GetByID(r.Context(), id)
+	if errors.Is(err, repositories.ErrNotFound) || (err == nil && job.Type == selfbackup.JobType) {
+		ErrNotFound(w)
+		return true
+	}
+	if err != nil {
+		h.logger.Error("failed to get job", zap.String("id", id.String()), zap.Error(err))
+		ErrInternal(w)
+		return true
+	}
+	return false
 }
 
 // ListByPolicy handles GET /api/v1/policies/{id}/jobs.
