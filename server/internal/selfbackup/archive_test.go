@@ -412,6 +412,71 @@ func TestSplitPostgresPassword(t *testing.T) {
 	}
 }
 
+func TestSplitSSLPassword(t *testing.T) {
+	tests := []struct {
+		name, conn, wantConn, wantSSL string
+	}{
+		{"url", "postgres://arkeep@db/arkeep?sslmode=verify-full&sslpassword=k3y", "postgres://arkeep@db/arkeep?sslmode=verify-full", "k3y"},
+		{"url without", "postgres://arkeep@db/arkeep?sslmode=disable", "postgres://arkeep@db/arkeep?sslmode=disable", ""},
+		{"key value", "host=db sslpassword=k3y sslmode=verify-full", "host=db sslmode=verify-full", "k3y"},
+		{"key value quoted", `host=db sslpassword='k3 y\'s' dbname=arkeep`, "host=db dbname=arkeep", "k3 y's"},
+		{"key value without", "host=db dbname=arkeep", "host=db dbname=arkeep", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn, ssl, err := splitSSLPassword(tt.conn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if conn != tt.wantConn || ssl != tt.wantSSL {
+				t.Errorf("got (%q, %q), want (%q, %q)", conn, ssl, tt.wantConn, tt.wantSSL)
+			}
+		})
+	}
+	if got := withService("host=db"); got != "host=db service="+pgService {
+		t.Errorf("withService(kv) = %q", got)
+	}
+	if got := withService("postgres://db/arkeep"); got != "postgres://db/arkeep?service="+pgService {
+		t.Errorf("withService(url) = %q", got)
+	}
+}
+
+// TestDumpPostgres_SSLPasswordNotOnArgv runs dumpPostgres against a fake
+// pg_dump that records its arguments and the service file it was given.
+func TestDumpPostgres_SSLPasswordNotOnArgv(t *testing.T) {
+	bin := t.TempDir()
+	rec := filepath.Join(t.TempDir(), "rec")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + rec + "\ncat \"$PGSERVICEFILE\" >> " + rec + "\nstat -c %a \"$PGSERVICEFILE\" >> " + rec + "\nfor a; do case $a in --file=*) : > \"${a#--file=}\";; esac; done\n"
+	if err := os.WriteFile(filepath.Join(bin, "pg_dump"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out := filepath.Join(t.TempDir(), "d.pgdump")
+	if err := dumpPostgres(context.Background(), "host=db user=arkeep password=pw-not-real sslpassword=ssl-not-real dbname=arkeep", out); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(got), "\n")
+	var argv string
+	for _, l := range lines {
+		if strings.HasPrefix(l, "--") {
+			argv += l + " "
+		}
+	}
+	if strings.Contains(argv, "not-real") || !strings.Contains(argv, "service="+pgService) {
+		t.Errorf("pg_dump argv = %q", argv)
+	}
+	if !strings.Contains(string(got), "sslpassword=ssl-not-real") || !strings.Contains(string(got), "\n600\n") {
+		t.Errorf("service file = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(out), "pg_service.conf")); !os.IsNotExist(err) {
+		t.Errorf("the service file was left behind: %v", err)
+	}
+}
+
 func TestSupported(t *testing.T) {
 	if err := Supported(DriverSQLite); err != nil {
 		t.Errorf("sqlite: %v", err)
