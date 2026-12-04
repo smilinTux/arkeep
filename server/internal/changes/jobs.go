@@ -82,7 +82,7 @@ func (r *jobRepository) isServerBackup(id uuid.UUID) bool {
 	if ok {
 		return known
 	}
-	job, err := r.JobRepository.GetByID(context.Background(), id)
+	job, err := r.GetByID(context.Background(), id)
 	if err != nil {
 		return true
 	}
