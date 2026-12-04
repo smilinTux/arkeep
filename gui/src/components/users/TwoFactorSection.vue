@@ -163,14 +163,23 @@ const passwordFormSchema = toTypedSchema(z.object({
     password: z.string().min(1, { error: () => t('twoFactor.validation.passwordRequired') }),
 }))
 
+// disableFormSchema adds the second factor itself: a current authenticator
+// code or an unused recovery code, which the server checks too.
+const disableFormSchema = toTypedSchema(z.object({
+    password: z.string().min(1, { error: () => t('twoFactor.validation.passwordRequired') }),
+    code: z.string().trim().min(1, { error: () => t('twoFactor.validation.codeRequired') }),
+}))
+
 const disableDialogOpen = ref(false)
 const disableError = ref<string | null>(null)
 const showDisablePassword = ref(false)
 
-const disableForm = useForm({ validationSchema: passwordFormSchema, initialValues: { password: '' } })
+const disableForm = useForm({ validationSchema: disableFormSchema, initialValues: { password: '', code: '' } })
 const { isSubmitting: disableLoading } = disableForm
 const { value: disablePassword, errorMessage: disablePasswordError } =
     useField<string>('password', undefined, { form: disableForm })
+const { value: disableCode, errorMessage: disableCodeError } =
+    useField<string>('code', undefined, { form: disableForm })
 
 function openDisableDialog(): void {
     disableForm.resetForm()
@@ -183,7 +192,7 @@ const confirmDisable = disableForm.handleSubmit(async (values) => {
     try {
         await api('/api/v1/auth/2fa/disable', {
             method: 'POST',
-            body: { password: values.password },
+            body: { password: values.password, code: values.code.trim() },
         })
         if (auth.user) auth.user.two_factor_enabled = false
         disableDialogOpen.value = false
@@ -394,6 +403,13 @@ const confirmRegenerate = regenerateForm.handleSubmit(async (values) => {
                         </button>
                     </div>
                     <FieldError v-if="disablePasswordError">{{ disablePasswordError }}</FieldError>
+                </Field>
+                <Field>
+                    <FieldLabel for="disable-code">{{ t('twoFactor.disableCode') }}</FieldLabel>
+                    <Input id="disable-code" v-model="disableCode" autocomplete="one-time-code" spellcheck="false"
+                        :class="disableCodeError ? 'border-destructive focus-visible:ring-destructive/30' : ''"
+                        @keydown.enter.prevent="confirmDisable()" />
+                    <FieldError v-if="disableCodeError">{{ disableCodeError }}</FieldError>
                 </Field>
             </FieldGroup>
             <DialogFooter>

@@ -107,9 +107,24 @@ describe('TwoFactorSection', () => {
       const wrapper = await openSection(true)
       await click(wrapper, openLabel)
       await wrapper.find(`#${inputId}`).setValue('my-password')
+      if (openLabel === 'Disable') await wrapper.find('#disable-code').setValue(' 123456 ')
       await confirm(wrapper)
 
-      expect(api).toHaveBeenCalledWith(url, { method: 'POST', body: { password: 'my-password' } })
+      const body = openLabel === 'Disable' ? { password: 'my-password', code: '123456' } : { password: 'my-password' }
+      expect(api).toHaveBeenCalledWith(url, { method: 'POST', body })
+    })
+  })
+
+  describe('Disable dialog', () => {
+    it('requires a code from the authenticator or a recovery code', async () => {
+      const wrapper = await openSection(true)
+      await click(wrapper, 'Disable')
+      await wrapper.find('#disable-password').setValue('my-password')
+      await wrapper.findAll('button').filter((b) => b.text() === 'Disable').at(-1)!.trigger('click')
+      await settle()
+
+      expect(wrapper.text()).toContain('Enter a code from your authenticator app or a recovery code')
+      expect(called('/api/v1/auth/2fa/disable')).toBe(false)
     })
   })
 })
