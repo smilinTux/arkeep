@@ -505,14 +505,18 @@ func TestFetchServerBackup_OneStreamAndCancel(t *testing.T) {
 // TestFetchServerBackup_Deadline: a stream still open at the deadline is cut,
 // and the temporary copy removed.
 func TestFetchServerBackup_Deadline(t *testing.T) {
-	env := newSelfBackupEnv(t, selfBackupOpts{bulk: 8 << 20, streamTimeout: 500 * time.Millisecond})
+	// The deadline covers making the archive too: under a loaded -race run,
+	// half a second was sometimes spent before the first chunk. stall waits
+	// for that chunk, then the stream sits idle until the deadline.
+	const deadline = 2 * time.Second
+	env := newSelfBackupEnv(t, selfBackupOpts{bulk: 8 << 20, streamTimeout: deadline})
 	a, _ := env.connectAgent(t, true)
 	j := env.liveJob(t, a.agentID)
 	if _, err := env.svc.EnsureKey(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	drain := stall(t, a, j.ID.String())
-	time.Sleep(time.Second)
+	time.Sleep(deadline + time.Second)
 	if err := drain(); status.Code(err) != codes.Aborted || !strings.Contains(err.Error(), "too long") {
 		t.Fatalf("stream past its deadline ended with %v, want Aborted (too long)", err)
 	}
