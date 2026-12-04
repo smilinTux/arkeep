@@ -15,6 +15,7 @@ import (
 	grpccerts "github.com/arkeep-io/arkeep/server/internal/grpc"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
+	"github.com/arkeep-io/arkeep/server/internal/recoverykit"
 	"github.com/arkeep-io/arkeep/server/internal/repairs"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
@@ -39,7 +40,10 @@ type RouterConfig struct {
 	SelfBackup SelfBackupService
 	// SecretKey is ARKEEP_SECRET_KEY. Only the recovery kit reads it: the kit
 	// is what restores a server whose key was lost with it.
-	SecretKey    string
+	SecretKey string
+	// DBDriver is the database driver ("sqlite" or "postgres"); the recovery
+	// kit says how to restore that kind of dump.
+	DBDriver     string
 	AgentManager *agentmanager.Manager
 	Logger       *zap.Logger
 	Hub          *websocket.Hub
@@ -173,6 +177,13 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	userHandler := NewUserHandler(cfg.Users, cfg.RefreshTokens, cfg.APITokens, cfg.PasswordChanges, cfg.Audit, cfg.Logger)
 	notificationHandler := NewNotificationHandler(cfg.Notifications, cfg.Logger)
 	selfBackupHandler := NewSelfBackupHandler(cfg.SelfBackup, cfg.Settings, cfg.Destinations, cfg.Audit, cfg.Logger)
+	recoveryKitHandler := NewRecoveryKitHandler(recoverykit.Source{
+		Destinations: cfg.Destinations,
+		Settings:     cfg.Settings,
+		SecretKey:    cfg.SecretKey,
+		Version:      cfg.ServerVersion,
+		Driver:       cfg.DBDriver,
+	}, cfg.Users, cfg.Audit, cfg.Logger)
 	settingsHandler := NewSettingsHandler(cfg.OIDCProviders, cfg.Settings, cfg.Audit, cfg.LogRetention, cfg.JobReport, cfg.Logger)
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
@@ -400,6 +411,10 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				r.Get("/settings/self-backup", selfBackupHandler.Get)
 				r.Put("/settings/self-backup", selfBackupHandler.Update)
 				r.Post("/settings/self-backup/run", selfBackupHandler.Run)
+				// Break-glass recovery kit: never reachable with an API token.
+				r.With(RequireInteractiveSession).Get("/settings/recovery-kit", recoveryKitHandler.Status)
+				r.With(RequireInteractiveSession, RateLimit(NewRateLimiter(5, time.Minute))).
+					Post("/settings/recovery-kit", recoveryKitHandler.Export)
 
 				// Notification delivery queue visibility
 				r.Get("/notifications/queue", notificationHandler.ListDeliveryQueue)

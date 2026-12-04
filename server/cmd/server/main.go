@@ -551,6 +551,7 @@ func run(ctx context.Context, cfg *config) error {
 		CheckScheduler:     checkSched,
 		SelfBackup:         selfBackupSvc,
 		SecretKey:          cfg.secretKey,
+		DBDriver:           cfg.dbDriver,
 		AgentManager:       agentMgr,
 		Logger:             logger,
 		Hub:                wsHub,

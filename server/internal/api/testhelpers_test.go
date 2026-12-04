@@ -244,6 +244,7 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 		Secure:                false,
 		AutoCerts:             nil,
 		ServerVersion:         "0.0.0-test",
+		SecretKey:             "test-server-key-not-real",
 		DB:                    deps.sqlDB,
 	}
 

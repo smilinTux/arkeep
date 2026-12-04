@@ -44,6 +44,8 @@ func TestRouter_UserRoleIsReadOnly(t *testing.T) {
 		{http.MethodGet, "/api/v1/settings/self-backup"},
 		{http.MethodPut, "/api/v1/settings/self-backup"},
 		{http.MethodPost, "/api/v1/settings/self-backup/run"},
+		{http.MethodGet, "/api/v1/settings/recovery-kit"},
+		{http.MethodPost, "/api/v1/settings/recovery-kit"},
 		{http.MethodDelete, "/api/v1/api-tokens/" + id},
 	}
 
