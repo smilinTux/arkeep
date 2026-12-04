@@ -3,8 +3,10 @@ package repositories
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
 )
@@ -38,6 +40,36 @@ func (r *gormSettingsRepository) Set(ctx context.Context, key string, value db.E
 	s := db.Setting{Key: key, Value: value}
 	return r.database.WithContext(ctx).
 		Save(&s).Error
+}
+
+// GetStored returns the value of key as stored, still encrypted, or nil when
+// key does not exist. It is the token SwapIfUnchanged compares against.
+func (r *gormSettingsRepository) GetStored(ctx context.Context, key string) (*string, error) {
+	var stored []string
+	if err := r.database.WithContext(ctx).Model(&db.Setting{}).Where("key = ?", key).Limit(1).Pluck("value", &stored).Error; err != nil {
+		return nil, err
+	}
+	if len(stored) == 0 {
+		return nil, nil
+	}
+	return &stored[0], nil
+}
+
+// SwapIfUnchanged writes value to key only if the stored value is still old,
+// as GetStored returned it, or, with old nil, only if key does not exist yet.
+// It reports whether it wrote. Of two writers that read the same value, in
+// this process or another sharing the database, one wins. A value is
+// encrypted with a fresh nonce on every write, so an unchanged stored value
+// means no write in between.
+func (r *gormSettingsRepository) SwapIfUnchanged(ctx context.Context, key string, old *string, value db.EncryptedString) (bool, error) {
+	if old == nil {
+		res := r.database.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&db.Setting{Key: key, Value: value})
+		return res.RowsAffected == 1, res.Error
+	}
+	res := r.database.WithContext(ctx).Model(&db.Setting{}).
+		Where("key = ? AND value = ?", key, *old).
+		Updates(map[string]any{"value": value, "updated_at": time.Now().UTC()})
+	return res.RowsAffected == 1, res.Error
 }
 
 // GetMany retrieves all settings whose key starts with prefix.
