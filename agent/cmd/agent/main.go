@@ -10,6 +10,9 @@
 //  6. Build connection manager (gRPC client)
 //  7. Start executor worker and connection loop
 //  8. Block until SIGINT/SIGTERM, then graceful shutdown
+//
+// On Windows the agent also runs as a service (service_windows.go): the service
+// manager's stop and shutdown requests cancel the same context as SIGTERM.
 package main
 
 import (
@@ -27,11 +30,14 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/arkeep-io/arkeep/agent/internal/connection"
 	"github.com/arkeep-io/arkeep/agent/internal/docker"
+	"github.com/arkeep-io/arkeep/agent/internal/envfile"
 	"github.com/arkeep-io/arkeep/agent/internal/executor"
 	"github.com/arkeep-io/arkeep/agent/internal/hooks"
+	"github.com/arkeep-io/arkeep/agent/internal/logfile"
 	"github.com/arkeep-io/arkeep/agent/internal/restic"
 )
 
@@ -48,6 +54,7 @@ type config struct {
 	stateDir       string
 	dockerSocket   string
 	logLevel       string
+	logFile        string
 	grpcTLSCA      string
 	grpcInsecure   bool
 	dockerHostRoot string
@@ -57,10 +64,62 @@ type config struct {
 }
 
 func main() {
-	if err := newRootCmd().Execute(); err != nil {
+	// Started by the Windows service manager, the process runs as a service
+	// and never reaches the command line below.
+	if ran, err := runAsServiceIfNeeded(); ran {
+		if err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if err := execute(context.Background(), os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// execute runs the agent's command line with args. The configuration file is
+// loaded first, because the flags take their defaults from the environment
+// while they are defined. A broken file stops only the agent itself: the
+// service and version commands must still work to repair it.
+func execute(ctx context.Context, args []string) error {
+	envErr := loadEnvFile(args)
+	root := newRootCmd()
+	root.PreRunE = func(*cobra.Command, []string) error { return envErr }
+	root.SetArgs(args)
+	return root.ExecuteContext(ctx)
+}
+
+// envFilePath returns the configuration file to read and whether it was
+// asked for: ARKEEP_ENV_FILE names one explicitly, which must exist. Without
+// it, the platform's default location is used when there is one and the file
+// is there (see defaultEnvFile).
+func envFilePath() (path string, explicit bool) {
+	if p := os.Getenv("ARKEEP_ENV_FILE"); p != "" {
+		return p, true
+	}
+	return defaultEnvFile(), false
+}
+
+// loadEnvFile reads the configuration file into the process environment,
+// where it ranks below variables that are already set and below flags (see
+// envfile.Apply). The commands that manage the service or only print
+// information do not read it.
+func loadEnvFile(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "service", "version", "help", "completion":
+			return nil
+		}
+	}
+	path, explicit := envFilePath()
+	if path == "" {
+		return nil
+	}
+	if _, err := envfile.Apply(path, explicit); err != nil {
+		return fmt.Errorf("read configuration file: %w", err)
+	}
+	return nil
 }
 
 func newRootCmd() *cobra.Command {
@@ -82,12 +141,14 @@ receives backup jobs, and executes them using the embedded restic binary.`,
 	}
 
 	root.AddCommand(newVersionCmd())
+	addServiceCommand(root)
 
 	root.PersistentFlags().StringVar(&cfg.serverAddr, "server-addr", envOrDefault("ARKEEP_SERVER_ADDR", "localhost:9090"), "Arkeep server gRPC address (host:port)")
 	root.PersistentFlags().StringVar(&cfg.sharedSecret, "agent-secret", "", "Shared secret for gRPC authentication, the same as the server's (or ARKEEP_AGENT_SECRET)")
 	root.PersistentFlags().StringVar(&cfg.stateDir, "state-dir", envOrDefault("ARKEEP_STATE_DIR", defaultStateDir()), "Directory for agent state (agent-state.json, extracted binaries)")
 	root.PersistentFlags().StringVar(&cfg.dockerSocket, "docker-socket", envOrDefault("ARKEEP_DOCKER_SOCKET", ""), "Docker socket path (empty = platform default)")
 	root.PersistentFlags().StringVar(&cfg.logLevel, "log-level", envOrDefault("ARKEEP_LOG_LEVEL", "info"), "Log level (debug, info, warn, error)")
+	root.PersistentFlags().StringVar(&cfg.logFile, "log-file", envOrDefault("ARKEEP_LOG_FILE", defaultLogFile()), "Write the log to this file, rotated by size, instead of standard error (a Windows service logs to %ProgramData%\\Arkeep\\logs by default)")
 	root.PersistentFlags().StringVar(&cfg.grpcTLSCA, "grpc-tls-ca", envOrDefault("ARKEEP_GRPC_TLS_CA", ""), "Path to CA certificate for gRPC TLS (for self-signed server certs; leave empty for system pool)")
 	root.PersistentFlags().BoolVar(&cfg.grpcInsecure, "grpc-insecure", envOrDefault("ARKEEP_GRPC_INSECURE", "false") == "true", "Disable TLS for gRPC transport (development only — never use in production)")
 	root.PersistentFlags().StringVar(&cfg.serverHTTPAddr, "server-http-addr", envOrDefault("ARKEEP_SERVER_HTTP_ADDR", ""), "Base URL of the server HTTP API for enrollment (default: derived from --server-addr with port 8080)")
@@ -120,10 +181,11 @@ func newVersionCmd() *cobra.Command {
 }
 
 func run(ctx context.Context, cfg *config) error {
-	logger, err := buildLogger(cfg.logLevel)
+	logger, closeLog, err := buildLogger(cfg.logLevel, cfg.logFile)
 	if err != nil {
 		return fmt.Errorf("failed to build logger: %w", err)
 	}
+	defer closeLog()
 	defer logger.Sync() //nolint:errcheck
 
 	if cfg.sharedSecret == "" {
@@ -294,17 +356,26 @@ func run(ctx context.Context, cfg *config) error {
 	return nil
 }
 
-// defaultStateDir returns the platform-appropriate default state directory.
-// On Linux/macOS: ~/.arkeep
-// On Windows:     %APPDATA%\arkeep
+// defaultStateDir returns the platform-appropriate default state directory:
+// ~/.arkeep, or %ProgramData%\Arkeep\state for a Windows service, which has
+// no home directory of its own worth keeping the agent's identity in.
 func defaultStateDir() string {
+	if dir := serviceStateDir(); dir != "" {
+		return dir
+	}
 	if dir, err := os.UserHomeDir(); err == nil {
 		return dir + "/.arkeep"
 	}
 	return ".arkeep"
 }
 
-func buildLogger(level string) (*zap.Logger, error) {
+// buildLogger returns the agent's logger and a function that closes its
+// output. With logFile it writes JSON lines to that file, rotated by size;
+// without it the log goes to standard error.
+func buildLogger(level, logFile string) (*zap.Logger, func(), error) {
+	if logFile != "" {
+		return buildFileLogger(level, logFile)
+	}
 	var cfg zap.Config
 
 	switch level {
@@ -314,20 +385,36 @@ func buildLogger(level string) (*zap.Logger, error) {
 		cfg = zap.NewProductionConfig()
 	}
 
+	cfg.Level = zap.NewAtomicLevelAt(levelFor(level))
+
+	logger, err := cfg.Build()
+	return logger, func() {}, err
+}
+
+// levelFor maps a --log-level value to a zap level; anything unknown is info.
+func levelFor(level string) zapcore.Level {
 	switch level {
 	case "debug":
-		cfg.Level = zap.NewAtomicLevelAt(zap.DebugLevel)
-	case "info":
-		cfg.Level = zap.NewAtomicLevelAt(zap.InfoLevel)
+		return zap.DebugLevel
 	case "warn":
-		cfg.Level = zap.NewAtomicLevelAt(zap.WarnLevel)
+		return zap.WarnLevel
 	case "error":
-		cfg.Level = zap.NewAtomicLevelAt(zap.ErrorLevel)
+		return zap.ErrorLevel
 	default:
-		cfg.Level = zap.NewAtomicLevelAt(zap.InfoLevel)
+		return zap.InfoLevel
 	}
+}
 
-	return cfg.Build()
+func buildFileLogger(level, logFile string) (*zap.Logger, func(), error) {
+	w, err := logfile.Open(logFile, logfile.DefaultMaxSize, logfile.DefaultMaxBackups)
+	if err != nil {
+		return nil, nil, err
+	}
+	enc := zap.NewProductionEncoderConfig()
+	enc.EncodeTime = zapcore.ISO8601TimeEncoder
+	lvl := zap.NewAtomicLevelAt(levelFor(level))
+	core := zapcore.NewCore(zapcore.NewJSONEncoder(enc), w, lvl)
+	return zap.New(core, zap.AddCaller(), zap.AddStacktrace(zap.ErrorLevel)), func() { _ = w.Close() }, nil
 }
 
 func envOrDefault(key, defaultVal string) string {
