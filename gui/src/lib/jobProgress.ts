@@ -169,6 +169,44 @@ export function finishingUpload(p: Pick<JobProgress, 'percent_done' | 'bytes_don
 }
 
 /**
+ * The upload of a backup with an upload limit while restic still reads, as
+ * the agent estimates it: bytes sent of the bytes read so far to upload, the
+ * rate (the limit) and the time the backlog needs. With a limit restic reads
+ * about as fast as it uploads, so this is mostly the few packs it reads
+ * ahead. null outside the reading stage and without an estimate (no limit,
+ * older agent).
+ */
+export function readingUpload(p: Pick<JobProgress, 'percent_done' | 'bytes_done' | 'total_bytes' | 'total_files' | 'upload_estimate'>):
+    { done: number; total: number; rate: number; backlogSeconds: number } | null {
+    const est = p.upload_estimate
+    if (!est || backupStage(p) !== 'reading') return null
+    if (!(est.total_bytes > 0) || !(est.limit_bytes_per_second > 0)) return null
+    return {
+        done: Math.min(Math.max(est.bytes_done, 0), est.total_bytes),
+        total: est.total_bytes,
+        rate: est.limit_bytes_per_second,
+        backlogSeconds: Math.max(est.seconds_remaining, 0),
+    }
+}
+
+/**
+ * Seconds left of a backup that reads with an upload limit: restic's time
+ * left of the reading, plus the backlog it will still have to upload once
+ * everything is read (see readingUpload). null when restic has no time left
+ * yet, and for a command backup: restic knows no total for a command's
+ * output, so its time left means nothing.
+ */
+export function readingSecondsLeft(
+    p: Pick<JobProgress, 'percent_done' | 'bytes_done' | 'total_bytes' | 'total_files' | 'seconds_remaining' | 'upload_estimate'>,
+    rate: number | null = null,
+): number | null {
+    const upload = readingUpload(p)
+    if (!upload || !(p.total_bytes > 0)) return null
+    const left = secondsLeft(p, rate)
+    return left === null ? null : left + upload.backlogSeconds
+}
+
+/**
  * A percentage as the whole number shown: rounded down, so 100% only shows
  * once done, after a tolerance for floating point (0.58 * 100 is 57.99...).
  */

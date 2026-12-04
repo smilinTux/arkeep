@@ -96,6 +96,91 @@ func TestWithUploadEstimate_DataArrivesLate(t *testing.T) {
 	}
 }
 
+// readStatus is a status event of a backup still reading: restic has read
+// read bytes by elapsed seconds.
+func readStatus(elapsed, read uint64) ProgressEvent {
+	return ProgressEvent{MessageType: "status", PercentDone: 0.5, SecondsElapsed: elapsed, BytesDone: read}
+}
+
+// TestWithUploadEstimate_LargeFileReadAtTheLimit follows a large new file
+// the way restic 0.20 backs it up with an upload limit: its pack uploader
+// holds the reading back to about the limit, and the file reports what it
+// added only once it is read (seen with 320 MiB at 8 MiB/s: 45 s of reading,
+// then 4 s more). The bytes read while it is unfinished count as bytes to
+// upload, so the estimate does not jump to the whole file left at the end.
+func TestWithUploadEstimate_LargeFileReadAtTheLimit(t *testing.T) {
+	var last UploadEstimate
+	fn := withUploadEstimate(1024, func(ev ProgressEvent) error { // 1 MiB/s
+		if ev.UploadEstimate != nil {
+			last = *ev.UploadEstimate
+		}
+		return nil
+	})
+	const mib = 1024 * 1024
+	for s := uint64(1); s <= 30; s++ {
+		_ = fn(readStatus(s, (s+2)*mib)) // reading runs 2 MiB ahead of the upload
+		if last.TotalBytes != (s+2)*mib || last.BytesDone != s*mib || last.SecondsRemaining != 2 {
+			t.Fatalf("at %d s: estimate = %+v, want %d MiB read, %d MiB sent, 2 s left", s, last, s+2, s)
+		}
+	}
+	_ = fn(verboseLine("new", 32*mib, 0))
+	_ = fn(status(31))
+	if last.TotalBytes != 32*mib || last.BytesDone != 31*mib || last.SecondsRemaining != 1 {
+		t.Errorf("once the file is read: estimate = %+v, want 31 of 32 MiB sent and 1 s left", last)
+	}
+}
+
+// TestWithUploadEstimate_Stdin follows a command backup: restic reads one
+// file from the command's output for the whole run, with no total, and
+// reports what it added at the very end.
+func TestWithUploadEstimate_Stdin(t *testing.T) {
+	var last UploadEstimate
+	fn := withUploadEstimate(1024, func(ev ProgressEvent) error {
+		if ev.UploadEstimate != nil {
+			last = *ev.UploadEstimate
+		}
+		return nil
+	})
+	const mib = 1024 * 1024
+	_ = fn(ProgressEvent{MessageType: "verbose_status", Raw: `{"message_type":"verbose_status","action":"scan_finished","data_size":0}`})
+	_ = fn(ProgressEvent{MessageType: "status", SecondsElapsed: 4, BytesDone: 10 * mib})
+	if last.TotalBytes != 10*mib || last.BytesDone != 4*mib || last.SecondsRemaining != 6 {
+		t.Errorf("while reading: estimate = %+v, want 4 of 10 MiB sent and 6 s left", last)
+	}
+	// The file is read: what it added takes the place of what was read.
+	_ = fn(verboseLine("new", 10*mib, 0))
+	_ = fn(ProgressEvent{MessageType: "status", SecondsElapsed: 5, BytesDone: 10 * mib})
+	if last.TotalBytes != 10*mib || last.BytesDone != 5*mib || last.SecondsRemaining != 5 {
+		t.Errorf("once read: estimate = %+v, want 5 of 10 MiB sent and 5 s left", last)
+	}
+}
+
+// TestWithUploadEstimate_Deduplicated checks that a file read in full but
+// mostly deduplicated shrinks the bytes to upload to what it really added.
+func TestWithUploadEstimate_Deduplicated(t *testing.T) {
+	var last UploadEstimate
+	fn := withUploadEstimate(1024, func(ev ProgressEvent) error {
+		if ev.UploadEstimate != nil {
+			last = *ev.UploadEstimate
+		}
+		return nil
+	})
+	const mib = 1024 * 1024
+	_ = fn(readStatus(1, 8*mib))
+	if last.TotalBytes != 8*mib {
+		t.Fatalf("while reading: estimate = %+v, want 8 MiB to upload", last)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"message_type": "verbose_status", "action": "modified", "item": "/srv/vm.img",
+		"data_size": 8 * mib, "data_size_in_repo": 512 * 1024, "metadata_size": 0, "metadata_size_in_repo": 0,
+	})
+	_ = fn(ProgressEvent{MessageType: "verbose_status", Raw: string(raw)})
+	_ = fn(readStatus(2, 8*mib))
+	if last.TotalBytes != 512*1024 || last.BytesDone != 512*1024 || last.SecondsRemaining != 0 {
+		t.Errorf("once read: estimate = %+v, want the 512 KiB it added, sent", last)
+	}
+}
+
 // TestWithUploadEstimate_NoLimit checks that a backup without an upload
 // limit is reported exactly as restic reports it.
 func TestWithUploadEstimate_NoLimit(t *testing.T) {

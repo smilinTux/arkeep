@@ -5,6 +5,8 @@ import {
     currentDestinationId,
     finishingUpload,
     progressFromEvent,
+    readingSecondsLeft,
+    readingUpload,
     secondsLeft,
     backupStage,
     runningPercent,
@@ -157,5 +159,30 @@ describe('splitPath', () => {
         ['/srv/photos/', '', '/srv/photos/'],
     ])('%s', (path, dir, name) => {
         expect(splitPath(path)).toEqual({ dir, name })
+    })
+})
+
+describe('readingUpload and readingSecondsLeft', () => {
+    const est = (bytes_done: number, total_bytes = 4096, seconds_remaining = 3) =>
+        ({ limit_bytes_per_second: 1024, total_bytes, bytes_done, seconds_remaining })
+    const reading = { percent_done: 0.5, bytes_done: 2000, total_bytes: 4000, total_files: 2, seconds_remaining: 10 }
+
+    it('gives the estimate while restic reads, and adds its backlog to the time left', () => {
+        expect(readingUpload({ ...reading, upload_estimate: est(1024) })).toEqual({ done: 1024, total: 4096, rate: 1024, backlogSeconds: 3 })
+        expect(readingSecondsLeft({ ...reading, upload_estimate: est(1024) })).toBe(13)
+    })
+
+    it('says nothing once everything is read, or without an estimate', () => {
+        expect(readingUpload({ ...reading, percent_done: 1, bytes_done: 4000, upload_estimate: est(1024) })).toBeNull()
+        expect(readingUpload(reading)).toBeNull()
+        expect(readingUpload({ ...reading, upload_estimate: est(0, 0, 0) })).toBeNull()
+        expect(readingSecondsLeft(reading)).toBeNull()
+    })
+
+    it('gives no time left for a command backup, whose output has no total', () => {
+        // restic reports a meaningless seconds_remaining without a total.
+        const command = { percent_done: 0, bytes_done: 2000, total_bytes: 0, total_files: 1, seconds_remaining: 359255742281 }
+        expect(readingUpload({ ...command, upload_estimate: est(1024, 2000, 1) })).toEqual({ done: 1024, total: 2000, rate: 1024, backlogSeconds: 1 })
+        expect(readingSecondsLeft({ ...command, upload_estimate: est(1024, 2000, 1) })).toBeNull()
     })
 })

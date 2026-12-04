@@ -18,11 +18,21 @@ import (
 // deduplication and compression). The estimate assumes the upload runs at the
 // limit whenever there is data waiting: every figure is an estimate, and the
 // real upload can be slower than the limit.
+//
+// A file only reports what it added once restic has read all of it, and with
+// an upload limit restic reads no faster than it uploads: its pack uploader
+// holds the reading back once a few packs wait. So the bytes restic has read
+// of the files it has not finished (bytes_done less the size of the finished
+// ones) count as bytes to upload until the file reports what it really
+// added. Without that, a large file or a command's output (one file read for
+// the whole backup) added nothing to upload while it was read, and then all
+// of it at once, as if none of it had been sent.
 type UploadEstimate struct {
 	// LimitBytesPerSecond is the upload limit the backup runs with.
 	LimitBytesPerSecond uint64 `json:"limit_bytes_per_second"`
 	// TotalBytes is what the files read so far added to the repository:
-	// the bytes to upload, as far as restic has read.
+	// the bytes to upload, as far as restic has read, counting the bytes read
+	// of files it has not finished as new.
 	TotalBytes uint64 `json:"total_bytes"`
 	// BytesDone is the estimated part of TotalBytes uploaded so far. Once it
 	// reaches TotalBytes the estimate has nothing left to say: restic may
@@ -37,20 +47,22 @@ type UploadEstimate struct {
 // --verbose --json) the estimate needs.
 type verboseStatus struct {
 	Action             string `json:"action"`
+	DataSize           uint64 `json:"data_size"`
 	DataSizeInRepo     uint64 `json:"data_size_in_repo"`
 	MetadataSizeInRepo uint64 `json:"metadata_size_in_repo"`
 }
 
 // uploadEstimator follows the events of one restic backup run and estimates
 // its upload. It models the upload as a queue drained at the limit: the bytes
-// added to the repository enter it as restic reports them, and each second of
-// restic's own clock (seconds_elapsed) moves up to the limit out of it. A
-// file's bytes enter only once restic has read the whole file, so while a
-// large file is being read the estimate lags behind the real upload: it errs
-// towards more time left, never towards a finished upload.
+// added to the repository enter it as restic reports them, the bytes read of
+// unfinished files enter it as restic reads them, and each second of restic's
+// own clock (seconds_elapsed) moves up to the limit out of it. When an
+// unfinished file turns out to add less than was read (it was partly
+// deduplicated or compressed), the queue shrinks to what it really added.
 type uploadEstimator struct {
 	limit    uint64 // bytes per second
-	added    uint64
+	added    uint64 // what the finished items added to the repository
+	finished uint64 // the size of the finished items, as read
 	uploaded float64
 	elapsed  uint64
 }
@@ -70,7 +82,7 @@ func withUploadEstimate(limitKiB int, next ProgressFunc) ProgressFunc {
 			e.observe(ev.Raw)
 			return nil
 		case "status":
-			ev.UploadEstimate = e.estimate(ev.SecondsElapsed)
+			ev.UploadEstimate = e.estimate(ev.SecondsElapsed, ev.BytesDone)
 		}
 		if next != nil {
 			return next(ev)
@@ -86,24 +98,32 @@ func (e *uploadEstimator) observe(raw string) {
 		return
 	}
 	e.added += v.DataSizeInRepo + v.MetadataSizeInRepo
+	e.finished += v.DataSize
 }
 
-// estimate advances the queue to restic's clock at elapsed seconds and
-// returns the estimate.
-func (e *uploadEstimator) estimate(elapsed uint64) *UploadEstimate {
+// estimate advances the queue to restic's clock at elapsed seconds, with
+// read bytes read so far (status bytes_done), and returns the estimate.
+func (e *uploadEstimator) estimate(elapsed, read uint64) *UploadEstimate {
 	if elapsed > e.elapsed {
 		e.uploaded += float64(e.limit) * float64(elapsed-e.elapsed)
 		e.elapsed = elapsed
 	}
+	// What the unfinished files have had read so far. The two counts come
+	// from different events, so a file can be counted as finished a moment
+	// before its last bytes are counted as read.
+	total := e.added
+	if read > e.finished {
+		total += read - e.finished
+	}
 	// The queue cannot send what has not been read yet.
-	if added := float64(e.added); e.uploaded > added {
-		e.uploaded = added
+	if t := float64(total); e.uploaded > t {
+		e.uploaded = t
 	}
 	done := uint64(e.uploaded)
-	left := e.added - done
+	left := total - done
 	return &UploadEstimate{
 		LimitBytesPerSecond: e.limit,
-		TotalBytes:          e.added,
+		TotalBytes:          total,
 		BytesDone:           done,
 		SecondsRemaining:    uint64(math.Ceil(float64(left) / float64(e.limit))),
 	}

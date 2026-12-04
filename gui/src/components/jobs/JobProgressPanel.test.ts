@@ -108,6 +108,35 @@ describe('JobProgressPanel', () => {
         expect(bar.attributes('aria-label')).toBe('USB: finishing, no share known')
     })
 
+    it('shows the upload estimate while a throttled backup still reads', async () => {
+        // Half of 64 MiB read, 10 s left of the reading; the agent estimates
+        // 24 of 32 MiB sent at the 1 MiB/s limit, 8 s of backlog.
+        const w = await render({
+            job: job({ destinations: [dest('usb', 'USB', 'pending')] }),
+            progress: progress({
+                percent_done: 0.5, bytes_done: 33_554_432, total_bytes: 67_108_864, files_done: 1, total_files: 2, seconds_remaining: 10,
+                upload_estimate: { limit_bytes_per_second: 1_048_576, total_bytes: 33_554_432, bytes_done: 25_165_824, seconds_remaining: 8 },
+            }),
+            rate: 1_048_576,
+        })
+        const current = w.get('li[data-state="current"]')
+        expect(current.text()).toContain('50%')
+        expect(current.get('[data-testid="job-progress-upload-sent"]').text())
+            .toBe('about 24 MB of the 32 MB read so far sent (estimate from the upload limit)')
+        expect(current.get('[data-testid="job-progress-left-estimate"]').text()).toBe('about 18s left (estimate)')
+
+        // Without a limit the row is as restic reports it.
+        const plain = await render({
+            job: job({ destinations: [dest('usb', 'USB', 'pending')] }),
+            progress: progress({ percent_done: 0.5, bytes_done: 33_554_432, total_bytes: 67_108_864, files_done: 1, total_files: 2, seconds_remaining: 10 }),
+            rate: 1_048_576,
+        })
+        const row = plain.get('li[data-state="current"]')
+        expect(row.find('[data-testid="job-progress-upload-sent"]').exists()).toBe(false)
+        expect(row.text()).toContain('about 10s left')
+        expect(row.text()).not.toContain('estimate')
+    })
+
     it('shows the estimated upload of a backup with an upload limit, labelled as an estimate', async () => {
         // restic read all 64 MiB; the agent estimates 20 of 60 MiB to upload
         // sent at the 1 MiB/s limit, 40 s left.
