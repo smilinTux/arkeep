@@ -543,9 +543,12 @@ func (m *Manager) register(ctx context.Context, client proto.AgentServiceClient)
 	// rclone are embedded in the agent, so only Docker varies. Repair tells
 	// the server that this agent handles JOB_TYPE_REPAIR (ADR 0026): the
 	// embedded restic, pinned at build time, has the repair commands.
+	// ServerBackup tells it that this agent runs JOB_TYPE_SERVER_BACKUP
+	// (ADR 0033).
 	caps := &proto.AgentCapabilities{
-		Docker: m.cfg.DockerAvailable,
-		Repair: true,
+		Docker:       m.cfg.DockerAvailable,
+		Repair:       true,
+		ServerBackup: true,
 	}
 
 	resp, err := client.Register(ctx, &proto.RegisterRequest{
@@ -1332,7 +1335,7 @@ func (m *Manager) protoToJob(p *proto.JobAssignment) (executor.JobAssignment, er
 	}
 
 	switch p.Type {
-	case proto.JobType_JOB_TYPE_BACKUP, proto.JobType_JOB_TYPE_RESTORE, proto.JobType_JOB_TYPE_FORGET, proto.JobType_JOB_TYPE_VERIFY, proto.JobType_JOB_TYPE_REPAIR:
+	case proto.JobType_JOB_TYPE_BACKUP, proto.JobType_JOB_TYPE_RESTORE, proto.JobType_JOB_TYPE_FORGET, proto.JobType_JOB_TYPE_VERIFY, proto.JobType_JOB_TYPE_REPAIR, proto.JobType_JOB_TYPE_SERVER_BACKUP:
 		// Handled by the executor — payload is passed through as-is.
 	default:
 		return executor.JobAssignment{}, fmt.Errorf("unsupported job type: %v", p.Type)

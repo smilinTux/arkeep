@@ -66,6 +66,11 @@ const (
 	// maintenance agent while the destination is in maintenance. An agent that
 	// does not know this type rejects it as unsupported.
 	JobType_JOB_TYPE_REPAIR JobType = 10
+	// JOB_TYPE_SERVER_BACKUP backs up the Arkeep server itself: the agent opens
+	// FetchServerBackup, stores the archive as one restic snapshot read from
+	// stdin and tagged "arkeep-server", then forgets all but the newest
+	// keep_last of those snapshots. Run by the destination's maintenance agent.
+	JobType_JOB_TYPE_SERVER_BACKUP JobType = 11
 )
 
 // Enum value maps for JobType.
@@ -82,6 +87,7 @@ var (
 		8:  "JOB_TYPE_CANCEL",
 		9:  "JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE",
 		10: "JOB_TYPE_REPAIR",
+		11: "JOB_TYPE_SERVER_BACKUP",
 	}
 	JobType_value = map[string]int32{
 		"JOB_TYPE_UNSPECIFIED":            0,
@@ -95,6 +101,7 @@ var (
 		"JOB_TYPE_CANCEL":                 8,
 		"JOB_TYPE_DOWNLOAD_SNAPSHOT_FILE": 9,
 		"JOB_TYPE_REPAIR":                 10,
+		"JOB_TYPE_SERVER_BACKUP":          11,
 	}
 )
 
@@ -368,7 +375,11 @@ type AgentCapabilities struct {
 	// repair is true when the agent's restic runs the repair commands (restic
 	// 0.16 or later) and the agent handles JOB_TYPE_REPAIR. The server refuses a
 	// repair on a maintenance agent that does not report it.
-	Repair        bool `protobuf:"varint,4,opt,name=repair,proto3" json:"repair,omitempty"`
+	Repair bool `protobuf:"varint,4,opt,name=repair,proto3" json:"repair,omitempty"`
+	// server_backup is true when the agent handles JOB_TYPE_SERVER_BACKUP and
+	// the FetchServerBackup stream. The server runs its self-backup only on an
+	// agent that reports it.
+	ServerBackup  bool `protobuf:"varint,5,opt,name=server_backup,json=serverBackup,proto3" json:"server_backup,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -413,6 +424,13 @@ func (x *AgentCapabilities) GetDocker() bool {
 func (x *AgentCapabilities) GetRepair() bool {
 	if x != nil {
 		return x.Repair
+	}
+	return false
+}
+
+func (x *AgentCapabilities) GetServerBackup() bool {
+	if x != nil {
+		return x.ServerBackup
 	}
 	return false
 }
@@ -1846,6 +1864,104 @@ func (*SnapshotDownloadAck) Descriptor() ([]byte, []int) {
 	return file_agent_proto_rawDescGZIP(), []int{22}
 }
 
+// ServerBackupRequest opens the archive of a JOB_TYPE_SERVER_BACKUP job.
+type ServerBackupRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AgentId       string                 `protobuf:"bytes,1,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	JobId         string                 `protobuf:"bytes,2,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServerBackupRequest) Reset() {
+	*x = ServerBackupRequest{}
+	mi := &file_agent_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServerBackupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServerBackupRequest) ProtoMessage() {}
+
+func (x *ServerBackupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServerBackupRequest.ProtoReflect.Descriptor instead.
+func (*ServerBackupRequest) Descriptor() ([]byte, []int) {
+	return file_agent_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ServerBackupRequest) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
+	}
+	return ""
+}
+
+func (x *ServerBackupRequest) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+// ServerBackupChunk is the next part of the server's self-backup archive.
+type ServerBackupChunk struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServerBackupChunk) Reset() {
+	*x = ServerBackupChunk{}
+	mi := &file_agent_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServerBackupChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServerBackupChunk) ProtoMessage() {}
+
+func (x *ServerBackupChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_agent_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServerBackupChunk.ProtoReflect.Descriptor instead.
+func (*ServerBackupChunk) Descriptor() ([]byte, []int) {
+	return file_agent_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ServerBackupChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
 // ImportedSnapshotInfo holds the metadata of a single snapshot found in an
 // existing Restic repository, as returned by `restic snapshots --json`.
 type ImportedSnapshotInfo struct {
@@ -1877,7 +1993,7 @@ type ImportedSnapshotInfo struct {
 
 func (x *ImportedSnapshotInfo) Reset() {
 	*x = ImportedSnapshotInfo{}
-	mi := &file_agent_proto_msgTypes[23]
+	mi := &file_agent_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1889,7 +2005,7 @@ func (x *ImportedSnapshotInfo) String() string {
 func (*ImportedSnapshotInfo) ProtoMessage() {}
 
 func (x *ImportedSnapshotInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_proto_msgTypes[23]
+	mi := &file_agent_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1902,7 +2018,7 @@ func (x *ImportedSnapshotInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportedSnapshotInfo.ProtoReflect.Descriptor instead.
 func (*ImportedSnapshotInfo) Descriptor() ([]byte, []int) {
-	return file_agent_proto_rawDescGZIP(), []int{23}
+	return file_agent_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ImportedSnapshotInfo) GetResticSnapshotId() string {
@@ -1986,7 +2102,7 @@ type SnapshotImportReport struct {
 
 func (x *SnapshotImportReport) Reset() {
 	*x = SnapshotImportReport{}
-	mi := &file_agent_proto_msgTypes[24]
+	mi := &file_agent_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1998,7 +2114,7 @@ func (x *SnapshotImportReport) String() string {
 func (*SnapshotImportReport) ProtoMessage() {}
 
 func (x *SnapshotImportReport) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_proto_msgTypes[24]
+	mi := &file_agent_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2011,7 +2127,7 @@ func (x *SnapshotImportReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotImportReport.ProtoReflect.Descriptor instead.
 func (*SnapshotImportReport) Descriptor() ([]byte, []int) {
-	return file_agent_proto_rawDescGZIP(), []int{24}
+	return file_agent_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SnapshotImportReport) GetAgentId() string {
@@ -2059,7 +2175,7 @@ type SnapshotImportResponse struct {
 
 func (x *SnapshotImportResponse) Reset() {
 	*x = SnapshotImportResponse{}
-	mi := &file_agent_proto_msgTypes[25]
+	mi := &file_agent_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2071,7 +2187,7 @@ func (x *SnapshotImportResponse) String() string {
 func (*SnapshotImportResponse) ProtoMessage() {}
 
 func (x *SnapshotImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_proto_msgTypes[25]
+	mi := &file_agent_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2084,7 +2200,7 @@ func (x *SnapshotImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotImportResponse.ProtoReflect.Descriptor instead.
 func (*SnapshotImportResponse) Descriptor() ([]byte, []int) {
-	return file_agent_proto_rawDescGZIP(), []int{25}
+	return file_agent_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SnapshotImportResponse) GetOk() bool {
@@ -2131,7 +2247,7 @@ type SnapshotReconcileReport struct {
 
 func (x *SnapshotReconcileReport) Reset() {
 	*x = SnapshotReconcileReport{}
-	mi := &file_agent_proto_msgTypes[26]
+	mi := &file_agent_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2143,7 +2259,7 @@ func (x *SnapshotReconcileReport) String() string {
 func (*SnapshotReconcileReport) ProtoMessage() {}
 
 func (x *SnapshotReconcileReport) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_proto_msgTypes[26]
+	mi := &file_agent_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2156,7 +2272,7 @@ func (x *SnapshotReconcileReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotReconcileReport.ProtoReflect.Descriptor instead.
 func (*SnapshotReconcileReport) Descriptor() ([]byte, []int) {
-	return file_agent_proto_rawDescGZIP(), []int{26}
+	return file_agent_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *SnapshotReconcileReport) GetAgentId() string {
@@ -2212,7 +2328,7 @@ type SnapshotReconcileResponse struct {
 
 func (x *SnapshotReconcileResponse) Reset() {
 	*x = SnapshotReconcileResponse{}
-	mi := &file_agent_proto_msgTypes[27]
+	mi := &file_agent_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2224,7 +2340,7 @@ func (x *SnapshotReconcileResponse) String() string {
 func (*SnapshotReconcileResponse) ProtoMessage() {}
 
 func (x *SnapshotReconcileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_agent_proto_msgTypes[27]
+	mi := &file_agent_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2237,7 +2353,7 @@ func (x *SnapshotReconcileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotReconcileResponse.ProtoReflect.Descriptor instead.
 func (*SnapshotReconcileResponse) Descriptor() ([]byte, []int) {
-	return file_agent_proto_rawDescGZIP(), []int{27}
+	return file_agent_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *SnapshotReconcileResponse) GetDeleted() int64 {
@@ -2260,10 +2376,11 @@ const file_agent_proto_rawDesc = "" +
 	"\fcapabilities\x18\x05 \x01(\v2\x18.agent.AgentCapabilitiesR\fcapabilities\x12\x19\n" +
 	"\bagent_id\x18\x06 \x01(\tR\aagentId\x12%\n" +
 	"\x0erestic_version\x18\a \x01(\tR\rresticVersion\x12%\n" +
-	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"_\n" +
+	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"\x84\x01\n" +
 	"\x11AgentCapabilities\x12\x16\n" +
 	"\x06docker\x18\x01 \x01(\bR\x06docker\x12\x16\n" +
-	"\x06repair\x18\x04 \x01(\bR\x06repairJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
+	"\x06repair\x18\x04 \x01(\bR\x06repair\x12#\n" +
+	"\rserver_backup\x18\x05 \x01(\bR\fserverBackupJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
 	"\x10RegisterResponse\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1d\n" +
 	"\n" +
@@ -2363,7 +2480,12 @@ const file_agent_proto_rawDesc = "" +
 	"\x0ecorrelation_id\x18\x02 \x01(\tR\rcorrelationId\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x14\n" +
 	"\x05error\x18\x04 \x01(\tR\x05error\"\x15\n" +
-	"\x13SnapshotDownloadAck\"\x9f\x02\n" +
+	"\x13SnapshotDownloadAck\"G\n" +
+	"\x13ServerBackupRequest\x12\x19\n" +
+	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x15\n" +
+	"\x06job_id\x18\x02 \x01(\tR\x05jobId\"'\n" +
+	"\x11ServerBackupChunk\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"\x9f\x02\n" +
 	"\x14ImportedSnapshotInfo\x12,\n" +
 	"\x12restic_snapshot_id\x18\x01 \x01(\tR\x10resticSnapshotId\x12#\n" +
 	"\rsnapshot_time\x18\x02 \x01(\tR\fsnapshotTime\x12\x14\n" +
@@ -2391,7 +2513,7 @@ const file_agent_proto_rawDesc = "" +
 	"\tlisted_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\blistedAt\x12&\n" +
 	"\x0frepo_size_bytes\x18\x06 \x01(\x03R\rrepoSizeBytes\"5\n" +
 	"\x19SnapshotReconcileResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\x03R\adeleted*\xa3\x02\n" +
+	"\adeleted\x18\x01 \x01(\x03R\adeleted*\xbf\x02\n" +
 	"\aJobType\x12\x18\n" +
 	"\x14JOB_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fJOB_TYPE_BACKUP\x10\x01\x12\x13\n" +
@@ -2404,7 +2526,8 @@ const file_agent_proto_rawDesc = "" +
 	"\x0fJOB_TYPE_CANCEL\x10\b\x12#\n" +
 	"\x1fJOB_TYPE_DOWNLOAD_SNAPSHOT_FILE\x10\t\x12\x13\n" +
 	"\x0fJOB_TYPE_REPAIR\x10\n" +
-	"*\x8a\x01\n" +
+	"\x12\x1a\n" +
+	"\x16JOB_TYPE_SERVER_BACKUP\x10\v*\x8a\x01\n" +
 	"\tJobStatus\x12\x1a\n" +
 	"\x16JOB_STATUS_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12JOB_STATUS_RUNNING\x10\x01\x12\x18\n" +
@@ -2416,7 +2539,7 @@ const file_agent_proto_rawDesc = "" +
 	"\x0fLOG_LEVEL_DEBUG\x10\x01\x12\x12\n" +
 	"\x0eLOG_LEVEL_INFO\x10\x02\x12\x12\n" +
 	"\x0eLOG_LEVEL_WARN\x10\x03\x12\x13\n" +
-	"\x0fLOG_LEVEL_ERROR\x10\x042\xcb\x06\n" +
+	"\x0fLOG_LEVEL_ERROR\x10\x042\x98\a\n" +
 	"\fAgentService\x12;\n" +
 	"\bRegister\x12\x16.agent.RegisterRequest\x1a\x17.agent.RegisterResponse\x12>\n" +
 	"\tHeartbeat\x12\x17.agent.HeartbeatRequest\x1a\x18.agent.HeartbeatResponse\x12>\n" +
@@ -2430,7 +2553,8 @@ const file_agent_proto_rawDesc = "" +
 	"\x14ReportSnapshotBrowse\x12\x1b.agent.SnapshotBrowseReport\x1a\x1d.agent.SnapshotBrowseResponse\x12R\n" +
 	"\x14ReportSnapshotImport\x12\x1b.agent.SnapshotImportReport\x1a\x1d.agent.SnapshotImportResponse\x12T\n" +
 	"\x16UploadSnapshotDownload\x12\x1c.agent.SnapshotDownloadChunk\x1a\x1a.agent.SnapshotDownloadAck(\x01\x12[\n" +
-	"\x17ReportSnapshotReconcile\x12\x1e.agent.SnapshotReconcileReport\x1a .agent.SnapshotReconcileResponseB*Z(github.com/arkeep-io/arkeep/shared/protob\x06proto3"
+	"\x17ReportSnapshotReconcile\x12\x1e.agent.SnapshotReconcileReport\x1a .agent.SnapshotReconcileResponse\x12K\n" +
+	"\x11FetchServerBackup\x12\x1a.agent.ServerBackupRequest\x1a\x18.agent.ServerBackupChunk0\x01B*Z(github.com/arkeep-io/arkeep/shared/protob\x06proto3"
 
 var (
 	file_agent_proto_rawDescOnce sync.Once
@@ -2445,7 +2569,7 @@ func file_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_agent_proto_goTypes = []any{
 	(JobType)(0),                      // 0: agent.JobType
 	(JobStatus)(0),                    // 1: agent.JobStatus
@@ -2473,30 +2597,32 @@ var file_agent_proto_goTypes = []any{
 	(*SnapshotBrowseResponse)(nil),    // 23: agent.SnapshotBrowseResponse
 	(*SnapshotDownloadChunk)(nil),     // 24: agent.SnapshotDownloadChunk
 	(*SnapshotDownloadAck)(nil),       // 25: agent.SnapshotDownloadAck
-	(*ImportedSnapshotInfo)(nil),      // 26: agent.ImportedSnapshotInfo
-	(*SnapshotImportReport)(nil),      // 27: agent.SnapshotImportReport
-	(*SnapshotImportResponse)(nil),    // 28: agent.SnapshotImportResponse
-	(*SnapshotReconcileReport)(nil),   // 29: agent.SnapshotReconcileReport
-	(*SnapshotReconcileResponse)(nil), // 30: agent.SnapshotReconcileResponse
-	(*timestamppb.Timestamp)(nil),     // 31: google.protobuf.Timestamp
+	(*ServerBackupRequest)(nil),       // 26: agent.ServerBackupRequest
+	(*ServerBackupChunk)(nil),         // 27: agent.ServerBackupChunk
+	(*ImportedSnapshotInfo)(nil),      // 28: agent.ImportedSnapshotInfo
+	(*SnapshotImportReport)(nil),      // 29: agent.SnapshotImportReport
+	(*SnapshotImportResponse)(nil),    // 30: agent.SnapshotImportResponse
+	(*SnapshotReconcileReport)(nil),   // 31: agent.SnapshotReconcileReport
+	(*SnapshotReconcileResponse)(nil), // 32: agent.SnapshotReconcileResponse
+	(*timestamppb.Timestamp)(nil),     // 33: google.protobuf.Timestamp
 }
 var file_agent_proto_depIdxs = []int32{
 	4,  // 0: agent.RegisterRequest.capabilities:type_name -> agent.AgentCapabilities
 	7,  // 1: agent.HeartbeatRequest.metrics:type_name -> agent.SystemMetrics
 	0,  // 2: agent.JobAssignment.type:type_name -> agent.JobType
 	1,  // 3: agent.JobStatusReport.status:type_name -> agent.JobStatus
-	31, // 4: agent.JobStatusReport.timestamp:type_name -> google.protobuf.Timestamp
-	31, // 5: agent.DestinationStatusReport.started_at:type_name -> google.protobuf.Timestamp
+	33, // 4: agent.JobStatusReport.timestamp:type_name -> google.protobuf.Timestamp
+	33, // 5: agent.DestinationStatusReport.started_at:type_name -> google.protobuf.Timestamp
 	14, // 6: agent.DestinationStatusReport.summary:type_name -> agent.SnapshotSummary
-	31, // 7: agent.SnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
-	31, // 8: agent.SnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
+	33, // 7: agent.SnapshotSummary.backup_start:type_name -> google.protobuf.Timestamp
+	33, // 8: agent.SnapshotSummary.backup_end:type_name -> google.protobuf.Timestamp
 	2,  // 9: agent.LogEntry.level:type_name -> agent.LogLevel
-	31, // 10: agent.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
+	33, // 10: agent.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
 	18, // 11: agent.VolumeListReport.volumes:type_name -> agent.VolumeInfo
 	21, // 12: agent.SnapshotBrowseReport.entries:type_name -> agent.SnapshotFileEntry
 	14, // 13: agent.ImportedSnapshotInfo.summary:type_name -> agent.SnapshotSummary
-	26, // 14: agent.SnapshotImportReport.snapshots:type_name -> agent.ImportedSnapshotInfo
-	31, // 15: agent.SnapshotReconcileReport.listed_at:type_name -> google.protobuf.Timestamp
+	28, // 14: agent.SnapshotImportReport.snapshots:type_name -> agent.ImportedSnapshotInfo
+	33, // 15: agent.SnapshotReconcileReport.listed_at:type_name -> google.protobuf.Timestamp
 	3,  // 16: agent.AgentService.Register:input_type -> agent.RegisterRequest
 	6,  // 17: agent.AgentService.Heartbeat:input_type -> agent.HeartbeatRequest
 	9,  // 18: agent.AgentService.StreamJobs:input_type -> agent.StreamJobsRequest
@@ -2505,22 +2631,24 @@ var file_agent_proto_depIdxs = []int32{
 	16, // 21: agent.AgentService.StreamLogs:input_type -> agent.LogEntry
 	19, // 22: agent.AgentService.ReportVolumeList:input_type -> agent.VolumeListReport
 	22, // 23: agent.AgentService.ReportSnapshotBrowse:input_type -> agent.SnapshotBrowseReport
-	27, // 24: agent.AgentService.ReportSnapshotImport:input_type -> agent.SnapshotImportReport
+	29, // 24: agent.AgentService.ReportSnapshotImport:input_type -> agent.SnapshotImportReport
 	24, // 25: agent.AgentService.UploadSnapshotDownload:input_type -> agent.SnapshotDownloadChunk
-	29, // 26: agent.AgentService.ReportSnapshotReconcile:input_type -> agent.SnapshotReconcileReport
-	5,  // 27: agent.AgentService.Register:output_type -> agent.RegisterResponse
-	8,  // 28: agent.AgentService.Heartbeat:output_type -> agent.HeartbeatResponse
-	10, // 29: agent.AgentService.StreamJobs:output_type -> agent.JobAssignment
-	12, // 30: agent.AgentService.ReportJobStatus:output_type -> agent.JobStatusResponse
-	15, // 31: agent.AgentService.ReportDestinationStatus:output_type -> agent.DestinationStatusResponse
-	17, // 32: agent.AgentService.StreamLogs:output_type -> agent.LogStreamResponse
-	20, // 33: agent.AgentService.ReportVolumeList:output_type -> agent.VolumeListResponse
-	23, // 34: agent.AgentService.ReportSnapshotBrowse:output_type -> agent.SnapshotBrowseResponse
-	28, // 35: agent.AgentService.ReportSnapshotImport:output_type -> agent.SnapshotImportResponse
-	25, // 36: agent.AgentService.UploadSnapshotDownload:output_type -> agent.SnapshotDownloadAck
-	30, // 37: agent.AgentService.ReportSnapshotReconcile:output_type -> agent.SnapshotReconcileResponse
-	27, // [27:38] is the sub-list for method output_type
-	16, // [16:27] is the sub-list for method input_type
+	31, // 26: agent.AgentService.ReportSnapshotReconcile:input_type -> agent.SnapshotReconcileReport
+	26, // 27: agent.AgentService.FetchServerBackup:input_type -> agent.ServerBackupRequest
+	5,  // 28: agent.AgentService.Register:output_type -> agent.RegisterResponse
+	8,  // 29: agent.AgentService.Heartbeat:output_type -> agent.HeartbeatResponse
+	10, // 30: agent.AgentService.StreamJobs:output_type -> agent.JobAssignment
+	12, // 31: agent.AgentService.ReportJobStatus:output_type -> agent.JobStatusResponse
+	15, // 32: agent.AgentService.ReportDestinationStatus:output_type -> agent.DestinationStatusResponse
+	17, // 33: agent.AgentService.StreamLogs:output_type -> agent.LogStreamResponse
+	20, // 34: agent.AgentService.ReportVolumeList:output_type -> agent.VolumeListResponse
+	23, // 35: agent.AgentService.ReportSnapshotBrowse:output_type -> agent.SnapshotBrowseResponse
+	30, // 36: agent.AgentService.ReportSnapshotImport:output_type -> agent.SnapshotImportResponse
+	25, // 37: agent.AgentService.UploadSnapshotDownload:output_type -> agent.SnapshotDownloadAck
+	32, // 38: agent.AgentService.ReportSnapshotReconcile:output_type -> agent.SnapshotReconcileResponse
+	27, // 39: agent.AgentService.FetchServerBackup:output_type -> agent.ServerBackupChunk
+	28, // [28:40] is the sub-list for method output_type
+	16, // [16:28] is the sub-list for method input_type
 	16, // [16:16] is the sub-list for extension type_name
 	16, // [16:16] is the sub-list for extension extendee
 	0,  // [0:16] is the sub-list for field type_name
@@ -2537,7 +2665,7 @@ func file_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agent_proto_rawDesc), len(file_agent_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   28,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -38,6 +38,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/telemetry"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
@@ -383,6 +384,30 @@ func run(ctx context.Context, cfg *config) error {
 		}
 	}()
 
+	// --- Server self-backup ---
+	// Backs up the server's own database and data directory to a destination
+	// on a schedule, through that destination's maintenance agent (ADR 0033).
+	selfBackupSvc, err := selfbackup.New(settingsRepo, destinationRepo, jobRepo, agentRepo, agentMgr, selfbackup.Source{
+		Driver:  cfg.dbDriver,
+		DSN:     cfg.dbDSN,
+		DB:      gormDB,
+		DataDir: cfg.dataDir,
+		Version: version,
+	}, logger)
+	if err != nil {
+		return fmt.Errorf("failed to create self-backup service: %w", err)
+	}
+	selfBackupSvc.SetQueue(destQueue)
+	destQueue.RegisterStarter(selfbackup.JobType, selfBackupSvc)
+	if err := selfBackupSvc.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start self-backup service: %w", err)
+	}
+	defer func() {
+		if err := selfBackupSvc.Stop(); err != nil {
+			logger.Warn("self-backup scheduler shutdown error", zap.Error(err))
+		}
+	}()
+
 	// --- WebSocket Hub ---
 	// The hub must start before the HTTP server so clients can connect
 	// immediately after the server is ready.
@@ -500,6 +525,7 @@ func run(ctx context.Context, cfg *config) error {
 		wsHub,
 		logger,
 	)
+	grpcSrv.SetServerBackup(selfBackupSvc)
 
 	// A listener that fails (port taken, unreadable certificate) shuts the
 	// server down and makes run return its error, so the process exits
@@ -523,6 +549,8 @@ func run(ctx context.Context, cfg *config) error {
 		Scheduler:          sched,
 		RetentionScheduler: retentionSched,
 		CheckScheduler:     checkSched,
+		SelfBackup:         selfBackupSvc,
+		SecretKey:          cfg.secretKey,
 		AgentManager:       agentMgr,
 		Logger:             logger,
 		Hub:                wsHub,

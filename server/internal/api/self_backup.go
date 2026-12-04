@@ -1,0 +1,135 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
+)
+
+// SelfBackupService is the part of selfbackup.Service the API uses.
+type SelfBackupService interface {
+	Status(ctx context.Context) (selfbackup.Status, error)
+	Reload(ctx context.Context) error
+	TriggerNow(ctx context.Context, requestedBy string) (*db.Job, error)
+}
+
+// SelfBackupHandler serves the server self-backup settings (ADR 0033).
+type SelfBackupHandler struct {
+	svc       SelfBackupService
+	settings  repositories.SettingsRepository
+	dests     repositories.DestinationRepository
+	auditRepo repositories.AuditRepository
+	logger    *zap.Logger
+	now       func() time.Time
+}
+
+// NewSelfBackupHandler creates a SelfBackupHandler. svc may be nil in tests
+// that do not exercise the self-backup: its routes then answer 503.
+func NewSelfBackupHandler(svc SelfBackupService, settings repositories.SettingsRepository, dests repositories.DestinationRepository, auditRepo repositories.AuditRepository, logger *zap.Logger) *SelfBackupHandler {
+	return &SelfBackupHandler{
+		svc:       svc,
+		settings:  settings,
+		dests:     dests,
+		auditRepo: auditRepo,
+		logger:    logger.Named("self_backup_handler"),
+		now:       time.Now,
+	}
+}
+
+// Get handles GET /api/v1/settings/self-backup (admin only): the settings,
+// the last outcome, the next run and whether the self-backup is overdue.
+func (h *SelfBackupHandler) Get(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		ErrServiceUnavailable(w, "the server self-backup is not available")
+		return
+	}
+	st, err := h.svc.Status(r.Context())
+	if err != nil {
+		h.logger.Error("failed to load self-backup status", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	Ok(w, st)
+}
+
+// Update handles PUT /api/v1/settings/self-backup (admin only).
+func (h *SelfBackupHandler) Update(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		ErrServiceUnavailable(w, "the server self-backup is not available")
+		return
+	}
+	var req selfbackup.Settings
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := req.Validate(); err != nil {
+		ErrBadRequest(w, err.Error())
+		return
+	}
+	if req.DestinationID != nil {
+		if _, err := h.dests.GetByID(r.Context(), *req.DestinationID); errors.Is(err, repositories.ErrNotFound) {
+			ErrBadRequest(w, "destination not found")
+			return
+		} else if err != nil {
+			h.logger.Error("failed to load self-backup destination", zap.Error(err))
+			ErrInternal(w)
+			return
+		}
+	}
+
+	saved, err := selfbackup.SaveSettings(r.Context(), h.settings, req, h.now())
+	if err != nil {
+		h.logger.Error("failed to save self-backup settings", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	if err := h.svc.Reload(r.Context()); err != nil {
+		h.logger.Error("failed to reschedule the self-backup", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	dest := ""
+	if saved.DestinationID != nil {
+		dest = saved.DestinationID.String()
+	}
+	logAudit(r, h.auditRepo, h.logger, "settings.self_backup.update", "settings", "", map[string]any{
+		"enabled":        saved.Enabled,
+		"destination_id": dest,
+		"schedule":       saved.Schedule,
+		"keep_last":      saved.KeepLast,
+	})
+	h.Get(w, r)
+}
+
+// Run handles POST /api/v1/settings/self-backup/run (admin only): start a
+// self-backup now. 202 with the job, or 409 when it cannot run.
+func (h *SelfBackupHandler) Run(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		ErrServiceUnavailable(w, "the server self-backup is not available")
+		return
+	}
+	email := ""
+	if c := claimsFromCtx(r.Context()); c != nil {
+		email = c.Email
+	}
+	job, err := h.svc.TriggerNow(r.Context(), email)
+	if errors.Is(err, selfbackup.ErrNotReady) {
+		ErrConflict(w, err.Error())
+		return
+	}
+	if err != nil {
+		h.logger.Error("failed to start the self-backup", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	logAudit(r, h.auditRepo, h.logger, "self_backup.trigger", "job", job.ID.String(), map[string]any{})
+	JSON(w, http.StatusAccepted, map[string]string{"job_id": job.ID.String(), "status": job.Status})
+}

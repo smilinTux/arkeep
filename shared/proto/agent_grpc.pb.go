@@ -30,6 +30,7 @@ const (
 	AgentService_ReportSnapshotImport_FullMethodName    = "/agent.AgentService/ReportSnapshotImport"
 	AgentService_UploadSnapshotDownload_FullMethodName  = "/agent.AgentService/UploadSnapshotDownload"
 	AgentService_ReportSnapshotReconcile_FullMethodName = "/agent.AgentService/ReportSnapshotReconcile"
+	AgentService_FetchServerBackup_FullMethodName       = "/agent.AgentService/FetchServerBackup"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -116,6 +117,12 @@ type AgentServiceClient interface {
 	// calls this RPC when the listing succeeded, so the server can never mistake
 	// "could not list" for "the repository is empty".
 	ReportSnapshotReconcile(ctx context.Context, in *SnapshotReconcileReport, opts ...grpc.CallOption) (*SnapshotReconcileResponse, error)
+	// FetchServerBackup is opened by the agent running a JOB_TYPE_SERVER_BACKUP
+	// job. The server streams a tar archive of its own database dump and data
+	// directory, which the agent pipes into restic. The server answers only the
+	// agent the job is assigned to, and only while the job is pending or
+	// running.
+	FetchServerBackup(ctx context.Context, in *ServerBackupRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ServerBackupChunk], error)
 }
 
 type agentServiceClient struct {
@@ -251,6 +258,25 @@ func (c *agentServiceClient) ReportSnapshotReconcile(ctx context.Context, in *Sn
 	return out, nil
 }
 
+func (c *agentServiceClient) FetchServerBackup(ctx context.Context, in *ServerBackupRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ServerBackupChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &AgentService_ServiceDesc.Streams[3], AgentService_FetchServerBackup_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ServerBackupRequest, ServerBackupChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_FetchServerBackupClient = grpc.ServerStreamingClient[ServerBackupChunk]
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -335,6 +361,12 @@ type AgentServiceServer interface {
 	// calls this RPC when the listing succeeded, so the server can never mistake
 	// "could not list" for "the repository is empty".
 	ReportSnapshotReconcile(context.Context, *SnapshotReconcileReport) (*SnapshotReconcileResponse, error)
+	// FetchServerBackup is opened by the agent running a JOB_TYPE_SERVER_BACKUP
+	// job. The server streams a tar archive of its own database dump and data
+	// directory, which the agent pipes into restic. The server answers only the
+	// agent the job is assigned to, and only while the job is pending or
+	// running.
+	FetchServerBackup(*ServerBackupRequest, grpc.ServerStreamingServer[ServerBackupChunk]) error
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -377,6 +409,9 @@ func (UnimplementedAgentServiceServer) UploadSnapshotDownload(grpc.ClientStreami
 }
 func (UnimplementedAgentServiceServer) ReportSnapshotReconcile(context.Context, *SnapshotReconcileReport) (*SnapshotReconcileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReportSnapshotReconcile not implemented")
+}
+func (UnimplementedAgentServiceServer) FetchServerBackup(*ServerBackupRequest, grpc.ServerStreamingServer[ServerBackupChunk]) error {
+	return status.Error(codes.Unimplemented, "method FetchServerBackup not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -568,6 +603,17 @@ func _AgentService_ReportSnapshotReconcile_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_FetchServerBackup_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ServerBackupRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(AgentServiceServer).FetchServerBackup(m, &grpc.GenericServerStream[ServerBackupRequest, ServerBackupChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type AgentService_FetchServerBackupServer = grpc.ServerStreamingServer[ServerBackupChunk]
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -623,6 +669,11 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "UploadSnapshotDownload",
 			Handler:       _AgentService_UploadSnapshotDownload_Handler,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "FetchServerBackup",
+			Handler:       _AgentService_FetchServerBackup_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "agent.proto",

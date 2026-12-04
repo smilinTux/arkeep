@@ -98,6 +98,13 @@ service AgentService {
   // calls this RPC when the listing succeeded, so the server can never mistake
   // "could not list" for "the repository is empty".
   rpc ReportSnapshotReconcile(SnapshotReconcileReport) returns (SnapshotReconcileResponse);
+
+  // FetchServerBackup is opened by the agent running a JOB_TYPE_SERVER_BACKUP
+  // job. The server streams a tar archive of its own database dump and data
+  // directory, which the agent pipes into restic. The server answers only the
+  // agent the job is assigned to, and only while the job is pending or
+  // running.
+  rpc FetchServerBackup(ServerBackupRequest) returns (stream ServerBackupChunk);
 }
 
 // ─── Register ────────────────────────────────────────────────────────────────
@@ -141,6 +148,10 @@ message AgentCapabilities {
   // 0.16 or later) and the agent handles JOB_TYPE_REPAIR. The server refuses a
   // repair on a maintenance agent that does not report it.
   bool repair = 4;
+  // server_backup is true when the agent handles JOB_TYPE_SERVER_BACKUP and
+  // the FetchServerBackup stream. The server runs its self-backup only on an
+  // agent that reports it.
+  bool server_backup = 5;
 }
 
 // RegisterResponse contains the identity the server assigns to this agent.
@@ -256,6 +267,11 @@ enum JobType {
   // maintenance agent while the destination is in maintenance. An agent that
   // does not know this type rejects it as unsupported.
   JOB_TYPE_REPAIR = 10;
+  // JOB_TYPE_SERVER_BACKUP backs up the Arkeep server itself: the agent opens
+  // FetchServerBackup, stores the archive as one restic snapshot read from
+  // stdin and tagged "arkeep-server", then forgets all but the newest
+  // keep_last of those snapshots. Run by the destination's maintenance agent.
+  JOB_TYPE_SERVER_BACKUP = 11;
 }
 
 // ─── ReportJobStatus ─────────────────────────────────────────────────────────
@@ -498,6 +514,19 @@ message SnapshotDownloadChunk {
 
 // SnapshotDownloadAck acknowledges the end of an UploadSnapshotDownload stream.
 message SnapshotDownloadAck {}
+
+// ─── FetchServerBackup ───────────────────────────────────────────────────────
+
+// ServerBackupRequest opens the archive of a JOB_TYPE_SERVER_BACKUP job.
+message ServerBackupRequest {
+  string agent_id = 1;
+  string job_id   = 2;
+}
+
+// ServerBackupChunk is the next part of the server's self-backup archive.
+message ServerBackupChunk {
+  bytes data = 1;
+}
 
 // ─── ReportSnapshotImport ────────────────────────────────────────────────────
 

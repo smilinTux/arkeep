@@ -1,0 +1,466 @@
+// Package selfbackup backs up the Arkeep server itself (ADR 0033).
+//
+// On its schedule, the service creates a "server_backup" job for the
+// configured destination and dispatches it as JOB_TYPE_SERVER_BACKUP to the
+// destination's maintenance agent, the same agent that runs its retention and
+// checks. The agent opens the FetchServerBackup stream, receives a tar archive
+// of a consistent database dump plus the data directory (WriteArchive), and
+// stores it with restic as one stdin snapshot tagged "arkeep-server" in the
+// destination's own repository. It then forgets all but the newest KeepLast
+// of those snapshots.
+//
+// The snapshot is encrypted with the destination's repository password, which
+// lives in the very database it protects. The recovery kit
+// (server/internal/recoverykit) is what makes the backup usable after the
+// server is lost: it holds that password, the server key and the commands to
+// restore with plain restic.
+package selfbackup
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-co-op/gocron/v2"
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+
+	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/server/internal/destqueue"
+	"github.com/arkeep-io/arkeep/server/internal/destutil"
+	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	proto "github.com/arkeep-io/arkeep/shared/proto"
+)
+
+// JobType is the Job.Type of a self-backup run.
+const JobType = "server_backup"
+
+// overdueGrace is how long after its due time a self-backup counts as overdue.
+const overdueGrace = time.Hour
+
+// cronTag names the single gocron entry of the service.
+const cronTag = "self-backup"
+
+// AgentDispatcher is the part of agentmanager.Manager the service uses.
+type AgentDispatcher interface {
+	IsConnected(agentID string) bool
+	Dispatch(agentID string, job *proto.JobAssignment) error
+}
+
+// Queue is the part of destqueue.Dispatcher the service uses.
+type Queue interface {
+	AdmitNew(jobID uuid.UUID, jobType string) destqueue.AdmitFunc
+	Enqueue(ctx context.Context, jobID uuid.UUID) error
+}
+
+// destinationPayload mirrors the struct of the same name in
+// agent/internal/executor: the resolved destination of the job.
+type destinationPayload struct {
+	DestinationID string            `json:"destination_id"`
+	Type          string            `json:"type"`
+	RepoURL       string            `json:"repo_url"`
+	Credentials   string            `json:"credentials"`
+	Config        string            `json:"config"`
+	Env           map[string]string `json:"env"`
+	RepoMustExist bool              `json:"repo_must_exist"`
+}
+
+// jobPayload is the JSON payload of a JOB_TYPE_SERVER_BACKUP job. It must match
+// serverBackupPayload in agent/internal/executor field for field.
+type jobPayload struct {
+	Destination  destinationPayload `json:"destination"`
+	RepoPassword string             `json:"repo_password"`
+	Tag          string             `json:"tag"`
+	Filename     string             `json:"filename"`
+	KeepLast     int                `json:"keep_last"`
+	// SkipForget leaves the older self-backups alone: set for an append-only
+	// destination, where restic forget cannot run.
+	SkipForget bool `json:"skip_forget"`
+}
+
+// Status is what the settings page and the dashboard show.
+type Status struct {
+	Settings
+	Outcome
+	// Supported is false when the database cannot be dumped (PostgreSQL
+	// without pg_dump); Reason says why.
+	Supported bool   `json:"supported"`
+	Reason    string `json:"unsupported_reason,omitempty"`
+	Driver    string `json:"driver"`
+	// DestinationName is empty when no destination is set or it was deleted.
+	DestinationName string `json:"destination_name"`
+	// AgentName is the destination's maintenance agent, which runs the
+	// self-backup. AgentProblem says why it cannot, empty when it can.
+	AgentName    string     `json:"agent_name"`
+	AgentProblem string     `json:"agent_problem"`
+	NextRunAt    *time.Time `json:"next_run_at"`
+	Overdue      bool       `json:"overdue"`
+}
+
+// Service schedules and dispatches the self-backup. Create it with New.
+type Service struct {
+	cron     gocron.Scheduler
+	settings repositories.SettingsRepository
+	dests    repositories.DestinationRepository
+	jobs     repositories.JobRepository
+	agents   repositories.AgentRepository
+	agentMgr AgentDispatcher
+	queue    Queue
+	src      Source
+	logger   *zap.Logger
+	now      func() time.Time
+	running  atomic.Bool
+	// reloadMu serialises Reload, so two saves cannot leave two cron entries.
+	reloadMu sync.Mutex
+}
+
+// New creates the service. src describes the database and data directory the
+// archive is made of. Call SetQueue, then Start.
+func New(
+	settings repositories.SettingsRepository,
+	dests repositories.DestinationRepository,
+	jobs repositories.JobRepository,
+	agents repositories.AgentRepository,
+	agentMgr AgentDispatcher,
+	src Source,
+	logger *zap.Logger,
+) (*Service, error) {
+	c, err := gocron.NewScheduler()
+	if err != nil {
+		return nil, fmt.Errorf("selfbackup: create scheduler: %w", err)
+	}
+	return &Service{
+		cron:     c,
+		settings: settings,
+		dests:    dests,
+		jobs:     jobs,
+		agents:   agents,
+		agentMgr: agentMgr,
+		src:      src,
+		logger:   logger.Named("self_backup"),
+		now:      time.Now,
+	}, nil
+}
+
+// SetQueue attaches the destination queue. Must be called before Start.
+func (s *Service) SetQueue(q Queue) { s.queue = q }
+
+// Start schedules the saved configuration and starts the scheduler.
+func (s *Service) Start(ctx context.Context) error {
+	if err := s.Reload(ctx); err != nil {
+		return err
+	}
+	s.cron.Start()
+	s.running.Store(true)
+	return nil
+}
+
+// Stop shuts the scheduler down, waiting for a tick in progress.
+func (s *Service) Stop() error {
+	if err := s.cron.Shutdown(); err != nil {
+		return fmt.Errorf("selfbackup: scheduler shutdown: %w", err)
+	}
+	s.running.Store(false)
+	return nil
+}
+
+// Reload replaces the cron entry with the saved settings. Called after the
+// settings are saved.
+func (s *Service) Reload(ctx context.Context) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
+	s.cron.RemoveByTags(cronTag)
+	cfg, _, err := LoadSettings(ctx, s.settings)
+	if err != nil {
+		return err
+	}
+	if !cfg.Enabled || cfg.Schedule == "" || cfg.DestinationID == nil {
+		s.logger.Info("self-backup not scheduled", zap.Bool("enabled", cfg.Enabled))
+		return nil
+	}
+	_, err = s.cron.NewJob(
+		gocron.CronJob(cfg.Schedule, false),
+		gocron.NewTask(s.tick),
+		gocron.WithTags(cronTag),
+		gocron.WithSingletonMode(gocron.LimitModeReschedule),
+	)
+	if err != nil {
+		return fmt.Errorf("selfbackup: schedule %q: %w", cfg.Schedule, err)
+	}
+	s.logger.Info("self-backup scheduled", zap.String("schedule", cfg.Schedule))
+	return nil
+}
+
+// tick runs one scheduled self-backup. A run that cannot even be dispatched
+// (agent offline, destination gone) is recorded as a failed outcome, so the
+// dashboard shows it instead of waiting for it to become overdue.
+func (s *Service) tick() {
+	ctx := context.Background()
+	cfg, _, err := LoadSettings(ctx, s.settings)
+	if err != nil {
+		s.logger.Warn("self-backup tick: load settings", zap.Error(err))
+		return
+	}
+	if !cfg.Enabled {
+		return
+	}
+	if _, err := s.run(ctx, cfg, ""); err != nil {
+		s.logger.Warn("self-backup tick did not dispatch", zap.Error(err))
+		if err := saveOutcome(ctx, s.settings, uuid.Nil, "failed", err.Error(), s.now()); err != nil {
+			s.logger.Warn("self-backup: record the failed tick", zap.Error(err))
+		}
+	}
+}
+
+// TriggerNow starts a self-backup immediately, also when the schedule is
+// disabled, as long as a destination is set. requestedBy is the admin's email.
+func (s *Service) TriggerNow(ctx context.Context, requestedBy string) (*db.Job, error) {
+	cfg, _, err := LoadSettings(ctx, s.settings)
+	if err != nil {
+		return nil, err
+	}
+	return s.run(ctx, cfg, requestedBy)
+}
+
+// ErrNotReady wraps every reason a self-backup cannot be dispatched now.
+var ErrNotReady = errors.New("the self-backup cannot run")
+
+// run checks that the self-backup can run, creates its job and starts it, or
+// queues it when the destination is busy.
+func (s *Service) run(ctx context.Context, cfg Settings, requestedBy string) (*db.Job, error) {
+	if err := Supported(s.src.Driver); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNotReady, err)
+	}
+	if cfg.DestinationID == nil {
+		return nil, fmt.Errorf("%w: no destination is configured", ErrNotReady)
+	}
+	dest, err := s.dests.GetByID(ctx, *cfg.DestinationID)
+	if errors.Is(err, repositories.ErrNotFound) {
+		return nil, fmt.Errorf("%w: the configured destination no longer exists", ErrNotReady)
+	}
+	if err != nil {
+		return nil, err
+	}
+	agentID, password, err := s.readiness(ctx, dest)
+	if err != nil {
+		return nil, err
+	}
+	active, err := s.jobs.HasActiveJobOfType(ctx, JobType, dest.ID)
+	if err != nil {
+		return nil, err
+	}
+	if active {
+		return nil, fmt.Errorf("%w: a self-backup is already queued or running", ErrNotReady)
+	}
+
+	job := &db.Job{AgentID: agentID, Type: JobType, Status: "pending", RequestedBy: requestedBy}
+	if err := s.jobs.Create(ctx, job); err != nil {
+		return nil, fmt.Errorf("selfbackup: create job: %w", err)
+	}
+	if err := s.jobs.CreateDestination(ctx, &db.JobDestination{JobID: job.ID, DestinationID: dest.ID, Status: "pending"}); err != nil {
+		s.logger.Error("selfbackup: create job destination", zap.String("job_id", job.ID.String()), zap.Error(err))
+	}
+
+	err = s.start(ctx, job, dest, cfg, password, s.queue.AdmitNew(job.ID, job.Type))
+	if errors.Is(err, destqueue.ErrNotAdmitted) {
+		return job, s.queue.Enqueue(ctx, job.ID)
+	}
+	return job, err
+}
+
+// readiness returns the agent that runs the self-backup of dest and the
+// repository password, or why the self-backup cannot run there.
+func (s *Service) readiness(ctx context.Context, dest *db.Destination) (uuid.UUID, string, error) {
+	if dest.RetentionAgentID == nil {
+		return uuid.Nil, "", fmt.Errorf("%w: the destination has no maintenance agent: choose one on the destination page", ErrNotReady)
+	}
+	agent, err := s.agents.GetByID(ctx, *dest.RetentionAgentID)
+	if err != nil {
+		return uuid.Nil, "", fmt.Errorf("%w: the maintenance agent of the destination was not found", ErrNotReady)
+	}
+	if !agent.ServerBackupAvailable {
+		return uuid.Nil, "", fmt.Errorf("%w: the maintenance agent %q is too old to run the self-backup: update it", ErrNotReady, agent.Name)
+	}
+	policies, err := s.dests.ListPoliciesByDestination(ctx, dest.ID)
+	if err != nil {
+		return uuid.Nil, "", err
+	}
+	password := destutil.RepoPassword(dest, policies)
+	if password == "" {
+		return uuid.Nil, "", fmt.Errorf("%w: the repository password of the destination is unknown: attach a policy or import the repository first", ErrNotReady)
+	}
+	if !s.agentMgr.IsConnected(agent.ID.String()) {
+		return uuid.Nil, "", fmt.Errorf("%w: the maintenance agent %q is offline", ErrNotReady, agent.Name)
+	}
+	return agent.ID, password, nil
+}
+
+// StartQueued implements destqueue.Starter for self-backups that waited for
+// their destination.
+func (s *Service) StartQueued(ctx context.Context, job *db.Job, admit destqueue.AdmitFunc) error {
+	destIDs, err := s.jobs.ListQueuedDestinationIDs(ctx, job.ID)
+	if err != nil {
+		return err
+	}
+	if len(destIDs) != 1 {
+		return s.failQueued(ctx, job.ID, "the self-backup has no destination left to run against")
+	}
+	dest, err := s.dests.GetByID(ctx, destIDs[0])
+	if errors.Is(err, repositories.ErrNotFound) {
+		return s.failQueued(ctx, job.ID, "the destination was deleted while the self-backup was waiting")
+	}
+	if err != nil {
+		return err
+	}
+	cfg, _, err := LoadSettings(ctx, s.settings)
+	if err != nil {
+		return err
+	}
+	if cfg.DestinationID == nil || *cfg.DestinationID != dest.ID {
+		return s.failQueued(ctx, job.ID, "the self-backup destination changed while this run was waiting")
+	}
+	if dest.RetentionAgentID == nil || *dest.RetentionAgentID != job.AgentID {
+		return s.failQueued(ctx, job.ID, "the destination's maintenance agent changed while the self-backup was waiting")
+	}
+	_, password, err := s.readiness(ctx, dest)
+	if err != nil {
+		return s.failQueued(ctx, job.ID, err.Error())
+	}
+	return s.start(ctx, job, dest, cfg, password, admit)
+}
+
+func (s *Service) failQueued(ctx context.Context, jobID uuid.UUID, msg string) error {
+	now := s.now().UTC()
+	if err := saveOutcome(ctx, s.settings, jobID, "failed", msg, now); err != nil {
+		s.logger.Warn("self-backup: record the failed run", zap.Error(err))
+	}
+	return s.jobs.UpdateStatus(ctx, jobID, "failed", nil, &now, msg)
+}
+
+// start claims the destination through admit and dispatches the job.
+func (s *Service) start(ctx context.Context, job *db.Job, dest *db.Destination, cfg Settings, password string, admit destqueue.AdmitFunc) error {
+	admitted, err := admit(ctx, []uuid.UUID{dest.ID})
+	if err != nil {
+		return fmt.Errorf("selfbackup: acquire destination: %w", err)
+	}
+	if !admitted {
+		return destqueue.ErrNotAdmitted
+	}
+	if err := s.dispatch(job, dest, cfg, password); err != nil {
+		if relErr := s.dests.ReleaseBusy(ctx, dest.ID, job.ID); relErr != nil {
+			s.logger.Error("selfbackup: release destination after dispatch failure", zap.Error(relErr))
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Service) dispatch(job *db.Job, dest *db.Destination, cfg Settings, password string) error {
+	payload, err := json.Marshal(jobPayload{
+		Destination: destinationPayload{
+			DestinationID: dest.ID.String(),
+			Type:          dest.Type,
+			RepoURL:       destutil.BuildRepoURL(dest),
+			Credentials:   string(dest.Credentials),
+			Config:        dest.Config,
+			Env:           destutil.BuildEnv(dest),
+			RepoMustExist: dest.RepoInitializedAt != nil,
+		},
+		RepoPassword: password,
+		Tag:          SnapshotTag,
+		Filename:     ArchiveFilename,
+		KeepLast:     cfg.KeepLast,
+		SkipForget:   dest.AppendOnly,
+	})
+	if err != nil {
+		return fmt.Errorf("selfbackup: encode payload: %w", err)
+	}
+	if err := s.agentMgr.Dispatch(job.AgentID.String(), &proto.JobAssignment{
+		JobId:   job.ID.String(),
+		Type:    proto.JobType_JOB_TYPE_SERVER_BACKUP,
+		Payload: payload,
+	}); err != nil {
+		return fmt.Errorf("selfbackup: dispatch: %w", err)
+	}
+	s.logger.Info("self-backup dispatched",
+		zap.String("job_id", job.ID.String()),
+		zap.String("destination_id", dest.ID.String()),
+		zap.String("agent_id", job.AgentID.String()),
+	)
+	return nil
+}
+
+// WriteArchive streams the self-backup archive to w. Called by the gRPC
+// server for the agent running a self-backup job.
+func (s *Service) WriteArchive(ctx context.Context, w io.Writer) error {
+	return WriteArchive(ctx, w, s.src)
+}
+
+// RecordOutcome stores the terminal status of a self-backup job. Jobs of any
+// other type are ignored. Called by the gRPC server when a job ends.
+func (s *Service) RecordOutcome(ctx context.Context, jobID uuid.UUID, status, errMsg string, at time.Time) {
+	job, err := s.jobs.GetByID(ctx, jobID)
+	if err != nil || job.Type != JobType {
+		return
+	}
+	if err := saveOutcome(ctx, s.settings, jobID, status, errMsg, at); err != nil {
+		s.logger.Warn("self-backup: record outcome", zap.String("job_id", jobID.String()), zap.Error(err))
+	}
+}
+
+// Status reports the configuration, the last outcome, the next run and
+// whether the self-backup is overdue.
+func (s *Service) Status(ctx context.Context) (Status, error) {
+	cfg, out, err := LoadSettings(ctx, s.settings)
+	if err != nil {
+		return Status{}, err
+	}
+	now := s.now().UTC()
+	st := Status{Settings: cfg, Outcome: out, Supported: true, Driver: s.src.Driver}
+	if st.Driver == "" {
+		st.Driver = DriverSQLite
+	}
+	if err := Supported(s.src.Driver); err != nil {
+		st.Supported, st.Reason = false, err.Error()
+	}
+	if cfg.DestinationID != nil {
+		if dest, err := s.dests.GetByID(ctx, *cfg.DestinationID); err == nil {
+			st.DestinationName = dest.Name
+			if dest.RetentionAgentID != nil {
+				if agent, err := s.agents.GetByID(ctx, *dest.RetentionAgentID); err == nil {
+					st.AgentName = agent.Name
+				}
+			}
+			if _, _, err := s.readiness(ctx, dest); err != nil {
+				st.AgentProblem = err.Error()
+			}
+		} else {
+			st.AgentProblem = fmt.Sprintf("%v: the configured destination no longer exists", ErrNotReady)
+		}
+	}
+	if cfg.Enabled {
+		st.NextRunAt = cfg.NextRun(now)
+		st.Overdue = overdue(cfg, out, now)
+	}
+	return st, nil
+}
+
+// overdue reports whether the run due after the last success (or after the
+// configuration changed, before any success) is more than overdueGrace late.
+func overdue(cfg Settings, out Outcome, now time.Time) bool {
+	base := out.LastSuccessAt
+	if base == nil || (cfg.ConfiguredAt != nil && cfg.ConfiguredAt.After(*base)) {
+		base = cfg.ConfiguredAt
+	}
+	if base == nil {
+		return false
+	}
+	due := cfg.NextRun(*base)
+	return due != nil && now.After(due.Add(overdueGrace))
+}

@@ -556,6 +556,8 @@ func (e *Executor) execute(ctx context.Context, job JobAssignment, sink LogSink,
 		e.executeCheck(jobCtx, job, sink, reporter)
 	case proto.JobType_JOB_TYPE_REPAIR:
 		e.executeRepair(jobCtx, job, sink, reporter)
+	case proto.JobType_JOB_TYPE_SERVER_BACKUP:
+		e.executeServerBackup(jobCtx, job, sink, reporter)
 	default:
 		// JOB_TYPE_BACKUP and unspecified types all run the backup handler.
 		e.executeBackup(jobCtx, job, sink, reporter)

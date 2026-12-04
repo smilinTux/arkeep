@@ -34,9 +34,15 @@ type RouterConfig struct {
 	// CheckScheduler runs each destination's integrity check on its own
 	// schedule (issue #307). Optional, like RetentionScheduler.
 	CheckScheduler *checkscheduler.CheckScheduler
-	AgentManager   *agentmanager.Manager
-	Logger         *zap.Logger
-	Hub            *websocket.Hub
+	// SelfBackup schedules and runs the server's own backup (ADR 0033).
+	// Optional: its routes answer 503 when nil.
+	SelfBackup SelfBackupService
+	// SecretKey is ARKEEP_SECRET_KEY. Only the recovery kit reads it: the kit
+	// is what restores a server whose key was lost with it.
+	SecretKey    string
+	AgentManager *agentmanager.Manager
+	Logger       *zap.Logger
+	Hub          *websocket.Hub
 
 	// Repositories — used directly by handlers that do not need service-layer logic.
 	Users         repositories.UserRepository
@@ -166,6 +172,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
 	userHandler := NewUserHandler(cfg.Users, cfg.RefreshTokens, cfg.APITokens, cfg.PasswordChanges, cfg.Audit, cfg.Logger)
 	notificationHandler := NewNotificationHandler(cfg.Notifications, cfg.Logger)
+	selfBackupHandler := NewSelfBackupHandler(cfg.SelfBackup, cfg.Settings, cfg.Destinations, cfg.Audit, cfg.Logger)
 	settingsHandler := NewSettingsHandler(cfg.OIDCProviders, cfg.Settings, cfg.Audit, cfg.LogRetention, cfg.JobReport, cfg.Logger)
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
@@ -388,6 +395,11 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				// Periodic snapshot sync
 				r.Get("/settings/snapshot-sync", settingsHandler.GetSnapshotSync)
 				r.Put("/settings/snapshot-sync", settingsHandler.UpsertSnapshotSync)
+
+				// Server self-backup (ADR 0033)
+				r.Get("/settings/self-backup", selfBackupHandler.Get)
+				r.Put("/settings/self-backup", selfBackupHandler.Update)
+				r.Post("/settings/self-backup/run", selfBackupHandler.Run)
 
 				// Notification delivery queue visibility
 				r.Get("/notifications/queue", notificationHandler.ListDeliveryQueue)

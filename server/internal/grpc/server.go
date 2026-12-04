@@ -92,6 +92,22 @@ type Server struct {
 	// because StreamJobsRequest does not carry capability fields and the DB
 	// model does not persist them.
 	capabilitiesCache map[string]*proto.AgentCapabilities
+
+	// serverBackup produces the server's self-backup archive and records the
+	// outcome of self-backup jobs. Nil until SetServerBackup is called: the
+	// FetchServerBackup stream is then refused.
+	serverBackup ServerBackupSource
+}
+
+// ServerBackupSource is the part of selfbackup.Service the gRPC server uses.
+type ServerBackupSource interface {
+	WriteArchive(ctx context.Context, w io.Writer) error
+	RecordOutcome(ctx context.Context, jobID uuid.UUID, status, errMsg string, at time.Time)
+}
+
+// SetServerBackup wires the self-backup service. Call before Serve.
+func (s *Server) SetServerBackup(sb ServerBackupSource) {
+	s.serverBackup = sb
 }
 
 // Config holds the configuration for the gRPC server.
@@ -367,6 +383,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			existing.Arch = req.Arch
 			existing.DockerAvailable = req.Capabilities != nil && req.Capabilities.Docker
 			existing.RepairAvailable = req.Capabilities != nil && req.Capabilities.Repair
+			existing.ServerBackupAvailable = req.Capabilities != nil && req.Capabilities.ServerBackup
 
 			if err := s.agentRepo.Update(ctx, existing); err != nil {
 				logger.Error("register: failed to update agent record", zap.Error(err))
@@ -409,6 +426,8 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 		Status:          "offline", // transitions to "online" when StreamJobs opens
 		DockerAvailable: req.Capabilities != nil && req.Capabilities.Docker,
 		RepairAvailable: req.Capabilities != nil && req.Capabilities.Repair,
+
+		ServerBackupAvailable: req.Capabilities != nil && req.Capabilities.ServerBackup,
 	}
 
 	if err := s.agentRepo.Create(ctx, agent); err != nil {
@@ -726,6 +745,12 @@ func (s *Server) ReportJobStatus(ctx context.Context, req *proto.JobStatusReport
 	// Non-fatal: goroutine, like the notifications above.
 	if s.destRepo != nil && (dbStatus == "succeeded" || dbStatus == "failed") {
 		go s.recordCheckOutcome(context.WithoutCancel(ctx), jobID, dbStatus, now)
+	}
+
+	// Record the outcome of a server self-backup (ADR 0033), so its status
+	// outlives job-log retention. Non-fatal: goroutine.
+	if s.serverBackup != nil && (dbStatus == "succeeded" || dbStatus == "failed" || dbStatus == "cancelled") {
+		go s.serverBackup.RecordOutcome(context.WithoutCancel(ctx), jobID, dbStatus, req.Message, now)
 	}
 
 	// Ping the policy's Healthchecks check (start, success, fail). Non-fatal:
