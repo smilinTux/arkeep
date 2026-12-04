@@ -211,8 +211,38 @@ func runMigrations(sqlDB *sql.DB, driver string, log *zap.Logger) error {
 	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
 		return fmt.Errorf("failed to apply migrations: %w", err)
 	}
+	if err := requireMigration61Columns(m, sqlDB, driver); err != nil {
+		return err
+	}
 
 	log.Info("database migrations applied successfully")
+	return nil
+}
+
+// requireMigration61Columns refuses a database recorded at version 61 or
+// later that lacks users.two_factor_disabled_at. Pre-release builds of the
+// server self-backup ran an earlier 000061 without that column; migrate
+// trusts the recorded version and never adds it, and the server would only
+// fail later, on the first login or two-factor change, with a bare SQL error.
+func requireMigration61Columns(m *migrate.Migrate, sqlDB *sql.DB, driver string) error {
+	version, _, err := m.Version()
+	if err != nil || version < 61 {
+		return nil
+	}
+	q := `SELECT count(*) FROM pragma_table_info('users') WHERE name = 'two_factor_disabled_at'`
+	if driver == "postgres" {
+		q = `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'two_factor_disabled_at'`
+	}
+	var n int
+	if err := sqlDB.QueryRow(q).Scan(&n); err != nil {
+		return fmt.Errorf("check the schema of migration 61: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("the database is at migration %d but has no column users.two_factor_disabled_at: "+
+			"a pre-release build of the server self-backup ran an earlier migration 61 on it. "+
+			"Restore a backup taken before that build, or, with the server stopped, add the column by hand: "+
+			"ALTER TABLE users ADD COLUMN two_factor_disabled_at TIMESTAMP NULL", version)
+	}
 	return nil
 }
 
