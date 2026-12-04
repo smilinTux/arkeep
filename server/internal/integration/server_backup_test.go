@@ -2,18 +2,26 @@ package integration_test
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
@@ -23,26 +31,53 @@ import (
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 )
 
-// selfBackupEnv is a live gRPC server with the self-backup service wired in.
+// selfBackupEnv is a live gRPC server under auto-PKI (the only mode in which
+// the self-backup runs) with the self-backup service wired in.
 type selfBackupEnv struct {
-	ts  *testServer
-	svc *selfbackup.Service
+	ts      *testServer
+	svc     *selfbackup.Service
+	tempDir string
 }
 
-func newSelfBackupEnv(t *testing.T) *selfBackupEnv {
+type selfBackupOpts struct {
+	streamTimeout time.Duration
+	// bulk adds an incompressible file of this size to the data directory,
+	// so the archive outgrows the gRPC flow-control windows and a reader
+	// that stops reading really stalls the stream.
+	bulk int
+}
+
+func newSelfBackupEnv(t *testing.T, opts ...selfBackupOpts) *selfBackupEnv {
 	t.Helper()
-	dataDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dataDir, "ca.key"), []byte("test-ca"), 0o600); err != nil {
-		t.Fatal(err)
+	var o selfBackupOpts
+	if len(opts) > 0 {
+		o = opts[0]
 	}
-	env := &selfBackupEnv{}
-	env.ts = newTestServer(t, func(srv *grpcserver.Server, ts *testServer) {
+	dataDir := t.TempDir()
+	autoCerts, err := grpcserver.EnsureCerts(dataDir, zap.NewNop())
+	if err != nil {
+		t.Fatalf("EnsureCerts: %v", err)
+	}
+	if o.bulk > 0 {
+		b := make([]byte, o.bulk)
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "bulk.bin"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := &selfBackupEnv{tempDir: t.TempDir()}
+	cfg := grpcserver.Config{AutoCerts: autoCerts, ServerBackupStreamTimeout: o.streamTimeout, ServerBackupJobPoll: 50 * time.Millisecond}
+	env.ts = newTestServerWithConfig(t, cfg, func(srv *grpcserver.Server, ts *testServer) {
 		svc, err := selfbackup.New(ts.settingsRepo, ts.destRepo, ts.jobRepo, ts.agentRepo, ts.agentMgr, selfbackup.Source{
-			Driver:  selfbackup.DriverSQLite,
-			DB:      ts.gdb,
-			DataDir: dataDir,
-			Version: "v-test",
-			TempDir: t.TempDir(),
+			Driver:             selfbackup.DriverSQLite,
+			DB:                 ts.gdb,
+			DataDir:            dataDir,
+			Version:            "v-test",
+			TempDir:            env.tempDir,
+			Required:           []string{"grpc/ca.crt", "grpc/ca.key", "grpc/server.crt", "grpc/server.key"},
+			AgentIdentityBound: true,
 		}, zap.NewNop())
 		if err != nil {
 			t.Fatalf("selfbackup.New: %v", err)
@@ -56,11 +91,37 @@ func newSelfBackupEnv(t *testing.T) *selfBackupEnv {
 	return env
 }
 
+// newCertAgent connects to an auto-PKI server with a freshly issued client
+// certificate, the way an enrolled agent does.
+func newCertAgent(t *testing.T, ts *testServer) *fakeAgent {
+	t.Helper()
+	certPEM, keyPEM, err := ts.autoCerts.IssueCertificate("arkeep-agent-" + uuid.NewString())
+	if err != nil {
+		t.Fatalf("IssueCertificate: %v", err)
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatalf("X509KeyPair: %v", err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(ts.autoCerts.CACertPEM)
+	conn, err := grpc.NewClient(ts.addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{cert},
+		RootCAs:      pool,
+		ServerName:   grpcserver.GRPCServerName,
+	})))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return &fakeAgent{conn: conn, client: proto.NewAgentServiceClient(conn)}
+}
+
 // connectAgent registers an agent (with the server_backup capability when
 // capable) and opens its job stream.
 func (e *selfBackupEnv) connectAgent(t *testing.T, capable bool) (*fakeAgent, <-chan *proto.JobAssignment) {
 	t.Helper()
-	a := newFakeAgent(t, e.ts.addr)
+	a := newCertAgent(t, e.ts)
 	resp, err := a.client.Register(context.Background(), &proto.RegisterRequest{
 		Hostname:     "self-backup-agent",
 		Version:      "0.0.0-test",
@@ -100,6 +161,9 @@ func (e *selfBackupEnv) configure(t *testing.T, agentID string) *db.Destination 
 	}, time.Now()); err != nil {
 		t.Fatalf("save settings: %v", err)
 	}
+	if _, err := e.svc.EnsureKey(ctx); err != nil {
+		t.Fatalf("EnsureKey: %v", err)
+	}
 	return dest
 }
 
@@ -114,43 +178,113 @@ func receive(t *testing.T, ch <-chan *proto.JobAssignment) *proto.JobAssignment 
 	}
 }
 
-// readArchive reads the whole FetchServerBackup stream and returns the names
-// of the tar entries.
-func readArchive(t *testing.T, a *fakeAgent, jobID string) ([]string, error) {
+// fetch reads the whole FetchServerBackup stream as the agent receives it,
+// still encrypted.
+func fetch(t *testing.T, a *fakeAgent, jobID string) ([]byte, error) {
 	t.Helper()
-	stream, err := a.client.FetchServerBackup(context.Background(), &proto.ServerBackupRequest{AgentId: a.agentID, JobId: jobID})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stream, err := a.client.FetchServerBackup(ctx, &proto.ServerBackupRequest{AgentId: a.agentID, JobId: jobID})
 	if err != nil {
 		return nil, err
 	}
-	pr, pw := io.Pipe()
-	go func() {
-		for {
-			chunk, err := stream.Recv()
-			if errors.Is(err, io.EOF) {
-				_ = pw.Close()
-				return
-			}
-			if err != nil {
-				_ = pw.CloseWithError(err)
-				return
-			}
-			if _, err := pw.Write(chunk.Data); err != nil {
-				return
-			}
+	var buf bytes.Buffer
+	for {
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return buf.Bytes(), nil
 		}
-	}()
+		if err != nil {
+			return buf.Bytes(), err
+		}
+		buf.Write(chunk.Data)
+	}
+}
+
+// entries decrypts an archive with the keys the server holds (the ones a
+// recovery kit carries) and returns the tar entry names.
+func (e *selfBackupEnv) entries(t *testing.T, archive []byte) []string {
+	t.Helper()
+	keys, err := selfbackup.LoadKeyring(context.Background(), e.ts.settingsRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := age.ParseIdentities(strings.NewReader(keys.IdentityFile()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := age.Decrypt(bytes.NewReader(archive), ids...)
+	if err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
 	var names []string
-	tr := tar.NewReader(pr)
+	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return names, nil
+			return names
 		}
 		if err != nil {
-			return names, err
+			t.Fatalf("tar: %v", err)
 		}
-		names = append(names, h.Name)
+		names = append(names, strings.TrimSuffix(h.Name, "/"))
 	}
+}
+
+// readArchive fetches and decrypts, returning the entry names.
+func (e *selfBackupEnv) readArchive(t *testing.T, a *fakeAgent, jobID string) ([]string, error) {
+	t.Helper()
+	b, err := fetch(t, a, jobID)
+	if err != nil {
+		return nil, err
+	}
+	return e.entries(t, b), nil
+}
+
+// stall opens a fetch and reads nothing after the first chunk, the way a hung
+// agent would. It returns a function that drains the stream and reports how
+// it ended.
+func stall(t *testing.T, a *fakeAgent, jobID string) func() error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	stream, err := a.client.FetchServerBackup(ctx, &proto.ServerBackupRequest{AgentId: a.agentID, JobId: jobID})
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if _, err := stream.Recv(); err != nil {
+		t.Fatalf("first chunk: %v", err)
+	}
+	return func() error {
+		for {
+			if _, err := stream.Recv(); err != nil {
+				if errors.Is(err, io.EOF) {
+					return nil
+				}
+				return err
+			}
+		}
+	}
+}
+
+// liveJob inserts a running self-backup job for agentID, as a second one the
+// service itself would never start.
+func (e *selfBackupEnv) liveJob(t *testing.T, agentID string) *db.Job {
+	t.Helper()
+	j := &db.Job{AgentID: uuid.MustParse(agentID), Type: selfbackup.JobType, Status: "running"}
+	if err := e.ts.jobRepo.Create(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func (e *selfBackupEnv) tempLeft(t *testing.T) []os.DirEntry {
+	t.Helper()
+	entries, err := os.ReadDir(e.tempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
 }
 
 // TestServerBackup_EndToEnd runs a self-backup through the real service and
@@ -190,11 +324,22 @@ func TestServerBackup_EndToEnd(t *testing.T) {
 	}
 
 	agent.reportStatus(t, a.JobId, proto.JobStatus_JOB_STATUS_RUNNING)
-	names, err := readArchive(t, agent, a.JobId)
+	archive, err := fetch(t, agent, a.JobId)
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
-	want := map[string]bool{"arkeep-server/MANIFEST.json": false, "arkeep-server/arkeep.db": false, "arkeep-server/data/ca.key": false}
+	// What the agent receives, and so what reaches the repository that every
+	// agent with its password can read, is ciphertext.
+	for _, clear := range []string{"MANIFEST", "BEGIN CERTIFICATE", "PRIVATE KEY", "SQLite format"} {
+		if bytes.Contains(archive, []byte(clear)) {
+			t.Errorf("%q is readable in the stream", clear)
+		}
+	}
+	if !bytes.HasPrefix(archive, []byte("age-encryption.org/v1")) {
+		t.Errorf("the stream is not an age file")
+	}
+	names := env.entries(t, archive)
+	want := map[string]bool{"arkeep-server/MANIFEST.json": false, "arkeep-server/arkeep.db": false, "arkeep-server/data/grpc/ca.key": false, "arkeep-server/data/grpc": false}
 	for _, n := range names {
 		if _, ok := want[n]; ok {
 			want[n] = true
@@ -206,6 +351,14 @@ func TestServerBackup_EndToEnd(t *testing.T) {
 		}
 	}
 
+	// One fetch per job: a second one, even while the job runs, is refused.
+	if _, err := fetch(t, agent, a.JobId); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("second fetch of the same job: %v, want FailedPrecondition", err)
+	}
+	if left := env.tempLeft(t); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+
 	agent.reportStatus(t, a.JobId, proto.JobStatus_JOB_STATUS_COMPLETED)
 	pollUntil(t, 2*time.Second, func() bool {
 		st, err := env.svc.Status(context.Background())
@@ -213,7 +366,7 @@ func TestServerBackup_EndToEnd(t *testing.T) {
 	})
 
 	// The job is over: the archive is no longer handed out.
-	if _, err := readArchive(t, agent, a.JobId); status.Code(err) != codes.FailedPrecondition {
+	if _, err := env.readArchive(t, agent, a.JobId); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("fetch after the job ended: %v, want FailedPrecondition", err)
 	}
 }
@@ -247,7 +400,7 @@ func TestFetchServerBackup_Refused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			names, err := readArchive(t, tt.agent, tt.jobID)
+			names, err := env.readArchive(t, tt.agent, tt.jobID)
 			if status.Code(err) != tt.want {
 				t.Errorf("err = %v, want %v", err, tt.want)
 			}
@@ -272,5 +425,100 @@ func TestServerBackup_RefusesAgentWithoutCapability(t *testing.T) {
 	case a := <-jobs:
 		t.Fatalf("the agent received %v", a.Type)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TestFetchServerBackup_OneStreamAndCancel: while one archive streams, another
+// job's fetch is refused; cancelling the job closes the stream even though
+// its reader has stopped reading; the temporary copy is then removed and the
+// next stream may start.
+func TestFetchServerBackup_OneStreamAndCancel(t *testing.T) {
+	env := newSelfBackupEnv(t, selfBackupOpts{bulk: 8 << 20})
+	a1, _ := env.connectAgent(t, true)
+	a2, _ := env.connectAgent(t, true)
+	j1 := env.liveJob(t, a1.agentID)
+	j2 := env.liveJob(t, a2.agentID)
+	if _, err := env.svc.EnsureKey(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	drain := stall(t, a1, j1.ID.String())
+	if _, err := fetch(t, a2, j2.ID.String()); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("parallel fetch: %v, want ResourceExhausted", err)
+	}
+
+	j1.Status = "cancelled"
+	if err := env.ts.jobRepo.Update(context.Background(), j1); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	err := drain()
+	if status.Code(err) != codes.Aborted || !strings.Contains(err.Error(), "cancelled") {
+		t.Fatalf("stream of a cancelled job ended with %v, want Aborted (cancelled)", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the stream took %s to close", d)
+	}
+	pollUntil(t, 5*time.Second, func() bool { return len(env.tempLeft(t)) == 0 })
+
+	names, err := env.readArchive(t, a2, j2.ID.String())
+	if err != nil || len(names) == 0 {
+		t.Fatalf("fetch after the first stream closed: %v", err)
+	}
+}
+
+// TestFetchServerBackup_Deadline: a stream still open at the deadline is cut,
+// and the temporary copy removed.
+func TestFetchServerBackup_Deadline(t *testing.T) {
+	env := newSelfBackupEnv(t, selfBackupOpts{bulk: 8 << 20, streamTimeout: 500 * time.Millisecond})
+	a, _ := env.connectAgent(t, true)
+	j := env.liveJob(t, a.agentID)
+	if _, err := env.svc.EnsureKey(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	drain := stall(t, a, j.ID.String())
+	time.Sleep(time.Second)
+	if err := drain(); status.Code(err) != codes.Aborted || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("stream past its deadline ended with %v, want Aborted (too long)", err)
+	}
+	pollUntil(t, 5*time.Second, func() bool { return len(env.tempLeft(t)) == 0 })
+}
+
+// TestServerBackup_RefusedWithoutCertificateIdentity: with the shared secret
+// only (external TLS or insecure mode) the agent ID is whatever the caller
+// sends, so the archive is never streamed and no job starts.
+func TestServerBackup_RefusedWithoutCertificateIdentity(t *testing.T) {
+	var svc *selfbackup.Service
+	ts := newTestServer(t, func(srv *grpcserver.Server, ts *testServer) {
+		var err error
+		svc, err = selfbackup.New(ts.settingsRepo, ts.destRepo, ts.jobRepo, ts.agentRepo, ts.agentMgr, selfbackup.Source{
+			Driver: selfbackup.DriverSQLite, DB: ts.gdb, TempDir: t.TempDir(),
+		}, zap.NewNop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.SetServerBackup(svc)
+	})
+	a := newFakeAgent(t, ts.addr)
+	resp, err := a.client.Register(context.Background(), &proto.RegisterRequest{
+		Hostname: "h", Version: "0.0.0-test", Os: "linux", Arch: "amd64",
+		Capabilities: &proto.AgentCapabilities{ServerBackup: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.agentID = resp.AgentId
+	j := &db.Job{AgentID: uuid.MustParse(a.agentID), Type: selfbackup.JobType, Status: "running"}
+	if err := ts.jobRepo.Create(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetch(t, a, j.ID.String()); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("fetch without auto-PKI: %v, want FailedPrecondition", err)
+	}
+	if _, err := svc.TriggerNow(context.Background(), ""); !errors.Is(err, selfbackup.ErrNotReady) {
+		t.Errorf("TriggerNow without auto-PKI: %v, want ErrNotReady", err)
+	}
+	if st, err := svc.Status(context.Background()); err != nil || st.Supported {
+		t.Errorf("status without auto-PKI: supported=%v, %v", st.Supported, err)
 	}
 }

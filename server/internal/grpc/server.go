@@ -98,7 +98,9 @@ type Server struct {
 	// FetchServerBackup stream is then refused.
 	serverBackup ServerBackupSource
 	// serverBackupGate limits archive streams: one at a time, one per job.
-	serverBackupGate serverBackupGate
+	serverBackupGate    serverBackupGate
+	serverBackupTimeout time.Duration
+	serverBackupPoll    time.Duration
 }
 
 // ServerBackupSource is the part of selfbackup.Service the gRPC server uses.
@@ -144,6 +146,11 @@ type Config struct {
 	// Metrics is the Prometheus metrics collector. Optional — if nil, no
 	// job metrics are recorded.
 	Metrics *metrics.Metrics
+	// ServerBackupStreamTimeout bounds one FetchServerBackup stream; zero
+	// means 4 hours. ServerBackupJobPoll is how often an open stream checks
+	// that its job is still live; zero means 5 seconds.
+	ServerBackupStreamTimeout time.Duration
+	ServerBackupJobPoll       time.Duration
 }
 
 // New creates a new Server instance with the given dependencies.
@@ -159,24 +166,26 @@ func New(
 	logger *zap.Logger,
 ) *Server {
 	return &Server{
-		agentManager:      agentManager,
-		agentRepo:         agentRepo,
-		jobRepo:           jobRepo,
-		snapshotRepo:      snapshotRepo,
-		policyRepo:        policyRepo,
-		destRepo:          destRepo,
-		hub:               hub,
-		pendingDispatch:   cfg.PendingDispatch,
-		queue:             cfg.Queue,
-		notifSvc:          cfg.NotifService,
-		pinger:            cfg.Pinger,
-		metrics:           cfg.Metrics,
-		logger:            logger.Named("grpc"),
-		sharedSecret:      cfg.SharedSecret,
-		tlsCertFile:       cfg.TLSCertFile,
-		tlsKeyFile:        cfg.TLSKeyFile,
-		autoCerts:         cfg.AutoCerts,
-		capabilitiesCache: make(map[string]*proto.AgentCapabilities),
+		agentManager:        agentManager,
+		agentRepo:           agentRepo,
+		jobRepo:             jobRepo,
+		snapshotRepo:        snapshotRepo,
+		policyRepo:          policyRepo,
+		destRepo:            destRepo,
+		hub:                 hub,
+		pendingDispatch:     cfg.PendingDispatch,
+		queue:               cfg.Queue,
+		notifSvc:            cfg.NotifService,
+		pinger:              cfg.Pinger,
+		metrics:             cfg.Metrics,
+		logger:              logger.Named("grpc"),
+		sharedSecret:        cfg.SharedSecret,
+		tlsCertFile:         cfg.TLSCertFile,
+		tlsKeyFile:          cfg.TLSKeyFile,
+		autoCerts:           cfg.AutoCerts,
+		serverBackupTimeout: cfg.ServerBackupStreamTimeout,
+		serverBackupPoll:    cfg.ServerBackupJobPoll,
+		capabilitiesCache:   make(map[string]*proto.AgentCapabilities),
 	}
 }
 

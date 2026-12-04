@@ -24,15 +24,16 @@ const serverBackupJobType = "server_backup"
 // message limit.
 const serverBackupChunkSize = 256 * 1024
 
-// Limits of the archive stream. Variables so tests can shorten them.
-var (
-	// serverBackupStreamTimeout bounds one FetchServerBackup stream. A stream
-	// still open after it is cut: the archive of a healthy server is minutes
-	// of work, and a stalled reader must not pin a database copy forever.
-	serverBackupStreamTimeout = 4 * time.Hour
-	// serverBackupJobPollInterval is how often an open stream checks that its
+// Default limits of the archive stream (Config overrides them).
+const (
+	// defaultServerBackupStreamTimeout bounds one FetchServerBackup stream. A
+	// stream still open after it is cut: the archive of a healthy server is
+	// minutes of work, and a stalled reader must not pin a database copy
+	// forever.
+	defaultServerBackupStreamTimeout = 4 * time.Hour
+	// defaultServerBackupJobPoll is how often an open stream checks that its
 	// job is still pending or running, so cancelling the job closes it.
-	serverBackupJobPollInterval = 5 * time.Second
+	defaultServerBackupJobPoll = 5 * time.Second
 )
 
 // serverBackupGate allows one archive stream at a time, server wide, and one
@@ -110,24 +111,44 @@ func (s *Server) FetchServerBackup(req *proto.ServerBackupRequest, stream proto.
 		s.logger.Warn("refused a server backup fetch", zap.String("job_id", req.JobId), zap.Error(err))
 		return err
 	}
-	defer s.serverBackupGate.release()
 
-	ctx, stop := context.WithTimeoutCause(ctx, serverBackupStreamTimeout, errors.New("the archive stream took too long"))
+	timeout := s.serverBackupTimeout
+	if timeout <= 0 {
+		timeout = defaultServerBackupStreamTimeout
+	}
+	ctx, stop := context.WithTimeoutCause(ctx, timeout, errors.New("the archive stream took too long"))
 	defer stop()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	go s.watchServerBackupJob(ctx, cancel, jobID)
 
-	w := bufio.NewWriterSize(serverBackupWriter{stream}, serverBackupChunkSize)
-	if err := s.serverBackup.WriteArchive(ctx, w); err != nil {
-		if cause := context.Cause(ctx); cause != nil {
-			err = cause
+	// The archive is written from its own goroutine. A reader that stops
+	// reading blocks Send on flow control, and Send only gives up when the
+	// RPC ends: returning from this handler on a deadline or a cancelled job
+	// is what ends it. The goroutine then fails its next Send, removes the
+	// temporary copy and only then frees the gate for the next stream.
+	done := make(chan error, 1)
+	go func() {
+		defer s.serverBackupGate.release()
+		w := bufio.NewWriterSize(serverBackupWriter{stream}, serverBackupChunkSize)
+		err := s.serverBackup.WriteArchive(ctx, w)
+		if err == nil {
+			err = w.Flush()
 		}
-		s.logger.Warn("server backup archive failed", zap.String("job_id", req.JobId), zap.Error(err))
-		return status.Error(codes.Aborted, "failed to produce the server backup: "+err.Error())
+		done <- err
+	}()
+	var werr error
+	select {
+	case werr = <-done:
+	case <-ctx.Done():
+		werr = ctx.Err()
 	}
-	if err := w.Flush(); err != nil {
-		return err
+	if werr != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			werr = cause
+		}
+		s.logger.Warn("server backup archive failed", zap.String("job_id", req.JobId), zap.Error(werr))
+		return status.Error(codes.Aborted, "failed to produce the server backup: "+werr.Error())
 	}
 	s.logger.Info("server backup archive sent", zap.String("job_id", req.JobId), zap.String("agent_id", agentID.String()))
 	return nil
@@ -140,7 +161,11 @@ func serverBackupJobLive(status string) bool {
 // watchServerBackupJob cancels the stream as soon as its job is no longer
 // pending or running (cancelled from the GUI, failed, interrupted).
 func (s *Server) watchServerBackupJob(ctx context.Context, cancel context.CancelCauseFunc, jobID uuid.UUID) {
-	t := time.NewTicker(serverBackupJobPollInterval)
+	poll := s.serverBackupPoll
+	if poll <= 0 {
+		poll = defaultServerBackupJobPoll
+	}
+	t := time.NewTicker(poll)
 	defer t.Stop()
 	for {
 		select {

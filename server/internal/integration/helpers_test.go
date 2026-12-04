@@ -56,6 +56,9 @@ type testServer struct {
 	settingsRepo repositories.SettingsRepository
 	gdb          *gorm.DB
 	cancel       context.CancelFunc // cancels the server context → graceful stop
+	// autoCerts is the server's PKI when it was started with one
+	// (newTestServerWithConfig): agents then connect with newCertAgent.
+	autoCerts *grpcserver.AutoCerts
 }
 
 // newTestServer starts a real gRPC server on a free loopback port backed by a
@@ -64,6 +67,13 @@ type testServer struct {
 // setup, when given, runs on the server and the new testServer before the
 // server starts serving, to wire optional dependencies without a data race.
 func newTestServer(t *testing.T, setup ...func(*grpcserver.Server, *testServer)) *testServer {
+	t.Helper()
+	return newTestServerWithConfig(t, grpcserver.Config{SharedSecret: testAgentSecret}, setup...)
+}
+
+// newTestServerWithConfig is newTestServer with its own server configuration,
+// for instance with AutoCerts to run under mTLS.
+func newTestServerWithConfig(t *testing.T, cfg grpcserver.Config, setup ...func(*grpcserver.Server, *testServer)) *testServer {
 	t.Helper()
 
 	gdb := dbtest.New(t)
@@ -77,7 +87,7 @@ func newTestServer(t *testing.T, setup ...func(*grpcserver.Server, *testServer))
 	hub := websocket.NewHub()
 
 	srv := grpcserver.New(
-		grpcserver.Config{SharedSecret: testAgentSecret},
+		cfg,
 		agentMgr,
 		agentRepo,
 		jobRepo,
@@ -106,6 +116,7 @@ func newTestServer(t *testing.T, setup ...func(*grpcserver.Server, *testServer))
 		settingsRepo: repositories.NewSettingsRepository(gdb),
 		gdb:          gdb,
 		cancel:       cancel,
+		autoCerts:    cfg.AutoCerts,
 	}
 	for _, f := range setup {
 		f(srv, ts)
