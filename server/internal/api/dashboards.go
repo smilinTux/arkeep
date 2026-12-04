@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 )
 
 // DashboardHandler serves the aggregated statistics endpoint used by the
@@ -19,6 +21,11 @@ import (
 type DashboardHandler struct {
 	repo   repositories.DashboardRepository
 	logger *zap.Logger
+	// selfBackup adds the server's own backup to the fleet health of an
+	// admin session. Optional.
+	selfBackup interface {
+		Status(ctx context.Context) (selfbackup.Status, error)
+	}
 }
 
 // NewDashboardHandler creates a new DashboardHandler.
@@ -176,6 +183,58 @@ type fleetHealthResponse struct {
 	Machines    []machineHealthResponse `json:"machines"`
 	// Destinations with retention or a check on schedule, worst first.
 	Destinations []destinationHealthResponse `json:"destinations"`
+	// ServerBackup is the server's own backup (ADR 0033), only for an admin
+	// signed in with a session, like the self-backup settings; absent
+	// otherwise.
+	ServerBackup *serverBackupHealthResponse `json:"server_backup,omitempty"`
+}
+
+// serverBackupHealthResponse is the server self-backup in the terms of the
+// fleet health: health is "failing" when the last run failed, "stale" when
+// it is overdue by the same automatic limit as a policy (twice the longest
+// interval of its schedule), "idle" when it is off, "healthy" otherwise.
+type serverBackupHealthResponse struct {
+	Health          string  `json:"health"`
+	Enabled         bool    `json:"enabled"`
+	Overdue         bool    `json:"overdue"`
+	LastStatus      string  `json:"last_status"`
+	LastJobID       string  `json:"last_job_id"`
+	LastSuccessAt   *string `json:"last_success_at"`
+	StaleAfterHours int     `json:"stale_after_hours"`
+}
+
+// serverBackupHealth returns the self-backup's fleet health for an admin
+// session, nil for anyone else or when its status cannot be read.
+func (h *DashboardHandler) serverBackupHealth(r *http.Request) *serverBackupHealthResponse {
+	if h.selfBackup == nil || apiTokenFromCtx(r.Context()) != nil {
+		return nil
+	}
+	if claims := claimsFromCtx(r.Context()); claims == nil || claims.Role != "admin" {
+		return nil
+	}
+	st, err := h.selfBackup.Status(r.Context())
+	if err != nil {
+		h.logger.Warn("failed to read the self-backup status", zap.Error(err))
+		return nil
+	}
+	health := "healthy"
+	switch {
+	case !st.Enabled:
+		health = "idle"
+	case st.LastStatus == "failed":
+		health = "failing"
+	case st.Overdue:
+		health = "stale"
+	}
+	return &serverBackupHealthResponse{
+		Health:          health,
+		Enabled:         st.Enabled,
+		Overdue:         st.Overdue,
+		LastStatus:      st.LastStatus,
+		LastJobID:       st.LastJobID,
+		LastSuccessAt:   rfc3339(st.LastSuccessAt),
+		StaleAfterHours: st.StaleAfterHours,
+	}
 }
 
 // destinationHealthResponse is one destination's maintenance: health is
@@ -255,7 +314,8 @@ type failingDestinationResponse struct {
 // Health handles GET /api/v1/dashboard/health: per machine, whether its
 // backups are in good shape and why not, worst first, with HealthDays days
 // of outcomes for a sparkline. Read-only and open to every signed-in user,
-// like the rest of the dashboard.
+// like the rest of the dashboard; an admin signed in with a session also gets
+// the server's own backup (server_backup).
 func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	health, err := h.repo.GetHealth(r.Context(), now, time.Local)
@@ -270,6 +330,7 @@ func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
 		Days:         repositories.HealthDays,
 		Machines:     make([]machineHealthResponse, len(health.Machines)),
 		Destinations: make([]destinationHealthResponse, len(health.Destinations)),
+		ServerBackup: h.serverBackupHealth(r),
 	}
 	for i, d := range health.Destinations {
 		dr := destinationHealthResponse{

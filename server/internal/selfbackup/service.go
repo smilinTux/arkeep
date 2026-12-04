@@ -37,14 +37,12 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/destqueue"
 	"github.com/arkeep-io/arkeep/server/internal/destutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 )
 
 // JobType is the Job.Type of a self-backup run.
 const JobType = "server_backup"
-
-// overdueGrace is how long after its due time a self-backup counts as overdue.
-const overdueGrace = time.Hour
 
 // cronTag names the single gocron entry of the service.
 const cronTag = "self-backup"
@@ -105,7 +103,12 @@ type Status struct {
 	AgentName    string     `json:"agent_name"`
 	AgentProblem string     `json:"agent_problem"`
 	NextRunAt    *time.Time `json:"next_run_at"`
-	Overdue      bool       `json:"overdue"`
+	// Overdue is the dashboard's staleness rule applied to the self-backup:
+	// no success for longer than StaleAfterHours, the automatic limit of its
+	// schedule (staleness.Limit), as for a policy or a destination's
+	// maintenance.
+	Overdue         bool `json:"overdue"`
+	StaleAfterHours int  `json:"stale_after_hours"`
 	// ArchivePublicKey is the age recipient new archives are encrypted to,
 	// empty before the first key exists; ArchiveKeys counts all the keys a
 	// recovery kit carries, at most MaxArchiveKeys; Keys lists them.
@@ -598,21 +601,24 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	if cfg.Enabled {
 		st.NextRunAt = cfg.NextRun(now)
-		st.Overdue = overdue(cfg, out, now)
+		limit := staleness.Limit(db.StaleAuto, cfg.Schedule, time.Local, now)
+		st.Overdue = overdue(cfg, out, limit, now)
+		st.StaleAfterHours = int(limit / time.Hour)
 	}
 	return st, nil
 }
 
-// overdue reports whether the run due after the last success (or after the
-// configuration changed, before any success) is more than overdueGrace late.
-func overdue(cfg Settings, out Outcome, now time.Time) bool {
+// overdue reports whether the self-backup has gone longer than limit without
+// a success, counted from the last success or, when the configuration changed
+// since (or before any success), from that change. A limit of 0 (a schedule
+// that never fires) is never overdue.
+func overdue(cfg Settings, out Outcome, limit time.Duration, now time.Time) bool {
 	base := out.LastSuccessAt
 	if base == nil || (cfg.ConfiguredAt != nil && cfg.ConfiguredAt.After(*base)) {
 		base = cfg.ConfiguredAt
 	}
-	if base == nil {
+	if base == nil || limit <= 0 {
 		return false
 	}
-	due := cfg.NextRun(*base)
-	return due != nil && now.After(due.Add(overdueGrace))
+	return now.Sub(*base) > limit
 }

@@ -208,6 +208,9 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
 	dashboardHandler := NewDashboardHandler(cfg.Dashboard, cfg.Logger)
+	if cfg.SelfBackup != nil {
+		dashboardHandler.selfBackup = cfg.SelfBackup
+	}
 	spaceHandler := NewSpaceHandler(cfg.Space, cfg.Destinations, cfg.Policies, cfg.Logger)
 	versionHandler := newVersionHandler(cfg.ServerVersion, cfg.UpdateCheck)
 	auditHandler := NewAuditHandler(cfg.Audit, cfg.Logger)

@@ -12,6 +12,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/db/dbtest"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/staleness"
 )
 
 func newSettingsRepo(t *testing.T) repositories.SettingsRepository {
@@ -122,6 +123,9 @@ func TestSaveOutcome(t *testing.T) {
 	}
 }
 
+// TestOverdue applies the dashboard's automatic staleness limit: twice the
+// longest interval of the schedule, so a daily self-backup is overdue after
+// 48 hours without a success, like a daily policy.
 func TestOverdue(t *testing.T) {
 	daily := "0 3 * * *"
 	at := func(s string) *time.Time {
@@ -131,23 +135,29 @@ func TestOverdue(t *testing.T) {
 		}
 		return &v
 	}
+	if got := staleness.Limit(db.StaleAuto, daily, time.UTC, *at("2026-01-01T00:00:00Z")); got != 48*time.Hour {
+		t.Fatalf("limit of a daily schedule = %v, want 48h", got)
+	}
+	limit := 48 * time.Hour
 	tests := []struct {
-		name string
-		cfg  Settings
-		out  Outcome
-		now  string
-		want bool
+		name  string
+		cfg   Settings
+		out   Outcome
+		limit time.Duration
+		now   string
+		want  bool
 	}{
-		{"never configured", Settings{Schedule: daily}, Outcome{}, "2026-01-10T00:00:00Z", false},
-		{"configured, first run not due yet", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{}, "2026-01-02T03:30:00Z", false},
-		{"configured, first run missed", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{}, "2026-01-02T04:01:00Z", true},
-		{"recent success", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{LastSuccessAt: at("2026-01-05T03:01:00Z")}, "2026-01-06T03:59:00Z", false},
-		{"success too old", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{LastSuccessAt: at("2026-01-05T03:01:00Z")}, "2026-01-06T04:01:00Z", true},
-		{"reconfigured after the last success", Settings{Schedule: daily, ConfiguredAt: at("2026-01-08T10:00:00Z")}, Outcome{LastSuccessAt: at("2026-01-05T03:01:00Z")}, "2026-01-09T03:30:00Z", false},
+		{"never configured", Settings{Schedule: daily}, Outcome{}, limit, "2026-01-10T00:00:00Z", false},
+		{"configured, one run missed", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{}, limit, "2026-01-03T09:59:00Z", false},
+		{"configured, two runs missed", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{}, limit, "2026-01-03T10:01:00Z", true},
+		{"recent success", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{LastSuccessAt: at("2026-01-05T03:01:00Z")}, limit, "2026-01-07T03:00:00Z", false},
+		{"success too old", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{LastSuccessAt: at("2026-01-05T03:01:00Z")}, limit, "2026-01-07T03:02:00Z", true},
+		{"reconfigured after the last success", Settings{Schedule: daily, ConfiguredAt: at("2026-01-08T10:00:00Z")}, Outcome{LastSuccessAt: at("2026-01-05T03:01:00Z")}, limit, "2026-01-09T03:30:00Z", false},
+		{"schedule that never fires", Settings{Schedule: daily, ConfiguredAt: at("2026-01-01T10:00:00Z")}, Outcome{}, 0, "2027-01-01T00:00:00Z", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := overdue(tt.cfg, tt.out, *at(tt.now)); got != tt.want {
+			if got := overdue(tt.cfg, tt.out, tt.limit, *at(tt.now)); got != tt.want {
 				t.Errorf("overdue = %v, want %v", got, tt.want)
 			}
 		})
