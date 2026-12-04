@@ -17,6 +17,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Server, ShieldCheck, BriefcaseBusiness, Camera, AlertCircle, CheckCircle, XCircle } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
+import ServerBackupStatus from '@/components/shared/ServerBackupStatus.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
@@ -194,6 +196,8 @@ async function fetchAll({ quiet = false }: FetchOptions = {}) {
 
 onMounted(fetchAll)
 
+const authStore = useAuthStore()
+
 // Refresh in place when something the dashboard counts changes on the server:
 // the recent jobs, and the counters of agents, policies, destinations (checks),
 // snapshots and jobs.
@@ -234,6 +238,9 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                 <RouterLink to="/destinations" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewDestinations') }}</RouterLink>
             </AlertDescription>
         </Alert>
+
+        <!-- Arkeep's own backup and recovery kit (ADR 0033), admins only. -->
+        <ServerBackupStatus v-if="authStore.isAdmin" />
 
         <!-- ── Stat cards ──────────────────────────────────────────────────────── -->
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

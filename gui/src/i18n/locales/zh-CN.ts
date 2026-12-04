@@ -292,6 +292,7 @@ const zhCN: MessageSchema = {
     retention: '保留清理',
     check: '完整性检查',
     repair: '修复',
+    server_backup: '服务器备份',
   },
   validation: {
     nameRequired: '名称为必填项',
@@ -436,6 +437,15 @@ const zhCN: MessageSchema = {
     upToDate: '已是最新 — {found}。',
   },
   dashboard: {
+    serverBackup: {
+      summary: '服务器备份：上次成功 {last}，下次运行 {next}。',
+      off: '服务器本身未被备份。',
+      overdue: '服务器自备份已逾期。',
+      failed: '上次服务器自备份失败。',
+      noKit: '尚未导出恢复工具包。',
+      staleKit: '恢复工具包已过期。',
+      open: '服务器备份设置',
+    },
     title: '仪表盘',
     subtitle: '备份基础设施总览。',
     checksFailed: '{destinations}中，有 {failed} 个启用完整性检查的目标存储在上次检查中失败。',

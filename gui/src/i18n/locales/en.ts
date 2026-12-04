@@ -298,6 +298,7 @@ const en = {
     retention: 'Retention',
     check: 'Check',
     repair: 'Repair',
+    server_backup: 'Server backup',
   },
   validation: {
     nameRequired: 'Name is required',
@@ -447,6 +448,15 @@ const en = {
     upToDate: 'Already up to date — {found}.',
   },
   dashboard: {
+    serverBackup: {
+      summary: 'Server backup: last success {last}, next run {next}.',
+      off: 'The server itself is not backed up.',
+      overdue: 'The server self-backup is overdue.',
+      failed: 'The last server self-backup failed.',
+      noKit: 'No recovery kit has been exported.',
+      staleKit: 'The recovery kit is out of date.',
+      open: 'Server backup settings',
+    },
     title: 'Dashboard',
     subtitle: 'Overview of your backup infrastructure.',
     // The noun follows the checked total, the pronoun the failed count:

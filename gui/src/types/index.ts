@@ -49,6 +49,9 @@ export const JobType = {
   // Repair: one restic repair command run under the destination's
   // maintenance mode (ADR 0026).
   Repair: 'repair',
+  // ServerBackup: the server's own database and data directory, written to
+  // a destination's repository by its maintenance agent (ADR 0033).
+  ServerBackup: 'server_backup',
 } as const
 export type JobType = (typeof JobType)[keyof typeof JobType]
 
