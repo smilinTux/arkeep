@@ -60,6 +60,11 @@ servers without `pg_dump`, or when you want the copy outside any repository.
    It does **not** contain `ARKEEP_SECRET_KEY` or `ARKEEP_AGENT_SECRET`.
    Keep the server key in your vault, and in the recovery kit.
 
+   The server image has no `pg_dump`: a server in Docker on PostgreSQL shows
+   the self-backup as unsupported. Back that database up with the manual
+   method in [PostgreSQL](#postgresql) below. On SQLite the image needs
+   nothing more.
+
 These snapshots are not listed under Snapshots and cannot be restored from
 the GUI: only the recovery kit with plain restic and age opens them. After
 each run, all but the newest N snapshots tagged `arkeep:server-self-backup`
@@ -133,12 +138,22 @@ repository password, the archive key or the server key changed since.
    the leaked kit carried (`restic forget --tag
    arkeep:server-key:<fingerprint> --prune`, fingerprints on the page), then
    Retire those keys.
-3. Change each repository password: `restic key add` a new one, `restic key
-   remove` the old key (or `restic key passwd`), then give Arkeep the new
-   password through the destination's Import (it stores it) or the policies.
+3. Change each repository password, in this order: `restic key add` a new
+   one; give Arkeep the new password through the destination's Import (it
+   stores it) or the policies; check that a backup and a snapshot sync work
+   with it; only then `restic key remove` the old key. Removing it first
+   stops every backup to that repository until Arkeep has the new one.
 4. If the leak may reach your storage credentials, rotate them at the
    provider; the kit holds only their names.
 5. Export a new kit and destroy every old copy.
+
+A new repository password does not fully revoke a leaked one. restic's
+master key never changes: the password only unlocks it, so anyone who opened
+the repository with the old password and kept the key file (or a copy of
+the repository) can still decrypt everything in it. Full revocation needs a
+new repository: `restic init` it, copy the snapshots over with `restic copy
+--from-repo <old repository>`, point the destination at it, then delete the
+old repository at the provider.
 
 `ARKEEP_SECRET_KEY` cannot be rotated: Arkeep has no way to re-encrypt its
 stored settings under a new key. The leaked kit keeps opening anything
@@ -177,12 +192,13 @@ tar -x -f arkeep-server.tar -C arkeep-restore
 cat arkeep-restore/arkeep-server/MANIFEST.json
 )
 
-# Put the files back (SQLite shown; for PostgreSQL the kit restores the
-# dump with pg_restore into an empty database instead of copying arkeep.db).
+# Put the files back, with the server stopped (SQLite shown; PostgreSQL
+# below). OWNER is the user the server runs as.
 (
 set -eu
 DATA=/var/lib/arkeep/data            # the server's --data-dir
 DB=/var/lib/arkeep/arkeep.db         # the server's --db-dsn
+OWNER=arkeep:arkeep                  # 100:101 for the Docker image
 DIR=$(dirname "$DB")
 case "$DIR" in /|/var|/var/lib|/usr|/usr/local|/etc|/opt|/srv|/home) echo "put the server's files in a directory of their own, not $DIR" >&2; exit 1;; esac
 mkdir -p "$DATA" "$DIR"
@@ -190,15 +206,48 @@ cp -a arkeep-restore/arkeep-server/data/. "$DATA"/
 cp arkeep-restore/arkeep-server/arkeep.db "$DB"
 chmod 700 "$DATA"/grpc
 # As root, every file copied and directory created belongs to root: give
-# them to the user the server runs as (arkeep:arkeep for a package install,
-# 100:101 for the Docker image, on the volume's path on the host).
+# them to OWNER.
 if [ "$(id -u)" = 0 ]; then
-  chown -R arkeep:arkeep "$DATA"
-  chown arkeep:arkeep "$DIR" "$DB"
+  chown -R "$OWNER" "$DATA"
+  chown "$OWNER" "$DIR" "$DB"
 fi
 )
 rm -rf arkeep-restore arkeep-server-keys.txt
 ```
+
+**PostgreSQL.** The kit restores the dump into a new, empty database that
+the server's own role owns, instead of copying `arkeep.db`:
+
+```bash
+PGDB=arkeep                          # the database name in --db-dsn; it must not exist yet
+APP_ROLE=arkeep                      # the role in --db-dsn, which will own every object
+PG="sudo -u postgres"                # runs a client as a database superuser
+$PG createdb -O "$APP_ROLE" "$PGDB"
+$PG pg_restore --no-owner --role="$APP_ROLE" --dbname "$PGDB" < arkeep-restore/arkeep-server/arkeep.pgdump
+```
+
+Without `--no-owner --role`, a restore run as the superuser leaves every
+table owned by the superuser, and the server gets permission denied on its
+own tables. With PostgreSQL in a container, run both clients there:
+`PG="docker exec -i -e PGUSER=<superuser> <postgres container>"`; the dump
+is read from standard input, so it stays on the host.
+
+**Docker, Compose and Swarm.** Stop the server first (`docker service scale
+<service>=0`, or `docker stop <container>`): Swarm's default update order
+stops the old task before starting the new one, but a restore under a
+running server is overwritten by it. If the volume was removed, create it
+again (`docker volume create <volume>`). Run the block on the host, with
+`OWNER=100:101` and `DATA` and `DB` under the host path of the volume or
+bind mount mounted at `/var/lib/arkeep`; for a named volume:
+
+```bash
+MP=$(docker volume inspect <volume> -f '{{.Mountpoint}}')
+# then, in the block: DATA="$MP/data" DB="$MP/arkeep.db" OWNER=100:101
+```
+
+Then start it again (`docker service scale <service>=1`, or `docker start
+<container>`). On NFS with `root_squash`, root cannot `chown`: run the block
+on the NFS server, or as uid 100.
 
 After a restore as root without the `chown`, the server refuses to start: it
 cannot write next to its SQLite database (the directory `mkdir -p` created
@@ -218,6 +267,15 @@ certificates: set a new value and keep it for future enrollments.
 (Installations on an external TLS certificate or insecure mode authenticate
 every agent call with that secret and need the original; the self-backup
 does not run on those.)
+
+**Testing a restore next to a live server.** A restored copy starts with the
+self-backup enabled, on the same schedule, the same destination and the
+same agents' certificates. Started beside the live server, it would write
+its own snapshots into the live repository, and its forget would count them
+against the live server's keep count. A self-backup runs only through a connected
+agent, so start a test copy with its agent port closed
+(`ARKEEP_GRPC_ADDR=127.0.0.1:9090`), turn the self-backup off under
+Settings, Server Backup, and only then let any agent reach it.
 
 Two things look odd after a restore and are expected:
 
@@ -653,3 +711,31 @@ dropdb -U postgres arkeep_verify
 - [ ] Note the current version (`GET /api/v1/version` or `arkeep-server version`)
 - [ ] Pull the new image / binary
 - [ ] Restart the server and verify `GET /health/ready` returns healthy
+
+## Rolling back an upgrade
+
+An older server refuses to start on a database a newer one has migrated: it
+does not know the newer schema version. Rolling back the binary or image is
+therefore not enough. Either:
+
+1. Restore the database backup taken before the upgrade (the checklist
+   above), then start the older version; anything written since the upgrade
+   is lost. Or
+2. Undo the newer migrations by hand, with the server stopped, and set the
+   recorded version back. For the server self-backup release (migration
+   61, back to 60), on SQLite:
+
+   ```bash
+   sqlite3 /var/lib/arkeep/arkeep.db <<'SQL'
+   ALTER TABLE users DROP COLUMN two_factor_disabled_at;
+   ALTER TABLE agents DROP COLUMN server_backup_available;
+   UPDATE schema_migrations SET version = 60, dirty = 0;
+   SQL
+   ```
+
+   On PostgreSQL the same statements through `psql`, with `dirty = false`.
+   The self-backup settings, archive keys and kit record stay in the
+   settings table, unused by the older version; snapshot records the
+   migration removed are not brought back (a snapshot sync finds them).
+
+Take a fresh backup before either, so the rollback itself can be undone.
