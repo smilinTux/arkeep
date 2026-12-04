@@ -2520,6 +2520,7 @@ const en = {
     finishingDetail: 'All {size} read. Uploading the data and saving the snapshot; restic reports no progress for this.',
     uploadEstimate: 'Uploading: about {done} of {total} sent (estimate from the upload limit)',
     uploadRate: 'up to {rate} (upload limit)',
+    uploadSoFar: 'about {done} of the {total} read so far sent (estimate from the upload limit)',
     timeLeftEstimate: 'about {time} left (estimate)',
     timeLeftEstimateShort: 'about {time} left (est.)',
     ariaFinishing: '{name}: finishing, no share known',

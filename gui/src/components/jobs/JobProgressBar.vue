@@ -5,13 +5,14 @@
  * the time left (or, for an integrity check, the phase it is in). A backup
  * that has read everything but still uploads shows a bar without a share and
  * "Finishing" (see backupStage), never 100% while it runs, with the estimated
- * time left of the upload when the agent estimates it (an upload limit).
+ * time left of the upload when the agent estimates it (an upload limit),
+ * which while reading also counts the upload backlog.
  */
 import { computed, type HTMLAttributes } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Progress } from '@/components/ui/progress'
 import { checkPhaseLabel, progressPercent } from '@/lib/jobUtils'
-import { backupStage, finishingUpload, runningPercent, secondsLeft, wholePercent } from '@/lib/jobProgress'
+import { backupStage, finishingUpload, readingSecondsLeft, readingUpload, runningPercent, secondsLeft, wholePercent } from '@/lib/jobProgress'
 import { formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { JobProgress } from '@/types'
@@ -31,6 +32,10 @@ const detail = computed(() => {
     if (props.progress.phase) return checkPhaseLabel(props.progress.phase)
     const upload = finishingUpload(props.progress)
     if (upload) return t('jobProgress.timeLeftEstimateShort', { time: formatDuration(upload.secondsLeft) })
+    if (readingUpload(props.progress)) {
+        const est = readingSecondsLeft(props.progress)
+        return est === null ? '' : t('jobProgress.timeLeftEstimateShort', { time: formatDuration(est) })
+    }
     const left = secondsLeft(props.progress)
     return left === null ? '' : t('jobProgress.timeLeftShort', { time: formatDuration(left) })
 })

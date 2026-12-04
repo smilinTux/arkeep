@@ -18,7 +18,7 @@ import StatusBadge from '@/components/shared/StatusBadge.vue'
 import StatusDot from '@/components/shared/StatusDot.vue'
 import { checkPercent, checkPhaseLabel, jobBadge, statusIcon } from '@/lib/jobUtils'
 import { jobStatus, type Status } from '@/lib/status'
-import { averageRate, backupStage, CHECK_PHASES, currentDestinationId, finishingUpload, runningPercent, secondsLeft, splitPath, wholePercent } from '@/lib/jobProgress'
+import { averageRate, backupStage, CHECK_PHASES, currentDestinationId, finishingUpload, readingSecondsLeft, readingUpload, runningPercent, secondsLeft, splitPath, wholePercent } from '@/lib/jobProgress'
 import { formatBytes, formatCount, formatDuration, formatElapsed, formatRate } from '@/lib/format'
 import type { Job, JobDestination, JobProgress } from '@/types'
 
@@ -86,9 +86,14 @@ const rounded = computed(() => wholePercent(percent.value ?? 0))
 // The rate restic measures is the read rate, which says nothing once
 // everything is read.
 const rate = computed(() => finishing.value ? null : props.rate ?? (rowProgress.value ? averageRate(rowProgress.value) : null))
-const left = computed(() => (rowProgress.value ? secondsLeft(rowProgress.value, rate.value) : null))
-// The agent's estimate of a throttled upload, once everything is read.
+// The agent's estimate of a throttled upload: while restic reads (the time
+// left then adds the backlog still to upload) and once everything is read.
+const reading = computed(() => (rowProgress.value ? readingUpload(rowProgress.value) : null))
 const upload = computed(() => (rowProgress.value ? finishingUpload(rowProgress.value) : null))
+const left = computed(() => {
+    if (!rowProgress.value) return null
+    return reading.value ? readingSecondsLeft(rowProgress.value, rate.value) : secondsLeft(rowProgress.value, rate.value)
+})
 const files = computed(() => props.currentFiles.slice(0, 2).map(splitPath))
 
 // Integrity check phases. restic reads pack data only when asked to, so the
@@ -219,8 +224,12 @@ const checkDone = computed(() => (props.checkCounts ? checkPercent(props.checkCo
                                         <span>{{ t('jobProgress.reading') }}</span>
                                         <span>{{ t('jobProgress.bytesOf', { done: formatBytes(rowProgress.bytes_done), total: formatBytes(rowProgress.total_bytes) }) }}</span>
                                         <span>{{ t('jobProgress.filesOf', rowProgress.total_files, { named: { done: formatCount(rowProgress.files_done), total: formatCount(rowProgress.total_files) } }) }}</span>
+                                        <span v-if="reading" data-testid="job-progress-upload-sent">
+                                            {{ t('jobProgress.uploadSoFar', { done: formatBytes(reading.done), total: formatBytes(reading.total) }) }}
+                                        </span>
                                     </template>
-                                    <span v-if="left !== null" class="text-foreground">{{ t('jobProgress.timeLeft', { time: formatDuration(left) }) }}</span>
+                                    <span v-if="left !== null && reading" class="text-foreground" data-testid="job-progress-left-estimate">{{ t('jobProgress.timeLeftEstimate', { time: formatDuration(left) }) }}</span>
+                                    <span v-else-if="left !== null" class="text-foreground">{{ t('jobProgress.timeLeft', { time: formatDuration(left) }) }}</span>
                                 </p>
                                 <p v-if="rowProgress.source" class="flex items-center gap-1.5 text-xs text-muted-foreground">
                                     <TerminalSquare class="size-3.5 shrink-0" aria-hidden="true" />

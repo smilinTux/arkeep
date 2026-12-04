@@ -29,4 +29,13 @@ describe('JobProgressBar', () => {
         expect(w.text()).toContain('about 6s left (est.)')
         expect(w.text()).not.toContain('100%')
     })
+
+    it('adds the upload backlog to the time left while a throttled backup reads', async () => {
+        const w = await render(progress({
+            percent_done: 0.5, bytes_done: 32, seconds_remaining: 10,
+            upload_estimate: { limit_bytes_per_second: 1024, total_bytes: 8192, bytes_done: 2048, seconds_remaining: 6 },
+        }))
+        expect(w.text()).toContain('50%')
+        expect(w.text()).toContain('about 16s left (est.)')
+    })
 })

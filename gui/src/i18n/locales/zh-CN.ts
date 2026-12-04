@@ -2465,6 +2465,7 @@ const zhCN: MessageSchema = {
     finishingDetail: '已读取全部 {size}。正在上传数据并保存快照，restic 不报告这一步的进度。',
     uploadEstimate: '正在上传：约已发送 {done} / {total}（根据上传限速估算）',
     uploadRate: '最高 {rate}（上传限速）',
+    uploadSoFar: '已读取的 {total} 中约已发送 {done}（根据上传限速估算）',
     timeLeftEstimate: '剩余约 {time}（估算）',
     timeLeftEstimateShort: '剩余约 {time}（估算）',
     ariaFinishing: '{name}：正在收尾，进度未知',
