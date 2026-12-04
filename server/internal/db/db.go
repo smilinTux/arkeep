@@ -224,6 +224,10 @@ func runMigrations(sqlDB *sql.DB, driver string, log *zap.Logger) error {
 // server self-backup ran an earlier 000061 without that column; migrate
 // trusts the recorded version and never adds it, and the server would only
 // fail later, on the first login or two-factor change, with a bare SQL error.
+//
+// Retire this guard, or move its check, when a later migration drops or
+// renames users.two_factor_disabled_at: from then on a database past that
+// migration lacks the column by design and would be refused here.
 func requireMigration61Columns(m *migrate.Migrate, sqlDB *sql.DB, driver string) error {
 	version, _, err := m.Version()
 	if err != nil || version < 61 {
