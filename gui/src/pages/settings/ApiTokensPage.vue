@@ -20,15 +20,15 @@ import type { ListColumn } from '@/components/shared/listColumns'
 
 const { t } = useI18n()
 
-// The token name leads; creation and last use give way first on narrow
-// tables, and Revoke always stays in reach.
+// The token name leads, with its owner under it as on the users page, so the
+// table fits the settings column from 1280 px up. Creation and last use give
+// way first on narrower tables, and Revoke always stays in reach.
 const columns = computed<ListColumn[]>(() => [
-    { key: 'user', label: t('apiTokens.page.colUser'), from: 'lg', class: 'text-sm' },
-    { key: 'name', label: t('common.name'), mobile: 'title', class: 'text-sm font-medium' },
+    { key: 'name', label: t('common.name'), mobile: 'title', class: 'min-w-40 whitespace-normal' },
     { key: 'hint', label: t('apiTokens.page.colToken') },
     { key: 'scope', label: t('apiTokens.colScope') },
-    { key: 'created', label: t('apiTokens.colCreated'), from: 'xl', mobile: 'hidden', class: 'text-sm text-muted-foreground whitespace-nowrap' },
-    { key: 'lastUsed', label: t('apiTokens.colLastUsed'), from: 'xl', mobileLabel: true, class: 'text-sm text-muted-foreground whitespace-nowrap' },
+    { key: 'created', label: t('apiTokens.colCreated'), from: 'lg', mobile: 'hidden', class: 'text-sm text-muted-foreground whitespace-nowrap' },
+    { key: 'lastUsed', label: t('apiTokens.colLastUsed'), from: 'lg', mobileLabel: true, class: 'text-sm text-muted-foreground whitespace-nowrap' },
     { key: 'expires', label: t('apiTokens.colExpires'), class: 'text-sm whitespace-nowrap' },
 ])
 
@@ -80,8 +80,10 @@ function isExpired(t: ApiToken): boolean {
 
         <ResponsiveList :items="tokens" :columns="columns" :loading="loading" :skeleton-rows="3"
             :label="t('apiTokens.title')">
-            <template #user="{ item: token }">{{ token.user_email }}</template>
-            <template #name="{ item: token }">{{ token.name }}</template>
+            <template #name="{ item: token }">
+                <span class="block text-sm font-medium">{{ token.name }}</span>
+                <span class="mt-0.5 block text-xs font-normal text-muted-foreground wrap-anywhere" data-testid="api-token-owner">{{ token.user_email }}</span>
+            </template>
             <template #hint="{ item: token }"><code class="text-xs">{{ token.hint }}…</code></template>
             <template #scope="{ item: token }">
                 <Badge variant="outline" data-testid="api-token-scope">{{ t(`apiTokens.scope.${token.scope}`) }}</Badge>
