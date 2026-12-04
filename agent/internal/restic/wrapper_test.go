@@ -1656,3 +1656,31 @@ func TestCommandSource_DoesNotSeeSecrets(t *testing.T) {
 		t.Errorf("exit status = %v, want 3", err)
 	}
 }
+
+func TestBuildReaderBackupArgs(t *testing.T) {
+	got := buildReaderBackupArgs(ReaderBackupOptions{Filename: "arkeep-server.tar", Tags: []string{"arkeep-server"}, Host: "h"})
+	want := []string{"backup", "--json", "--stdin", "--stdin-filename", "arkeep-server.tar", "--tag", "arkeep-server", "--host", "h"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestBuildForgetKeepLastArgs(t *testing.T) {
+	got, err := buildForgetKeepLastArgs("arkeep-server", 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"forget", "--json", "--group-by", "tags", "--tag", "arkeep-server", "--keep-last", "14"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if slices.Contains(got, "--prune") {
+		t.Error("the self-backup forget must not prune the shared repository")
+	}
+	if _, err := buildForgetKeepLastArgs("", 3); err == nil {
+		t.Error("an empty tag was accepted: the forget would cover every snapshot")
+	}
+	if _, err := buildForgetKeepLastArgs("arkeep-server", 0); err == nil {
+		t.Error("keep 0 was accepted: the forget would remove every self-backup")
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"gorm.io/gorm"
 
 	"github.com/arkeep-io/arkeep/server/internal/agentmanager"
 	"github.com/arkeep-io/arkeep/server/internal/db"
@@ -52,12 +53,17 @@ type testServer struct {
 	policyRepo   repositories.PolicyRepository
 	snapshotRepo repositories.SnapshotRepository
 	destRepo     repositories.DestinationRepository
+	settingsRepo repositories.SettingsRepository
+	gdb          *gorm.DB
 	cancel       context.CancelFunc // cancels the server context → graceful stop
 }
 
 // newTestServer starts a real gRPC server on a free loopback port backed by a
 // fresh SQLite in-memory database. t.Cleanup stops the server when the test ends.
-func newTestServer(t *testing.T) *testServer {
+//
+// setup, when given, runs on the server and the new testServer before the
+// server starts serving, to wire optional dependencies without a data race.
+func newTestServer(t *testing.T, setup ...func(*grpcserver.Server, *testServer)) *testServer {
 	t.Helper()
 
 	gdb := dbtest.New(t)
@@ -89,8 +95,6 @@ func newTestServer(t *testing.T) *testServer {
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	go func() { _ = srv.Serve(ctx, lis) }()
-
 	ts := &testServer{
 		addr:         lis.Addr().String(),
 		agentMgr:     agentMgr,
@@ -99,8 +103,15 @@ func newTestServer(t *testing.T) *testServer {
 		policyRepo:   policyRepo,
 		snapshotRepo: snapshotRepo,
 		destRepo:     destinationRepo,
+		settingsRepo: repositories.NewSettingsRepository(gdb),
+		gdb:          gdb,
 		cancel:       cancel,
 	}
+	for _, f := range setup {
+		f(srv, ts)
+	}
+
+	go func() { _ = srv.Serve(ctx, lis) }()
 
 	t.Cleanup(func() {
 		cancel()

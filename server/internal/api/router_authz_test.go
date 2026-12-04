@@ -41,6 +41,9 @@ func TestRouter_UserRoleIsReadOnly(t *testing.T) {
 		{http.MethodPost, "/api/v1/settings/notification-providers/test"},
 		{http.MethodPost, "/api/v1/users/" + id + "/password"},
 		{http.MethodGet, "/api/v1/api-tokens"},
+		{http.MethodGet, "/api/v1/settings/self-backup"},
+		{http.MethodPut, "/api/v1/settings/self-backup"},
+		{http.MethodPost, "/api/v1/settings/self-backup/run"},
 		{http.MethodDelete, "/api/v1/api-tokens/" + id},
 	}
 

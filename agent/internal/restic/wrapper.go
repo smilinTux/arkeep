@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.uber.org/zap"
@@ -538,38 +539,53 @@ func buildReaderBackupArgs(opts ReaderBackupOptions) []string {
 }
 
 // BackupFromReader stores everything read from r as one file of a new
-// snapshot. Unlike the other commands it is never retried after a lock
-// conflict: the stream cannot be read a second time. A read error from r
-// fails the backup, since restic sees a truncated stream otherwise.
+// snapshot. It is never retried after a lock conflict: the stream cannot be
+// read a second time.
+//
+// A read error from r must not end in a snapshot of a truncated stream, so
+// restic reads its stdin from a pipe this function owns: on an error, restic
+// is interrupted while the pipe is still open, and it exits without saving
+// a snapshot. Closing its stdin first would look like a normal end of input.
 func (w *Wrapper) BackupFromReader(ctx context.Context, dest Destination, opts ReaderBackupOptions, r io.Reader, onProgress ProgressFunc) (*BackupResult, error) {
 	if err := w.prepareRepository(ctx, dest); err != nil {
 		return nil, err
 	}
-	sr := &stickyErrReader{r: r}
-	var result BackupResult
-	err := w.runWithProgressOnce(ctx, dest, buildReaderBackupArgs(opts), sr, summaryInterceptor(&result, onProgress))
-	if sr.err != nil {
-		return nil, fmt.Errorf("restic: reading the backup stream: %w", sr.err)
-	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pr, pw, err := os.Pipe()
 	if err != nil {
-		return nil, backupError(dest, err)
+		return nil, fmt.Errorf("restic: create stdin pipe: %w", err)
+	}
+	exited := make(chan struct{})
+	copied := make(chan struct{})
+	var copyErr error
+	go func() {
+		defer close(copied)
+		if _, err := io.Copy(pw, r); err != nil {
+			copyErr = err
+			cancel()
+			<-exited
+		}
+		_ = pw.Close()
+	}()
+
+	var result BackupResult
+	runErr := w.runWithProgressOnce(ctx, dest, buildReaderBackupArgs(opts), pr, summaryInterceptor(&result, onProgress))
+	close(exited)
+	// Once restic has exited, closing the read end makes a copy still
+	// blocked on a full pipe fail instead of hanging.
+	_ = pr.Close()
+	<-copied
+
+	// A broken pipe only means restic stopped reading: its own error says why.
+	if copyErr != nil && !errors.Is(copyErr, syscall.EPIPE) {
+		return nil, fmt.Errorf("restic: reading the backup stream: %w", copyErr)
+	}
+	if runErr != nil {
+		return nil, backupError(dest, runErr)
 	}
 	return &result, nil
-}
-
-// stickyErrReader remembers the first error other than io.EOF returned by r.
-// restic only sees the end of its stdin, so the cause would be lost.
-type stickyErrReader struct {
-	r   io.Reader
-	err error
-}
-
-func (s *stickyErrReader) Read(p []byte) (int, error) {
-	n, err := s.r.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && s.err == nil {
-		s.err = err
-	}
-	return n, err
 }
 
 // ForgetKeepLast forgets all but the newest keep snapshots that carry tag,
