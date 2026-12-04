@@ -598,14 +598,15 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	if cfg.Enabled {
 		st.NextRunAt = cfg.NextRun(now)
-		st.Overdue = overdue(cfg, out, now)
+		st.Overdue = overdue(cfg, out, now, time.Local)
 	}
 	return st, nil
 }
 
 // overdue reports whether the run due after the last success (or after the
-// configuration changed, before any success) is more than overdueGrace late.
-func overdue(cfg Settings, out Outcome, now time.Time) bool {
+// configuration changed, before any success) is more than overdueGrace late,
+// reading the schedule in loc.
+func overdue(cfg Settings, out Outcome, now time.Time, loc *time.Location) bool {
 	base := out.LastSuccessAt
 	if base == nil || (cfg.ConfiguredAt != nil && cfg.ConfiguredAt.After(*base)) {
 		base = cfg.ConfiguredAt
@@ -613,6 +614,6 @@ func overdue(cfg Settings, out Outcome, now time.Time) bool {
 	if base == nil {
 		return false
 	}
-	due := cfg.NextRun(*base)
+	due := cfg.nextRunIn(*base, loc)
 	return due != nil && now.After(due.Add(overdueGrace))
 }

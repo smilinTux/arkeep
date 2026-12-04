@@ -147,9 +147,20 @@ func TestOverdue(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := overdue(tt.cfg, tt.out, *at(tt.now)); got != tt.want {
+			if got := overdue(tt.cfg, tt.out, *at(tt.now), time.UTC); got != tt.want {
 				t.Errorf("overdue = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestNextRunInLocalZone reads the schedule in the given zone, as the
+// scheduler runs it in the server's: 02:30 in UTC+2 is 00:30 UTC.
+func TestNextRunInLocalZone(t *testing.T) {
+	zone := time.FixedZone("plus2", 2*60*60)
+	from := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	got := Settings{Schedule: "30 2 * * *"}.nextRunIn(from, zone)
+	if want := time.Date(2026, 1, 2, 0, 30, 0, 0, time.UTC); got == nil || !got.Equal(want) {
+		t.Errorf("next run = %v, want %v", got, want)
 	}
 }

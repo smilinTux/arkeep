@@ -99,8 +99,13 @@ func (s Settings) Validate() error {
 }
 
 // NextRun returns the first scheduled run after t, or nil when the schedule is
-// empty or invalid.
+// empty or invalid. The schedule is read in the server's local time zone, as
+// the scheduler (gocron's default location) runs it.
 func (s Settings) NextRun(t time.Time) *time.Time {
+	return s.nextRunIn(t, time.Local)
+}
+
+func (s Settings) nextRunIn(t time.Time, loc *time.Location) *time.Time {
 	if s.Schedule == "" {
 		return nil
 	}
@@ -108,7 +113,7 @@ func (s Settings) NextRun(t time.Time) *time.Time {
 	if err != nil {
 		return nil
 	}
-	next := sched.Next(t).UTC()
+	next := sched.Next(t.In(loc)).UTC()
 	return &next
 }
 
