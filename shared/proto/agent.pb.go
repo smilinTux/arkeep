@@ -68,8 +68,10 @@ const (
 	JobType_JOB_TYPE_REPAIR JobType = 10
 	// JOB_TYPE_SERVER_BACKUP backs up the Arkeep server itself: the agent opens
 	// FetchServerBackup, stores the archive as one restic snapshot read from
-	// stdin and tagged "arkeep-server", then forgets all but the newest
-	// keep_last of those snapshots. Run by the destination's maintenance agent.
+	// stdin, tagged with the self-backup tag and the tag of its archive key
+	// (both given in the payload), then forgets all but the newest keep_last
+	// snapshots with the self-backup tag. Run by the destination's maintenance
+	// agent.
 	JobType_JOB_TYPE_SERVER_BACKUP JobType = 11
 )
 

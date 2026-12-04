@@ -19,9 +19,12 @@ type serverBackupPayload struct {
 	Destination  destinationPayload `json:"destination"`
 	RepoPassword string             `json:"repo_password"`
 	Tag          string             `json:"tag"`
-	Filename     string             `json:"filename"`
-	KeepLast     int                `json:"keep_last"`
-	SkipForget   bool               `json:"skip_forget"`
+	// KeyTag names the archive key the archive is encrypted to; it is added
+	// to the snapshot next to Tag. Forget is scoped by Tag alone.
+	KeyTag     string `json:"key_tag"`
+	Filename   string `json:"filename"`
+	KeepLast   int    `json:"keep_last"`
+	SkipForget bool   `json:"skip_forget"`
 }
 
 // ServerBackupOpener opens the server's self-backup archive of a job (the
@@ -97,7 +100,7 @@ func (e *Executor) executeServerBackup(ctx context.Context, job JobAssignment, s
 
 	result, err := e.wrapper.BackupFromReader(ctx, d, restic.ReaderBackupOptions{
 		Filename: payload.Filename,
-		Tags:     []string{payload.Tag},
+		Tags:     serverBackupTags(payload),
 		Host:     e.hostname,
 	}, archive, nil)
 	if ctx.Err() != nil {
@@ -134,4 +137,13 @@ func (e *Executor) executeServerBackup(ctx context.Context, job JobAssignment, s
 
 	reporter.ReportDestinationResult(job.JobID, destID, "succeeded", result.SnapshotID, startedAt, &result.Summary, 0, "")
 	reporter.ReportStatus(job.JobID, "succeeded", "server self-backup stored as snapshot "+result.SnapshotID)
+}
+
+// serverBackupTags are the tags of the self-backup snapshot: the self-backup
+// tag and, when the server sent one, the tag of the archive key.
+func serverBackupTags(p serverBackupPayload) []string {
+	if p.KeyTag == "" || p.KeyTag == p.Tag {
+		return []string{p.Tag}
+	}
+	return []string{p.Tag, p.KeyTag}
 }

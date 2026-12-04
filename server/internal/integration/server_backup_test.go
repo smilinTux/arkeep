@@ -272,7 +272,12 @@ func stall(t *testing.T, a *fakeAgent, jobID string) func() error {
 // service itself would never start.
 func (e *selfBackupEnv) liveJob(t *testing.T, agentID string) *db.Job {
 	t.Helper()
-	j := &db.Job{AgentID: uuid.MustParse(agentID), Type: selfbackup.JobType, Status: "running"}
+	keys, err := e.svc.EnsureKey(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := `{"archive_key":"` + keys[len(keys)-1].Fingerprint() + `"}`
+	j := &db.Job{AgentID: uuid.MustParse(agentID), Type: selfbackup.JobType, Status: "running", Params: params}
 	if err := e.ts.jobRepo.Create(context.Background(), j); err != nil {
 		t.Fatal(err)
 	}
@@ -312,16 +317,30 @@ func TestServerBackup_EndToEnd(t *testing.T) {
 		} `json:"destination"`
 		RepoPassword string `json:"repo_password"`
 		Tag          string `json:"tag"`
+		KeyTag       string `json:"key_tag"`
 		Filename     string `json:"filename"`
 		KeepLast     int    `json:"keep_last"`
 	}
 	if err := json.Unmarshal(a.Payload, &p); err != nil {
 		t.Fatal(err)
 	}
+	keys, err := selfbackup.LoadKeyring(context.Background(), env.ts.settingsRepo)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keyring: %d keys, %v", len(keys), err)
+	}
+	if want := selfbackup.KeyTagPrefix + keys[0].Fingerprint(); p.KeyTag != want {
+		t.Errorf("key tag = %q, want %q", p.KeyTag, want)
+	}
 	if p.Destination.DestinationID != dest.ID.String() || p.Destination.RepoURL != "/srv/repo" ||
 		p.RepoPassword != "test-repo-password" || p.Tag != selfbackup.SnapshotTag ||
 		p.Filename != selfbackup.ArchiveFilename || p.KeepLast != 3 {
 		t.Errorf("payload = %+v", p)
+	}
+
+	// The job is still pending: its agent has not reported it running, so
+	// the archive is refused, and the refusal does not use up the one fetch.
+	if _, err := fetch(t, agent, a.JobId); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("fetch of a pending job: %v, want FailedPrecondition", err)
 	}
 
 	agent.reportStatus(t, a.JobId, proto.JobStatus_JOB_STATUS_RUNNING)
@@ -533,5 +552,47 @@ func TestServerBackup_RefusedWithoutCertificateIdentity(t *testing.T) {
 	}
 	if st, err := svc.Status(context.Background()); err != nil || st.Supported {
 		t.Errorf("status without auto-PKI: supported=%v, %v", st.Supported, err)
+	}
+}
+
+// TestServerBackup_ArchiveKeyOfJob checks that the archive of a job is
+// encrypted to the key chosen when the job was created, also when the key is
+// rotated before the agent fetches it, and that the archive of a job whose key
+// was removed is refused rather than encrypted to another key.
+func TestServerBackup_ArchiveKeyOfJob(t *testing.T) {
+	env := newSelfBackupEnv(t)
+	agent, jobs := env.connectAgent(t, true)
+	env.configure(t, agent.agentID)
+
+	job, err := env.svc.TriggerNow(context.Background(), "")
+	if err != nil {
+		t.Fatalf("TriggerNow: %v", err)
+	}
+	receive(t, jobs)
+	before, err := selfbackup.LoadKeyring(context.Background(), env.ts.settingsRepo)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("keyring: %d keys, %v", len(before), err)
+	}
+	if _, err := env.svc.RotateKey(context.Background()); err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+
+	agent.reportStatus(t, job.ID.String(), proto.JobStatus_JOB_STATUS_RUNNING)
+	archive, err := fetch(t, agent, job.ID.String())
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if _, err := age.Decrypt(bytes.NewReader(archive), before[0].Identity); err != nil {
+		t.Errorf("the archive does not open with the key of its job: %v", err)
+	}
+
+	// A job that records a key no longer in the keyring gets no archive.
+	gone := env.liveJob(t, agent.agentID)
+	gone.Params = `{"archive_key":"0000000000000000"}`
+	if err := env.ts.gdb.Model(gone).Update("params", gone.Params).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fetch(t, agent, gone.ID.String()); status.Code(err) != codes.Aborted {
+		t.Errorf("fetch with a retired key: %v, want Aborted", err)
 	}
 }

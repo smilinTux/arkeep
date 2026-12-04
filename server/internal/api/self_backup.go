@@ -20,6 +20,7 @@ type SelfBackupService interface {
 	TriggerNow(ctx context.Context, requestedBy string) (*db.Job, error)
 	EnsureKey(ctx context.Context) (selfbackup.Keyring, error)
 	RotateKey(ctx context.Context) (selfbackup.Keyring, error)
+	RetireKey(ctx context.Context, fingerprint string, force bool) (selfbackup.Keyring, error)
 }
 
 // SelfBackupHandler serves the server self-backup settings (ADR 0033).
@@ -116,6 +117,7 @@ func (h *SelfBackupHandler) Update(w http.ResponseWriter, r *http.Request) {
 		"destination_id": dest,
 		"schedule":       saved.Schedule,
 		"keep_last":      saved.KeepLast,
+		"stream_timeout": saved.StreamTimeoutMinutes,
 	})
 	h.Get(w, r)
 }
@@ -155,6 +157,10 @@ func (h *SelfBackupHandler) RotateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keys, err := h.svc.RotateKey(r.Context())
+	if errors.Is(err, selfbackup.ErrTooManyKeys) {
+		ErrConflict(w, err.Error())
+		return
+	}
 	if err != nil {
 		h.logger.Error("failed to rotate the self-backup archive key", zap.Error(err))
 		ErrInternal(w)
@@ -166,4 +172,50 @@ func (h *SelfBackupHandler) RotateKey(w http.ResponseWriter, r *http.Request) {
 		"keys":       len(keys),
 	})
 	Ok(w, map[string]any{"public_key": pub, "keys": len(keys)})
+}
+
+type retireKeyRequest struct {
+	Fingerprint string `json:"fingerprint"`
+	// Force retires the key although a destination that held self-backups
+	// with it was deleted from Arkeep and cannot be checked.
+	Force bool `json:"force"`
+}
+
+// RetireKey handles POST /api/v1/settings/self-backup/retire-key (admin,
+// session only): remove an archive key, so kits exported from now on no
+// longer carry it. Refused (409) for the newest key, while a self-backup runs,
+// and while a repository still holds a snapshot encrypted to it: the message
+// says which and what to forget first.
+func (h *SelfBackupHandler) RetireKey(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		ErrServiceUnavailable(w, "the server self-backup is not available")
+		return
+	}
+	var req retireKeyRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Fingerprint == "" {
+		ErrBadRequest(w, "fingerprint is required")
+		return
+	}
+	keys, err := h.svc.RetireKey(r.Context(), req.Fingerprint, req.Force)
+	switch {
+	case errors.Is(err, selfbackup.ErrKeyNotFound):
+		ErrNotFound(w)
+		return
+	case errors.Is(err, selfbackup.ErrCurrentKey), errors.Is(err, selfbackup.ErrKeyInUse):
+		ErrConflict(w, err.Error())
+		return
+	case err != nil:
+		h.logger.Error("failed to retire a self-backup archive key", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	logAudit(r, h.auditRepo, h.logger, "settings.self_backup.retire_key", "settings", "", map[string]any{
+		"fingerprint": req.Fingerprint,
+		"force":       req.Force,
+		"keys":        len(keys),
+	})
+	Ok(w, map[string]any{"keys": len(keys)})
 }

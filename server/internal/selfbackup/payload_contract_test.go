@@ -27,6 +27,7 @@ func TestServerBackupPayloadContract(t *testing.T) {
 		},
 		RepoPassword: "repo-secret",
 		Tag:          SnapshotTag,
+		KeyTag:       KeyTagPrefix + "0123456789abcdef",
 		Filename:     ArchiveFilename,
 		KeepLast:     14,
 		SkipForget:   true,

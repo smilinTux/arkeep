@@ -12,24 +12,39 @@ import (
 )
 
 // TestBackupFromReader_RoundTripAndKeepLast stores three streams as stdin
-// snapshots with one tag, keeps the newest two, and reads the newest back with
-// restic dump: what plain restic does in the recovery kit's commands. A
-// snapshot without the tag survives the forget.
+// snapshots with the self-backup tag and the tag of their archive key (two
+// different keys), keeps the newest two across both keys, and reads the
+// newest back with restic dump: what plain restic does in the recovery kit's
+// commands. Snapshots of the user that carry the old tag of earlier builds, a
+// tag differing only in case, a longer tag with the same prefix, or the key
+// tag alone all survive the forget.
 func TestBackupFromReader_RoundTripAndKeepLast(t *testing.T) {
 	ctx := context.Background()
 	w := restictest.Wrapper(t)
 	dest := restictest.NewInitializedLocalRepo(t)
+	const tag = "arkeep:server-self-backup"
 
-	other, err := w.BackupFromReader(ctx, dest, restic.ReaderBackupOptions{Filename: "other.bin", Tags: []string{"policy:x"}}, strings.NewReader("unrelated"), nil)
-	if err != nil {
-		t.Fatalf("backup other: %v", err)
+	foreign := map[string]bool{}
+	for _, tags := range [][]string{
+		{"policy:x"},
+		{"arkeep-server"},
+		{"Arkeep:Server-Self-Backup"},
+		{"arkeep:server-self-backup-old"},
+		{"arkeep:server-key:aaaaaaaaaaaaaaaa"},
+	} {
+		res, err := w.BackupFromReader(ctx, dest, restic.ReaderBackupOptions{Filename: "other.bin", Tags: tags}, strings.NewReader("unrelated"), nil)
+		if err != nil {
+			t.Fatalf("backup %v: %v", tags, err)
+		}
+		foreign[res.SnapshotID] = true
 	}
 
 	var last string
+	keyTags := []string{"arkeep:server-key:aaaaaaaaaaaaaaaa", "arkeep:server-key:aaaaaaaaaaaaaaaa", "arkeep:server-key:bbbbbbbbbbbbbbbb"}
 	for i, body := range []string{"archive one", "archive two", "archive three"} {
 		res, err := w.BackupFromReader(ctx, dest, restic.ReaderBackupOptions{
 			Filename: "arkeep-server.tar",
-			Tags:     []string{"arkeep-server"},
+			Tags:     []string{tag, keyTags[i]},
 			Host:     "test-host",
 		}, strings.NewReader(body), nil)
 		if err != nil {
@@ -41,24 +56,24 @@ func TestBackupFromReader_RoundTripAndKeepLast(t *testing.T) {
 		last = res.SnapshotID
 	}
 
-	if err := w.ForgetKeepLast(ctx, dest, "arkeep-server", 2); err != nil {
+	if err := w.ForgetKeepLast(ctx, dest, tag, 2); err != nil {
 		t.Fatalf("forget: %v", err)
 	}
 	snaps, err := w.Snapshots(ctx, dest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tagged, untagged := 0, 0
+	tagged, kept := 0, 0
 	for _, s := range snaps {
 		switch {
-		case len(s.Tags) == 1 && s.Tags[0] == "arkeep-server":
+		case foreign[s.ID]:
+			kept++
+		case len(s.Tags) == 2:
 			tagged++
-		case s.ID == other.SnapshotID:
-			untagged++
 		}
 	}
-	if tagged != 2 || untagged != 1 {
-		t.Errorf("after forget: %d tagged, %d other snapshots, want 2 and 1 (%+v)", tagged, untagged, snaps)
+	if tagged != 2 || kept != len(foreign) {
+		t.Errorf("after forget: %d self-backups, %d other snapshots, want 2 and %d (%+v)", tagged, kept, len(foreign), snaps)
 	}
 
 	var out bytes.Buffer

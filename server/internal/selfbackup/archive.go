@@ -30,8 +30,22 @@ const (
 	// tar -x` reads it back.
 	ArchiveFilename = "arkeep-server.tar.age"
 	// SnapshotTag marks every self-backup snapshot, so they can be listed
-	// without Arkeep: `restic snapshots --tag arkeep-server`.
-	SnapshotTag = "arkeep-server"
+	// without Arkeep: `restic snapshots --tag arkeep:server-self-backup`. It
+	// is namespaced so that no tag a user picks by hand is mistaken for it:
+	// restic forget runs on exactly this tag.
+	SnapshotTag = "arkeep:server-self-backup"
+	// KeyTagPrefix, followed by the key's fingerprint (Key.Fingerprint),
+	// marks which archive key a self-backup snapshot is encrypted to, so the
+	// snapshots of a retired or leaked key can be found and forgotten.
+	KeyTagPrefix = "arkeep:server-key:"
+	// TempDirName is the working directory for the database copy, inside
+	// the data directory: it holds a plaintext copy of the database while an
+	// archive is written, so it lives next to the data it copies, at mode
+	// 0700, and not in a shared /tmp. It is left out of the archive and swept
+	// at startup (SweepTemp).
+	TempDirName = ".selfbackup-tmp"
+	// tempPrefix names each run's directory inside TempDirName.
+	tempPrefix = "arkeep-selfbackup-"
 
 	archiveRoot      = "arkeep-server"
 	manifestName     = archiveRoot + "/MANIFEST.json"
@@ -67,7 +81,7 @@ type Source struct {
 	// Version is the server version, recorded in the manifest.
 	Version string
 	// TempDir is where the dump is written before it is streamed. Empty uses
-	// os.TempDir.
+	// TempDirName inside DataDir, or os.TempDir when there is no DataDir.
 	TempDir string
 	// Required lists files, relative to DataDir, that must be in the archive:
 	// the CA under auto-PKI. A data directory without them fails the backup
@@ -123,13 +137,19 @@ func Supported(driver string) error {
 // manifest, a consistent dump of the database and the data directory,
 // encrypted with age to src.Recipient before a byte leaves the server, so the
 // agent and the repository only ever hold ciphertext. The dump is first
-// written to a private temporary directory (tar needs each entry's size up
-// front), which is removed on every path out of this function.
+// written to a private working directory (tar needs each entry's size up
+// front), which is removed on every path out of this function that the
+// process survives; one left by a crash is removed at the next start
+// (SweepTemp).
 func WriteArchive(ctx context.Context, w io.Writer, src Source) error {
 	if src.Recipient == nil {
 		return ErrNoKey
 	}
-	tmp, err := os.MkdirTemp(src.TempDir, "arkeep-selfbackup-")
+	base, err := ensureTempBase(src)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(base, tempPrefix)
 	if err != nil {
 		return fmt.Errorf("selfbackup: create temporary directory: %w", err)
 	}
@@ -144,7 +164,7 @@ func WriteArchive(ctx context.Context, w io.Writer, src Source) error {
 	// required files must be checked before anything is sent.
 	var data []dataEntry
 	if src.DataDir != "" {
-		if data, err = listDataDir(ctx, src.DataDir, skipList(driver, src.DSN)); err != nil {
+		if data, err = listDataDir(ctx, src.DataDir, skipList(driver, src.DSN, src.DataDir)); err != nil {
 			return err
 		}
 		if err := checkRequired(data, src.Required); err != nil {
@@ -159,10 +179,16 @@ func WriteArchive(ctx context.Context, w io.Writer, src Source) error {
 		if err := dumpSQLite(ctx, src.DB, dumpPath); err != nil {
 			return err
 		}
+		if err := os.Chmod(dumpPath, 0o600); err != nil {
+			return fmt.Errorf("selfbackup: protect the database copy: %w", err)
+		}
 	case DriverPostgres:
 		dumpPath, dumpName = filepath.Join(tmp, "arkeep.pgdump"), postgresDumpName
 		if err := dumpPostgres(ctx, src.DSN, dumpPath); err != nil {
 			return err
+		}
+		if err := os.Chmod(dumpPath, 0o600); err != nil {
+			return fmt.Errorf("selfbackup: protect the database copy: %w", err)
 		}
 	default:
 		return fmt.Errorf("selfbackup: unsupported database driver %q", driver)
@@ -236,7 +262,11 @@ func restoreSteps(driver string) []string {
 	} else {
 		steps = append(steps, "Copy "+sqliteDumpName+" to the server's --db-dsn path.")
 	}
-	steps = append(steps, "Give the data directory (and an SQLite file) to the user the server runs as, for example chown -R arkeep:arkeep, or 100:101 for the Docker image; keep "+dataDirName+"/grpc at mode 0700.")
+	if driver == DriverPostgres {
+		steps = append(steps, "When restoring as root, give the data directory (chown -R) and the directory that holds it (chown, not recursive) to the user the server runs as: arkeep:arkeep, or 100:101 for the Docker image. Keep "+dataDirName+"/grpc at mode 0700.")
+	} else {
+		steps = append(steps, "When restoring as root, give the data directory (chown -R), the directory that holds the SQLite file and the file itself (chown, not recursive) to the user the server runs as: arkeep:arkeep, or 100:101 for the Docker image. SQLite writes its journal next to the file, so a root-owned directory leaves the database read-only. Keep "+dataDirName+"/grpc at mode 0700.")
+	}
 	return append(steps, "Start the server with the same ARKEEP_SECRET_KEY: agents reconnect with their existing certificates.")
 }
 
@@ -311,9 +341,16 @@ func splitPostgresPassword(dsn string) (conn, password string, err error) {
 // skipList returns the data directory entries that are not copied: the SQLite
 // database itself and its journal files when the DSN points inside the data
 // directory. The database is in the archive already, as a consistent copy.
-func skipList(driver, dsn string) func(path string) bool {
+func skipList(driver, dsn, dataDir string) func(path string) bool {
+	tempDir := ""
+	if dataDir != "" {
+		if r, err := filepath.EvalSymlinks(dataDir); err == nil {
+			tempDir = filepath.Join(r, TempDirName)
+		}
+	}
+	isTemp := func(p string) bool { return tempDir != "" && p == tempDir }
 	if driver == DriverPostgres || dsn == "" {
-		return func(string) bool { return false }
+		return isTemp
 	}
 	file := strings.TrimPrefix(dsn, "file:")
 	if i := strings.IndexByte(file, '?'); i >= 0 {
@@ -321,7 +358,7 @@ func skipList(driver, dsn string) func(path string) bool {
 	}
 	abs, err := filepath.Abs(file)
 	if err != nil {
-		return func(string) bool { return false }
+		return isTemp
 	}
 	// The data directory is walked through its resolved path, so compare
 	// against the resolved path of the database too.
@@ -331,6 +368,9 @@ func skipList(driver, dsn string) func(path string) bool {
 		abs = filepath.Join(r, filepath.Base(abs))
 	}
 	return func(path string) bool {
+		if isTemp(path) {
+			return true
+		}
 		p, err := filepath.Abs(path)
 		if err != nil {
 			return false
@@ -381,7 +421,13 @@ func listDataDir(ctx context.Context, dir string, skip func(string) bool) ([]dat
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if (!d.IsDir() && !d.Type().IsRegular()) || skip(path) {
+		if skip(path) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.IsDir() && !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()
@@ -474,4 +520,57 @@ func writeBytes(tw *tar.Writer, name string, b []byte, modTime time.Time) error 
 		return fmt.Errorf("selfbackup: write %s: %w", name, err)
 	}
 	return nil
+}
+
+// tempBase is where the working directories of WriteArchive are made.
+func tempBase(src Source) string {
+	switch {
+	case src.TempDir != "":
+		return src.TempDir
+	case src.DataDir != "":
+		return filepath.Join(src.DataDir, TempDirName)
+	default:
+		return os.TempDir()
+	}
+}
+
+// ensureTempBase creates the working directory base at mode 0700 when it is
+// the one inside the data directory, and tightens its mode if it exists.
+func ensureTempBase(src Source) (string, error) {
+	base := tempBase(src)
+	if src.TempDir != "" || src.DataDir == "" {
+		return base, nil
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", fmt.Errorf("selfbackup: create the working directory: %w", err)
+	}
+	if err := os.Chmod(base, 0o700); err != nil {
+		return "", fmt.Errorf("selfbackup: protect the working directory: %w", err)
+	}
+	return base, nil
+}
+
+// SweepTemp removes working directories a crashed or killed server left
+// behind (each may hold a plaintext copy of the database). Call it once at
+// startup, before any archive can be written. It returns how many it removed.
+func SweepTemp(src Source) (int, error) {
+	base := tempBase(src)
+	entries, err := os.ReadDir(base)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("selfbackup: read the working directory: %w", err)
+	}
+	n := 0
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), tempPrefix) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(base, e.Name())); err != nil {
+			return n, fmt.Errorf("selfbackup: remove a leftover working directory: %w", err)
+		}
+		n++
+	}
+	return n, nil
 }

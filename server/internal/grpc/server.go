@@ -105,7 +105,10 @@ type Server struct {
 
 // ServerBackupSource is the part of selfbackup.Service the gRPC server uses.
 type ServerBackupSource interface {
-	WriteArchive(ctx context.Context, w io.Writer) error
+	// WriteArchive streams the archive of the self-backup job jobID.
+	WriteArchive(ctx context.Context, jobID uuid.UUID, w io.Writer) error
+	// StreamTimeout is the configured deadline of one archive stream.
+	StreamTimeout(ctx context.Context) time.Duration
 	RecordOutcome(ctx context.Context, jobID uuid.UUID, status, errMsg string, at time.Time)
 }
 
@@ -147,8 +150,9 @@ type Config struct {
 	// job metrics are recorded.
 	Metrics *metrics.Metrics
 	// ServerBackupStreamTimeout bounds one FetchServerBackup stream; zero
-	// means 4 hours. ServerBackupJobPoll is how often an open stream checks
-	// that its job is still live; zero means 5 seconds.
+	// takes the deadline from the self-backup settings (4 hours by default).
+	// Tests set it. ServerBackupJobPoll is how often an open stream checks
+	// that its job is still running; zero means 5 seconds.
 	ServerBackupStreamTimeout time.Duration
 	ServerBackupJobPoll       time.Duration
 }

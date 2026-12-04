@@ -35,7 +35,8 @@ func serverBackupJob(t *testing.T, repoURL, password string) JobAssignment {
 	raw, err := json.Marshal(serverBackupPayload{
 		Destination:  destinationPayload{DestinationID: "dest-1", Type: "local", RepoURL: repoURL},
 		RepoPassword: password,
-		Tag:          "arkeep-server",
+		Tag:          "arkeep:server-self-backup",
+		KeyTag:       "arkeep:server-key:0123456789abcdef",
 		Filename:     "arkeep-server.tar",
 		KeepLast:     1,
 	})
@@ -74,6 +75,9 @@ func TestExecuteServerBackup(t *testing.T) {
 	}
 	if len(snaps) != 1 {
 		t.Fatalf("%d snapshots after keep-last 1, want 1", len(snaps))
+	}
+	if got := strings.Join(snaps[0].Tags, ","); got != "arkeep:server-key:0123456789abcdef,arkeep:server-self-backup" && got != "arkeep:server-self-backup,arkeep:server-key:0123456789abcdef" {
+		t.Errorf("snapshot tags = %v, want the self-backup tag and the key tag", snaps[0].Tags)
 	}
 	var out strings.Builder
 	if err := w.Dump(context.Background(), dest, snaps[0].ID, "/arkeep-server.tar", false, &out); err != nil {

@@ -5,9 +5,10 @@
 // destination's maintenance agent, the same agent that runs its retention and
 // checks. The agent opens the FetchServerBackup stream, receives a tar archive
 // of a consistent database dump plus the data directory (WriteArchive), and
-// stores it with restic as one stdin snapshot tagged "arkeep-server" in the
-// destination's own repository. It then forgets all but the newest KeepLast
-// of those snapshots.
+// stores it with restic as one stdin snapshot tagged SnapshotTag, and with the
+// fingerprint of its archive key (KeyTagPrefix), in the destination's own
+// repository. It then forgets all but the newest KeepLast of the snapshots
+// tagged SnapshotTag.
 //
 // The archive is encrypted with age on the server, to the newest X25519 key of
 // the self-backup keyring (keys.go), before it is streamed: the maintenance
@@ -78,8 +79,11 @@ type jobPayload struct {
 	Destination  destinationPayload `json:"destination"`
 	RepoPassword string             `json:"repo_password"`
 	Tag          string             `json:"tag"`
-	Filename     string             `json:"filename"`
-	KeepLast     int                `json:"keep_last"`
+	// KeyTag is added to the snapshot next to Tag: KeyTagPrefix and the
+	// fingerprint of the archive key the archive is encrypted to.
+	KeyTag   string `json:"key_tag"`
+	Filename string `json:"filename"`
+	KeepLast int    `json:"keep_last"`
 	// SkipForget leaves the older self-backups alone: set for an append-only
 	// destination, where restic forget cannot run.
 	SkipForget bool `json:"skip_forget"`
@@ -104,9 +108,30 @@ type Status struct {
 	Overdue      bool       `json:"overdue"`
 	// ArchivePublicKey is the age recipient new archives are encrypted to,
 	// empty before the first key exists; ArchiveKeys counts all the keys a
-	// recovery kit carries.
-	ArchivePublicKey string `json:"archive_public_key"`
-	ArchiveKeys      int    `json:"archive_keys"`
+	// recovery kit carries, at most MaxArchiveKeys; Keys lists them.
+	ArchivePublicKey string    `json:"archive_public_key"`
+	ArchiveKeys      int       `json:"archive_keys"`
+	MaxArchiveKeys   int       `json:"max_archive_keys"`
+	Keys             []KeyInfo `json:"keys"`
+}
+
+// KeyInfo describes one archive key without its secret.
+type KeyInfo struct {
+	Fingerprint string    `json:"fingerprint"`
+	PublicKey   string    `json:"public_key"`
+	CreatedAt   time.Time `json:"created_at"`
+	// Current is true for the key new archives are encrypted to.
+	Current bool `json:"current"`
+	// Tag marks the snapshots encrypted to this key.
+	Tag string `json:"tag"`
+}
+
+// jobParams is what a self-backup job records in db.Job.Params: the
+// fingerprint of the archive key chosen when the job was created. The
+// archive streamed for the job is encrypted to that key, and the snapshot is
+// tagged with it, even when the key is rotated while the job waits.
+type jobParams struct {
+	ArchiveKey string `json:"archive_key"`
 }
 
 // Service schedules and dispatches the self-backup. Create it with New.
@@ -121,6 +146,7 @@ type Service struct {
 	src      Source
 	logger   *zap.Logger
 	now      func() time.Time
+	lister   SnapshotLister
 	running  atomic.Bool
 	// reloadMu serialises Reload, so two saves cannot leave two cron entries.
 	reloadMu sync.Mutex
@@ -159,6 +185,12 @@ func (s *Service) SetQueue(q Queue) { s.queue = q }
 
 // Start schedules the saved configuration and starts the scheduler.
 func (s *Service) Start(ctx context.Context) error {
+	n, err := SweepTemp(s.src)
+	if err != nil {
+		s.logger.Warn("self-backup: sweep leftover working directories", zap.Error(err))
+	} else if n > 0 {
+		s.logger.Info("self-backup: removed working directories left by an earlier run", zap.Int("count", n))
+	}
 	if err := s.Reload(ctx); err != nil {
 		return err
 	}
@@ -268,11 +300,20 @@ func (s *Service) run(ctx context.Context, cfg Settings, requestedBy string) (*d
 	if active {
 		return nil, fmt.Errorf("%w: a self-backup is already queued or running", ErrNotReady)
 	}
-	if _, err := s.EnsureKey(ctx); err != nil {
+	keys, err := s.EnsureKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fp := keys[len(keys)-1].Fingerprint()
+	if err := recordKeyUse(ctx, s.settings, fp, dest.ID); err != nil {
+		return nil, err
+	}
+	params, err := json.Marshal(jobParams{ArchiveKey: fp})
+	if err != nil {
 		return nil, err
 	}
 
-	job := &db.Job{AgentID: agentID, Type: JobType, Status: "pending", RequestedBy: requestedBy}
+	job := &db.Job{AgentID: agentID, Type: JobType, Status: "pending", RequestedBy: requestedBy, Params: string(params)}
 	if err := s.jobs.Create(ctx, job); err != nil {
 		return nil, fmt.Errorf("selfbackup: create job: %w", err)
 	}
@@ -397,6 +438,10 @@ func (s *Service) start(ctx context.Context, job *db.Job, dest *db.Destination, 
 }
 
 func (s *Service) dispatch(job *db.Job, dest *db.Destination, cfg Settings, password string) error {
+	fp, err := archiveKeyOf(job)
+	if err != nil {
+		return err
+	}
 	payload, err := json.Marshal(jobPayload{
 		Destination: destinationPayload{
 			DestinationID: dest.ID.String(),
@@ -409,6 +454,7 @@ func (s *Service) dispatch(job *db.Job, dest *db.Destination, cfg Settings, pass
 		},
 		RepoPassword: password,
 		Tag:          SnapshotTag,
+		KeyTag:       KeyTagPrefix + fp,
 		Filename:     ArchiveFilename,
 		KeepLast:     cfg.KeepLast,
 		SkipForget:   dest.AppendOnly,
@@ -431,23 +477,55 @@ func (s *Service) dispatch(job *db.Job, dest *db.Destination, cfg Settings, pass
 	return nil
 }
 
-// WriteArchive streams the self-backup archive to w. Called by the gRPC
-// server for the agent running a self-backup job.
-func (s *Service) WriteArchive(ctx context.Context, w io.Writer) error {
+// archiveKeyOf returns the archive key fingerprint a job was created with.
+func archiveKeyOf(job *db.Job) (string, error) {
+	var p jobParams
+	if job.Params != "" {
+		if err := json.Unmarshal([]byte(job.Params), &p); err != nil {
+			return "", fmt.Errorf("selfbackup: unreadable job parameters: %w", err)
+		}
+	}
+	if p.ArchiveKey == "" {
+		return "", errors.New("selfbackup: the job records no archive key")
+	}
+	return p.ArchiveKey, nil
+}
+
+// WriteArchive streams the archive of the self-backup job jobID to w,
+// encrypted to the archive key the job was created with. Called by the gRPC
+// server for the agent running that job.
+func (s *Service) WriteArchive(ctx context.Context, jobID uuid.UUID, w io.Writer) error {
 	if err := s.identityBound(); err != nil {
+		return err
+	}
+	job, err := s.jobs.GetByID(ctx, jobID)
+	if err != nil {
+		return fmt.Errorf("selfbackup: load job: %w", err)
+	}
+	fp, err := archiveKeyOf(job)
+	if err != nil {
 		return err
 	}
 	keys, err := LoadKeyring(ctx, s.settings)
 	if err != nil {
 		return err
 	}
-	id := keys.Current()
-	if id == nil {
-		return ErrNoKey
+	key, ok := keys.Find(fp)
+	if !ok {
+		return fmt.Errorf("selfbackup: the archive key %s of this job was retired: run the self-backup again", fp)
 	}
 	src := s.src
-	src.Recipient = id.Recipient()
+	src.Recipient = key.Identity.Recipient()
 	return WriteArchive(ctx, w, src)
+}
+
+// StreamTimeout is how long one archive stream may last (Settings).
+func (s *Service) StreamTimeout(ctx context.Context) time.Duration {
+	cfg, _, err := LoadSettings(ctx, s.settings)
+	if err != nil {
+		return DefaultStreamTimeoutMinutes * time.Minute
+	}
+	return cfg.StreamTimeout()
 }
 
 // RecordOutcome stores the terminal status of a self-backup job. Jobs of any
@@ -507,6 +585,17 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		st.ArchivePublicKey = id.Recipient().String()
 	}
 	st.ArchiveKeys = len(keys)
+	st.MaxArchiveKeys = MaxKeys
+	st.Keys = make([]KeyInfo, 0, len(keys))
+	for i, k := range keys {
+		st.Keys = append(st.Keys, KeyInfo{
+			Fingerprint: k.Fingerprint(),
+			PublicKey:   k.Identity.Recipient().String(),
+			CreatedAt:   k.CreatedAt,
+			Current:     i == len(keys)-1,
+			Tag:         KeyTagPrefix + k.Fingerprint(),
+		})
+	}
 	if cfg.Enabled {
 		st.NextRunAt = cfg.NextRun(now)
 		st.Overdue = overdue(cfg, out, now)

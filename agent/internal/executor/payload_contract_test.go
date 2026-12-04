@@ -73,7 +73,7 @@ func TestServerBackupPayloadContract(t *testing.T) {
 	if err := dec.Decode(&p); err != nil {
 		t.Fatalf("agent cannot decode the server self-backup payload: %v", err)
 	}
-	if p.RepoPassword == "" || p.Tag == "" || p.Filename == "" || p.KeepLast == 0 || !p.SkipForget {
+	if p.RepoPassword == "" || p.Tag == "" || p.KeyTag == "" || p.Filename == "" || p.KeepLast == 0 || !p.SkipForget {
 		t.Errorf("self-backup fields not decoded: %+v", p)
 	}
 	d := p.Destination

@@ -608,9 +608,10 @@ func buildForgetKeepLastArgs(tag string, keep int) ([]string, error) {
 	if keep < 1 {
 		return nil, fmt.Errorf("restic: refusing to forget every snapshot tagged %s", tag)
 	}
-	// Grouping by tags alone keeps one pool, whatever host or path the
-	// snapshots were made with.
-	return []string{"forget", "--json", "--group-by", "tags", "--tag", tag, "--keep-last", strconv.Itoa(keep)}, nil
+	// No grouping: every snapshot carrying tag is one pool, whatever host,
+	// path or other tags (such as the archive key's) it has. --tag matches
+	// the tag exactly and case-sensitively, so no other snapshot is touched.
+	return []string{"forget", "--json", "--group-by", "", "--tag", tag, "--keep-last", strconv.Itoa(keep)}, nil
 }
 
 // Forget runs restic forget --prune to apply the retention policy.

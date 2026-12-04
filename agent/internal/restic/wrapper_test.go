@@ -1670,7 +1670,7 @@ func TestBuildForgetKeepLastArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"forget", "--json", "--group-by", "tags", "--tag", "arkeep-server", "--keep-last", "14"}
+	want := []string{"forget", "--json", "--group-by", "", "--tag", "arkeep-server", "--keep-last", "14"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

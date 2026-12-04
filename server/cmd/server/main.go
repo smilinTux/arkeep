@@ -407,6 +407,7 @@ func run(ctx context.Context, cfg *config) error {
 		return fmt.Errorf("failed to create self-backup service: %w", err)
 	}
 	selfBackupSvc.SetQueue(destQueue)
+	selfBackupSvc.SetSnapshotLister(selfbackup.AgentSnapshotLister{Agents: agentMgr})
 	destQueue.RegisterStarter(selfbackup.JobType, selfBackupSvc)
 	if err := selfBackupSvc.Start(ctx); err != nil {
 		return fmt.Errorf("failed to start self-backup service: %w", err)

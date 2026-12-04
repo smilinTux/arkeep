@@ -420,6 +420,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 					r.Put("/settings/self-backup", selfBackupHandler.Update)
 					r.Post("/settings/self-backup/run", selfBackupHandler.Run)
 					r.Post("/settings/self-backup/rotate-key", selfBackupHandler.RotateKey)
+					r.Post("/settings/self-backup/retire-key", selfBackupHandler.RetireKey)
 					r.Get("/settings/recovery-kit", recoveryKitHandler.Status)
 					r.With(RateLimit(NewRateLimiter(5, time.Minute))).
 						Post("/settings/recovery-kit", recoveryKitHandler.Export)

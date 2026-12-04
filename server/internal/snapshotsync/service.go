@@ -269,7 +269,7 @@ func (s *Service) pickAgent(dest *db.Destination, policies []db.Policy) string {
 // cycle: snapshots carrying it are the server's own encrypted archive, which
 // is restored with the recovery kit and never listed, downloaded or restored
 // as an ordinary snapshot (ADR 0033).
-const ServerBackupTag = "arkeep-server"
+const ServerBackupTag = "arkeep:server-self-backup"
 
 // PersistImported records the listed snapshots that are not yet known for this
 // destination, fills in the restic summary of known records that lack it, and

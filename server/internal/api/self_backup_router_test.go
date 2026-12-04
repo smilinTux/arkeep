@@ -42,18 +42,23 @@ func TestSelfBackupRoutes_NeverReachableWithAPIToken(t *testing.T) {
 	})
 
 	guard := reflect.ValueOf(RequireSession).Pointer()
-	type route struct{ method, path string }
+	type route struct {
+		method, path string
+		// fromGuard is the route's middleware chain from RequireSession on.
+		fromGuard []func(http.Handler) http.Handler
+	}
 	var found []route
 	err := chi.Walk(router, func(method, path string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
 		if !isSessionOnlyRoute(path) {
 			return nil
 		}
-		found = append(found, route{method, path})
-		for _, mw := range mws {
+		for i, mw := range mws {
 			if reflect.ValueOf(mw).Pointer() == guard {
+				found = append(found, route{method, path, mws[i:]})
 				return nil
 			}
 		}
+		found = append(found, route{method: method, path: path})
 		t.Errorf("%s %s is not behind RequireSession", method, path)
 		return nil
 	})
@@ -66,6 +71,7 @@ func TestSelfBackupRoutes_NeverReachableWithAPIToken(t *testing.T) {
 		"PUT /api/v1/settings/self-backup":             false,
 		"POST /api/v1/settings/self-backup/run":        false,
 		"POST /api/v1/settings/self-backup/rotate-key": false,
+		"POST /api/v1/settings/self-backup/retire-key": false,
 		"GET /api/v1/settings/recovery-kit":            false,
 		"POST /api/v1/settings/recovery-kit":           false,
 	}
@@ -101,5 +107,60 @@ func TestSelfBackupRoutes_NeverReachableWithAPIToken(t *testing.T) {
 		if r.method == http.MethodGet && !strings.Contains(string(body), "api_token_forbidden") {
 			t.Errorf("GET %s with an admin API token was not refused as a token: %s", r.path, body)
 		}
+	}
+}
+
+// TestSelfBackupRoutes_GuardRefusesWritingToken holds even on a release where
+// tokens may write: for every self-backup and kit route, the middleware chain
+// from RequireSession on is run with a request that already carries an
+// authenticated admin token principal (as if every earlier check, the
+// read-only one included, had let it through). It must answer 403
+// api_token_forbidden for every method and never reach the handler.
+func TestSelfBackupRoutes_GuardRefusesWritingToken(t *testing.T) {
+	var router *chi.Mux
+	newTestEnvWithConfig(t, func(c *RouterConfig) {
+		router = NewRouter(*c)
+	})
+	guard := reflect.ValueOf(RequireSession).Pointer()
+	n := 0
+	err := chi.Walk(router, func(method, path string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
+		if !isSessionOnlyRoute(path) {
+			return nil
+		}
+		idx := -1
+		for i, mw := range mws {
+			if reflect.ValueOf(mw).Pointer() == guard {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			t.Errorf("%s %s is not behind RequireSession", method, path)
+			return nil
+		}
+		n++
+		reached := false
+		var h http.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
+		for i := len(mws) - 1; i >= idx; i-- {
+			h = mws[i](h)
+		}
+		for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, method} {
+			reached = false
+			ctx := context.WithValue(context.Background(), contextKeyUser, &auth.Claims{UserID: "00000000-0000-0000-0000-000000000001", Email: "token@test.local", Role: "admin"})
+			ctx = context.WithValue(ctx, contextKeyAPIToken, &db.APIToken{Scope: "admin"})
+			req := httptest.NewRequest(m, path, strings.NewReader(`{}`)).WithContext(ctx)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "api_token_forbidden") || reached {
+				t.Errorf("%s %s (route %s) with a token principal: status %d, handler reached %v, body %s", m, path, method, rec.Code, reached, rec.Body.String())
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 7 {
+		t.Errorf("checked %d routes, want every self-backup and kit route (7)", n)
 	}
 }

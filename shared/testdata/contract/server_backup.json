@@ -11,7 +11,8 @@
     "repo_must_exist": true
   },
   "repo_password": "repo-secret",
-  "tag": "arkeep-server",
+  "tag": "arkeep:server-self-backup",
+  "key_tag": "arkeep:server-key:0123456789abcdef",
   "filename": "arkeep-server.tar.age",
   "keep_last": 14,
   "skip_forget": true

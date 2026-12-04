@@ -26,13 +26,14 @@ const serverBackupChunkSize = 256 * 1024
 
 // Default limits of the archive stream (Config overrides them).
 const (
-	// defaultServerBackupStreamTimeout bounds one FetchServerBackup stream. A
+	// defaultServerBackupStreamTimeout bounds one FetchServerBackup stream
+	// when neither Config nor the self-backup settings give a deadline. A
 	// stream still open after it is cut: the archive of a healthy server is
 	// minutes of work, and a stalled reader must not pin a database copy
 	// forever.
 	defaultServerBackupStreamTimeout = 4 * time.Hour
 	// defaultServerBackupJobPoll is how often an open stream checks that its
-	// job is still pending or running, so cancelling the job closes it.
+	// job is still running, so cancelling the job closes it.
 	defaultServerBackupJobPoll = 5 * time.Second
 )
 
@@ -73,7 +74,9 @@ func (g *serverBackupGate) release() {
 // running a self-backup job (ADR 0033). The archive is encrypted with age
 // before it leaves the server, and still goes only to the authenticated agent
 // the job was given to, only for a job of that type, once per job, only while
-// the job is pending or running, and only when agent identities are bound to
+// the job is running (the agent reports it running before it fetches, so a
+// job still pending was not started by its agent), and only when agent
+// identities are bound to
 // certificates (auto-PKI): without that the agent_id of the request is
 // whatever the caller says.
 func (s *Server) FetchServerBackup(req *proto.ServerBackupRequest, stream proto.AgentService_FetchServerBackupServer) error {
@@ -114,6 +117,9 @@ func (s *Server) FetchServerBackup(req *proto.ServerBackupRequest, stream proto.
 
 	timeout := s.serverBackupTimeout
 	if timeout <= 0 {
+		timeout = s.serverBackup.StreamTimeout(ctx)
+	}
+	if timeout <= 0 {
 		timeout = defaultServerBackupStreamTimeout
 	}
 	ctx, stop := context.WithTimeoutCause(ctx, timeout, errors.New("the archive stream took too long"))
@@ -131,7 +137,7 @@ func (s *Server) FetchServerBackup(req *proto.ServerBackupRequest, stream proto.
 	go func() {
 		defer s.serverBackupGate.release()
 		w := bufio.NewWriterSize(serverBackupWriter{stream}, serverBackupChunkSize)
-		err := s.serverBackup.WriteArchive(ctx, w)
+		err := s.serverBackup.WriteArchive(ctx, jobID, w)
 		if err == nil {
 			err = w.Flush()
 		}
@@ -154,12 +160,15 @@ func (s *Server) FetchServerBackup(req *proto.ServerBackupRequest, stream proto.
 	return nil
 }
 
+// serverBackupJobLive reports whether an archive may be streamed for a job in
+// this status: only while it runs. A pending job has not been started by its
+// agent yet, and the agent reports "running" before it opens the stream.
 func serverBackupJobLive(status string) bool {
-	return status == "pending" || status == "running"
+	return status == "running"
 }
 
 // watchServerBackupJob cancels the stream as soon as its job is no longer
-// pending or running (cancelled from the GUI, failed, interrupted).
+// running (cancelled from the GUI, failed, interrupted).
 func (s *Server) watchServerBackupJob(ctx context.Context, cancel context.CancelCauseFunc, jobID uuid.UUID) {
 	poll := s.serverBackupPoll
 	if poll <= 0 {
