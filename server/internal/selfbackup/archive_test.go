@@ -477,6 +477,53 @@ func TestDumpPostgres_SSLPasswordNotOnArgv(t *testing.T) {
 	}
 }
 
+// TestPgServiceFile_KeepsTheUsersService checks that a DSN naming a service
+// of its own keeps it: the section is copied, with the sslpassword first, from
+// the file libpq would read, which is left as it was.
+func TestPgServiceFile_KeepsTheUsersService(t *testing.T) {
+	user := filepath.Join(t.TempDir(), "user.conf")
+	const userFile = "# mine\n[other]\nhost=elsewhere\n\n[mine]\nhost=db\n  sslkey=/k.pem\nsslpassword=from-file-not-real\n"
+	if err := os.WriteFile(user, []byte(userFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGSERVICEFILE", user)
+	t.Setenv("PGSYSCONFDIR", "")
+	const want = "[mine]\nsslpassword=ssl-not-real\nhost=db\nsslkey=/k.pem\nsslpassword=from-file-not-real\n"
+	for _, conn := range []string{"service=mine dbname=arkeep", "dbname=arkeep service='mine'", "postgres://u@/arkeep?service=mine"} {
+		content, got, err := pgServiceFile(conn, "ssl-not-real")
+		if err != nil {
+			t.Fatalf("%s: %v", conn, err)
+		}
+		if got != conn || content != want {
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", conn, content, got, want, conn)
+		}
+	}
+	if b, _ := os.ReadFile(user); string(b) != userFile {
+		t.Errorf("the user's service file changed: %q", b)
+	}
+
+	// Found in PGSYSCONFDIR when the user's file lacks it.
+	sys := t.TempDir()
+	if err := os.WriteFile(filepath.Join(sys, "pg_service.conf"), []byte("[sys]\nhost=sysdb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGSYSCONFDIR", sys)
+	if content, _, err := pgServiceFile("service=sys", "ssl-not-real"); err != nil || content != "[sys]\nsslpassword=ssl-not-real\nhost=sysdb\n" {
+		t.Errorf("system service: (%q, %v)", content, err)
+	}
+
+	// Held by no file: refused, with what to do.
+	if _, _, err := pgServiceFile("service=absent", "ssl-not-real"); err == nil || !strings.Contains(err.Error(), "put sslpassword in that service's section") {
+		t.Errorf("unknown service: %v", err)
+	}
+
+	// No service: one of its own, as before.
+	content, conn, err := pgServiceFile("host=db", "ssl-not-real")
+	if err != nil || conn != "host=db service="+pgService || content != "["+pgService+"]\nsslpassword=ssl-not-real\n" {
+		t.Errorf("no service: (%q, %q, %v)", content, conn, err)
+	}
+}
+
 func TestSupported(t *testing.T) {
 	if err := Supported(DriverSQLite); err != nil {
 		t.Errorf("sqlite: %v", err)

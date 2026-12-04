@@ -102,7 +102,7 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 	}
 	w("OWNER=arkeep:arkeep                  # 100:101 for the Docker image\n")
 	if sb.Driver == "postgres" {
-		w("PGDB=arkeep                          # the database name in --db-dsn; it must not exist yet\n")
+		w("PGDB=arkeep                          # the database name in --db-dsn: absent, or empty\n")
 		w("APP_ROLE=arkeep                      # the role in --db-dsn, which will own every object\n")
 		w("PG=\"sudo -u postgres\"                # runs a client as a database superuser\n")
 		w("DIR=$(dirname \"$DATA\")\n")
@@ -113,6 +113,12 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 	w("mkdir -p \"$DATA\" \"$DIR\"\n")
 	w("cp -a arkeep-restore/arkeep-server/data/. \"$DATA\"/\n")
 	if sb.Driver == "postgres" {
+		w("N=$($PG psql -XtAq -d \"$PGDB\" -c \"SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')\" 2>/dev/null || true)\n")
+		w("case \"$N\" in\n")
+		w("  '') ;;                                   # no such database yet\n")
+		w("  0) $PG dropdb \"$PGDB\" ;;                 # empty, as docker-compose.postgres.yml creates it\n")
+		w("  *) echo \"database $PGDB already holds $N tables: restore into an empty one\" >&2; exit 1 ;;\n")
+		w("esac\n")
 		w("$PG createdb -O \"$APP_ROLE\" \"$PGDB\"\n")
 		w("$PG pg_restore --no-owner --role=\"$APP_ROLE\" --dbname \"$PGDB\" < arkeep-restore/arkeep-server/arkeep.pgdump\n")
 	} else {
@@ -129,6 +135,8 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 	w("fi\n)\n")
 	w("rm -rf arkeep-restore arkeep-server-keys.txt   # they hold the CA key and the archive keys\n```\n\n")
 	if sb.Driver == "postgres" {
+		w("   An empty database of that name (the shipped docker-compose.postgres.yml creates one) is\n")
+		w("   dropped and created again for APP_ROLE; one that holds tables stops the block.\n")
 		w("   `--no-owner --role` makes every restored object belong to APP_ROLE; restored as the\n")
 		w("   superuser without them, the server would get permission denied on its own tables. With\n")
 		w("   PostgreSQL in a container, run both clients there: `PG=\"docker exec -i -e PGUSER=<superuser>\n")

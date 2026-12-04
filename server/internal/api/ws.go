@@ -1,14 +1,26 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/auth"
+	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 )
+
+// wsJobReader reads a job, to tell whether a job:<id> topic may be
+// subscribed to.
+type wsJobReader interface {
+	GetByID(ctx context.Context, id uuid.UUID) (*db.Job, error)
+}
 
 // WSHandler handles the WebSocket upgrade endpoint GET /api/v1/ws.
 // Authentication uses a JWT passed as the `token` query parameter instead of
@@ -26,6 +38,9 @@ type WSHandler struct {
 	hub       *websocket.Hub
 	validator auth.TokenValidator
 	logger    *zap.Logger
+	// jobs, when set, keeps a non-admin from subscribing to the job:<id>
+	// topic of a server self-backup job (its status and log lines).
+	jobs wsJobReader
 }
 
 // NewWSHandler creates a new WSHandler.
@@ -142,9 +157,34 @@ func (h *WSHandler) resolveTopics(r *http.Request, claims *auth.Claims) []string
 			if strings.HasPrefix(t, "notifications:") || t == websocket.ChangesTopic || t == websocket.AdminChangesTopic {
 				continue
 			}
+			if !h.jobTopicAllowed(r.Context(), t, claims) {
+				h.logger.Warn("ws: refused a server backup job topic", zap.String("user_id", claims.UserID), zap.String("topic", t))
+				continue
+			}
 			add(t)
 		}
 	}
 
 	return topics
+}
+
+// jobTopicAllowed reports whether claims may subscribe to topic. Only a
+// job:<id> topic of a server self-backup job is restricted, to admins, like
+// the job itself (seesServerBackupJobs); a job that cannot be read is
+// refused too. A WebSocket connection is always a session: it authenticates
+// with an access token, never an API token.
+func (h *WSHandler) jobTopicAllowed(ctx context.Context, topic string, claims *auth.Claims) bool {
+	raw, ok := strings.CutPrefix(topic, "job:")
+	if !ok || h.jobs == nil || claims.Role == "admin" {
+		return true
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return true // no job has this ID
+	}
+	job, err := h.jobs.GetByID(ctx, id)
+	if errors.Is(err, repositories.ErrNotFound) {
+		return true
+	}
+	return err == nil && job.Type != selfbackup.JobType
 }
