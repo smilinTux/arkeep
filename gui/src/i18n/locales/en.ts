@@ -1508,7 +1508,7 @@ const en = {
   settingsServerBackup: {
     title: 'Server Backup',
     description:
-      "Back up Arkeep itself: its database and its data directory (certificate authority, agent certificates, signing keys). The backup is a restic snapshot tagged arkeep-server in one destination's repository, made by that destination's maintenance agent, so plain restic can find and restore it without Arkeep.",
+      "Back up Arkeep itself: its database and its data directory (the certificate authority that signed the agents' certificates). The backup is a restic snapshot tagged arkeep-server in one destination's repository, made by that destination's maintenance agent, so plain restic can find and restore it without Arkeep.",
     unsupported: 'This server cannot back up its database: {reason}',
     statusTitle: 'Last self-backup',
     overdue: 'Overdue',

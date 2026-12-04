@@ -1457,7 +1457,7 @@ const zhCN: MessageSchema = {
   settingsServerBackup: {
     title: '服务器备份',
     description:
-      '备份 Arkeep 本身：数据库和数据目录（证书颁发机构、代理证书、签名密钥）。备份是某个目标存储仓库中带 arkeep-server 标签的 restic 快照，由该目标存储的维护代理完成，因此无需 Arkeep，直接用 restic 就能找到并恢复。',
+      '备份 Arkeep 本身：数据库和数据目录（为代理签发证书的证书颁发机构）。备份是某个目标存储仓库中带 arkeep-server 标签的 restic 快照，由该目标存储的维护代理完成，因此无需 Arkeep，直接用 restic 就能找到并恢复。',
     unsupported: '此服务器无法备份其数据库：{reason}',
     statusTitle: '最近一次自备份',
     overdue: '已逾期',

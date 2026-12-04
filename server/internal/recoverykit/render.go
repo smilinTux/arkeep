@@ -63,7 +63,7 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 	if name == "" {
 		name = sb.DestinationID.String() + " (no longer exists)"
 	}
-	w("The server backs up its database (%s) and its data directory (CA, certificates, JWT keys) to\n", sb.Driver)
+	w("The server backs up its database (%s) and its data directory (the CA that signed the agents) to\n", sb.Driver)
 	w("the repository of destination **%s**, as snapshots tagged `%s`. On a new host:\n\n", name, sb.Tag)
 	w("1. Install the same Arkeep server version, and do not start it yet.\n")
 	w("2. Set the repository variables from that destination's section below, then:\n\n")

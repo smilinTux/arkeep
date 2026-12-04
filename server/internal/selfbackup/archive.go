@@ -50,7 +50,8 @@ const (
 var ErrPgDumpMissing = errors.New("pg_dump is not installed on the server: a PostgreSQL database cannot be dumped")
 
 // Source describes what the archive is made of: the server's own database and
-// its data directory (the CA, the TLS certificates and the JWT keys).
+// its data directory (the CA and the server's TLS certificate, and the JWT keys when an
+// operator keeps them there rather than in memory).
 type Source struct {
 	// Driver is the database driver, DriverSQLite or DriverPostgres.
 	Driver string

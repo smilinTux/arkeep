@@ -8,7 +8,8 @@
 
 Arkeep protects every machine but itself. Its database holds every policy,
 destination and repository password; its data directory holds the CA that
-signed every agent's certificate and the JWT signing keys; `ARKEEP_SECRET_KEY`
+signed every agent's certificate (and the JWT signing keys, when an operator
+keeps them there instead of in memory); `ARKEEP_SECRET_KEY`
 decrypts every stored credential. Today an administrator protects those with
 their own cron job ([backup-recovery.md](../operations/backup-recovery.md)),
 and most never do. When the server host is lost, the backups are intact on
@@ -61,7 +62,8 @@ We will run the server's backup on an agent, as a new job type
     --no-owner --no-privileges` (PostgreSQL; the password goes in
     `PGPASSWORD`, never on the command line). Without `pg_dump` on the server
     the page says the database is unsupported instead of failing at night.
-  - `arkeep-server/data/...`, the data directory (CA, certificates, JWT keys),
+  - `arkeep-server/data/...`, the data directory (CA and server certificate, and
+    `jwt_*.pem` when present: by default the JWT keys live in memory only),
     without the SQLite database files when they live there.
 - The agent pipes the stream into `restic backup --stdin --stdin-filename
   arkeep-server.tar --tag arkeep-server` in the destination's own repository,

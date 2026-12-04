@@ -43,7 +43,7 @@ servers without `pg_dump`, or when you want the copy outside any repository.
    | `arkeep-server/MANIFEST.json` | Server version, database driver, time, list of entries |
    | `arkeep-server/arkeep.db` | SQLite copy made with `VACUUM INTO` (SQLite servers) |
    | `arkeep-server/arkeep.pgdump` | `pg_dump --format=custom` output (PostgreSQL servers; needs `pg_dump` on the server host or image) |
-   | `arkeep-server/data/` | The data directory: CA, certificates, JWT keys |
+   | `arkeep-server/data/` | The data directory: CA and server certificate, plus `jwt_private.pem`/`jwt_public.pem` if you placed them there (by default JWT keys are in memory only) |
 
    It does **not** contain `ARKEEP_SECRET_KEY`. Keep that in your vault, and
    in the recovery kit.
