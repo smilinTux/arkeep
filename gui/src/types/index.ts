@@ -541,6 +541,43 @@ export interface LogRetentionSettings {
   warn_error_days: number
 }
 
+// SelfBackupSettings is the server self-backup configuration (ADR 0033).
+export interface SelfBackupSettings {
+  enabled: boolean
+  destination_id: string | null
+  schedule: string
+  keep_last: number
+  configured_at?: string
+}
+
+// SelfBackupStatus is GET /api/v1/settings/self-backup: the settings, the
+// outcome of the latest run and whether one is overdue.
+export interface SelfBackupStatus extends SelfBackupSettings {
+  last_run_at: string | null
+  last_status: '' | 'succeeded' | 'failed' | 'cancelled'
+  last_error: string
+  last_job_id: string
+  last_success_at: string | null
+  supported: boolean
+  unsupported_reason?: string
+  driver: string
+  destination_name: string
+  agent_name: string
+  agent_problem: string
+  next_run_at: string | null
+  overdue: boolean
+}
+
+// RecoveryKitStatus is GET /api/v1/settings/recovery-kit. stale is true when
+// a destination, repository password or the server key changed after the
+// last export.
+export interface RecoveryKitStatus {
+  generated: boolean
+  generated_at?: string
+  generated_by?: string
+  stale: boolean
+}
+
 // JobQueueSettings configures the destination queue: how long a job may wait
 // for a busy destination before it is failed. 0 disables the timeout.
 export interface JobQueueSettings {

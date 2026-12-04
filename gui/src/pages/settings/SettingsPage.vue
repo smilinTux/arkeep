@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, Hourglass, KeyRound, KeySquare, Mail, RefreshCcw, ScrollText } from '@lucide/vue'
+import { Bell, DatabaseBackup, Hourglass, KeyRound, KeySquare, Mail, RefreshCcw, ScrollText } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -62,6 +62,12 @@ const { t } = useI18n()
                         active-class="bg-accent text-accent-foreground">
                         <KeySquare class="size-4 shrink-0" />
                         {{ t('nav.apiTokens') }}
+                    </RouterLink>
+                    <RouterLink :to="{ name: 'settings-server-backup' }"
+                        class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                        active-class="bg-accent text-accent-foreground">
+                        <DatabaseBackup class="size-4 shrink-0" />
+                        {{ t('nav.serverBackup') }}
                     </RouterLink>
                 </nav>
             </aside>

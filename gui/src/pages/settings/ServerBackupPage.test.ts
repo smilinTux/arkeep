@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { mountPage, submitForm } from '@/test/mount'
+import { api } from '@/services/api'
+import type { RecoveryKitStatus, SelfBackupStatus } from '@/types'
+import ServerBackupPage from './ServerBackupPage.vue'
+
+vi.mock('@/services/api', async (importActual) => ({
+  ...(await importActual<typeof import('@/services/api')>()),
+  api: vi.fn(),
+}))
+
+const DEST_ID = '0190a000-0000-7000-8000-000000000001'
+const PASSPHRASE = 'correct horse battery staple'
+
+function selfBackup(over: Partial<SelfBackupStatus> = {}): SelfBackupStatus {
+  return {
+    enabled: true,
+    destination_id: DEST_ID,
+    schedule: '30 2 * * *',
+    keep_last: 14,
+    last_run_at: null,
+    last_status: '',
+    last_error: '',
+    last_job_id: '',
+    last_success_at: null,
+    supported: true,
+    driver: 'sqlite',
+    destination_name: 'offsite',
+    agent_name: 'backup-agent',
+    agent_problem: '',
+    next_run_at: '2026-01-02T02:30:00Z',
+    overdue: false,
+    ...over,
+  }
+}
+
+type Opts = { method?: string; body?: unknown }
+
+// openPage mounts the page; kitResult answers the export POST.
+async function openPage(st: SelfBackupStatus = selfBackup(), kit: RecoveryKitStatus = { generated: false, stale: false },
+  kitResult: () => Promise<unknown> = () => Promise.resolve('kit file')) {
+  vi.mocked(api).mockImplementation(((url: string, opts?: Opts) => {
+    if (url.startsWith('/api/v1/destinations')) {
+      return Promise.resolve({ data: { items: [{ id: DEST_ID, name: 'offsite' }], total: 1 } })
+    }
+    if (url === '/api/v1/settings/recovery-kit') {
+      return opts?.method === 'POST' ? kitResult() : Promise.resolve({ data: kit })
+    }
+    if (url === '/api/v1/settings/self-backup') {
+      return Promise.resolve({ data: opts?.method === 'PUT' ? { ...st, ...(opts.body as object) } : st })
+    }
+    return Promise.resolve({ data: {} })
+  }) as never)
+  const { wrapper } = await mountPage(ServerBackupPage)
+  return wrapper
+}
+
+function call(method: string, url: string) {
+  return vi.mocked(api).mock.calls.find(([u, o]) => u === url && (o as Opts | undefined)?.method === method)
+}
+
+describe('ServerBackupPage', () => {
+  beforeEach(() => {
+    vi.mocked(api).mockReset()
+    URL.createObjectURL = vi.fn(() => 'blob:kit')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  it('shows the status and an overdue badge', async () => {
+    const wrapper = await openPage(selfBackup({ overdue: true, last_status: 'failed', last_error: 'agent offline', last_run_at: '2026-01-01T02:30:00Z' }))
+    const status = wrapper.find('[data-testid="self-backup-status"]').text()
+    expect(status).toContain('Overdue')
+    expect(status).toContain('agent offline')
+    expect(status).toContain('backup-agent')
+  })
+
+  it('says when the database cannot be dumped', async () => {
+    const wrapper = await openPage(selfBackup({ supported: false, unsupported_reason: 'pg_dump is not installed' }))
+    expect(wrapper.find('[data-testid="unsupported"]').text()).toContain('pg_dump is not installed')
+  })
+
+  it('saves the settings', async () => {
+    const wrapper = await openPage()
+    await wrapper.find('#self-backup-keep-last').setValue('30')
+    await submitForm(wrapper)
+    expect(call('PUT', '/api/v1/settings/self-backup')?.[1]?.body).toEqual({
+      enabled: true, destination_id: DEST_ID, schedule: '30 2 * * *', keep_last: 30,
+    })
+  })
+
+  it('refuses keep_last out of range and an empty schedule', async () => {
+    const wrapper = await openPage()
+    await wrapper.find('#self-backup-keep-last').setValue('0')
+    await wrapper.find('#self-backup-schedule').setValue('')
+    await submitForm(wrapper)
+    expect(wrapper.text()).toContain('Must be a whole number between 1 and 365')
+    expect(wrapper.text()).toContain('A schedule is required')
+    expect(call('PUT', '/api/v1/settings/self-backup')).toBeUndefined()
+  })
+
+  it('warns when no kit was exported, and when the kit is stale', async () => {
+    let wrapper = await openPage()
+    expect(wrapper.find('[data-testid="kit-never"]').exists()).toBe(true)
+    wrapper.unmount()
+    wrapper = await openPage(selfBackup(), { generated: true, generated_at: '2026-01-01T00:00:00Z', generated_by: 'admin@example.com', stale: true })
+    expect(wrapper.find('[data-testid="kit-generated"]').text()).toContain('admin@example.com')
+    expect(wrapper.find('[data-testid="kit-stale"]').exists()).toBe(true)
+  })
+
+  it.each([
+    ['too short', 'short one', 'At least 16 characters'],
+    ['too repetitive', 'abababababababababab', 'At least 8 different characters'],
+  ])('keeps export disabled for a passphrase %s', async (_, passphrase, message) => {
+    const wrapper = await openPage()
+    await wrapper.find('#kit-current-password').setValue('my password')
+    await wrapper.find('#kit-passphrase').setValue(passphrase)
+    await wrapper.find('#kit-passphrase-confirm').setValue(passphrase)
+    expect(wrapper.text()).toContain(message)
+    expect(wrapper.find('[data-testid="recovery-kit"] button[type="submit"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('exports the kit, then forgets what was typed', async () => {
+    const wrapper = await openPage()
+    await wrapper.find('#kit-current-password').setValue('my password')
+    await wrapper.find('#kit-passphrase').setValue(PASSPHRASE)
+    await wrapper.find('#kit-passphrase-confirm').setValue(PASSPHRASE)
+    await wrapper.find('[data-testid="recovery-kit"] form').trigger('submit')
+    await flushPromises()
+
+    const post = call('POST', '/api/v1/settings/recovery-kit')
+    expect(post?.[1]?.body).toEqual({ current_password: 'my password', passphrase: PASSPHRASE })
+    expect(URL.createObjectURL).toHaveBeenCalled()
+    expect((wrapper.find('#kit-passphrase').element as HTMLInputElement).value).toBe('')
+    expect((wrapper.find('#kit-current-password').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('shows the server message when the export is refused', async () => {
+    const wrapper = await openPage(selfBackup(), { generated: false, stale: false },
+      () => Promise.reject({ data: JSON.stringify({ error: { message: 'current password is incorrect', code: 'bad_request' } }) }))
+    await wrapper.find('#kit-current-password').setValue('wrong')
+    await wrapper.find('#kit-passphrase').setValue(PASSPHRASE)
+    await wrapper.find('#kit-passphrase-confirm').setValue(PASSPHRASE)
+    await wrapper.find('[data-testid="recovery-kit"] form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="kit-error"]').text()).toBe('current password is incorrect')
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+  })
+})
