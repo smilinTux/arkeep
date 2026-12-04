@@ -73,7 +73,7 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 	if k.ArchiveKeys == "" {
 		w("   (No archive key existed when this kit was exported: no self-backup had run yet.)\n\n")
 	} else {
-		w("```sh\numask 077\ncat > arkeep-server-keys.txt <<'EOF'\n%sEOF\n```\n\n", k.ArchiveKeys)
+		w("```sh\numask 077\ncat > arkeep-server-keys.txt <<'KEYS'\n%sKEYS\n```\n\n", k.ArchiveKeys)
 	}
 	w("3. Set the repository variables from that destination's section below, then:\n\n")
 	w("```sh\nrestic snapshots --tag %s\nmkdir arkeep-restore\n", sb.Tag)
