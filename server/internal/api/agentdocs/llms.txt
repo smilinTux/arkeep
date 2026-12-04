@@ -82,7 +82,7 @@ Reading (any API token or session):
 - `GET /api/v1/policies/{id}`: one policy with its destinations.
 - `GET /api/v1/policies/{id}/jobs`: the policy's jobs, newest first.
 - `GET /api/v1/jobs`: jobs, newest first (`?policy_id=`, `?agent_id=`, `?destination_id=`, `?status=`, `?type=backup|restore|retention|check|repair`).
-- `GET /api/v1/jobs/{id}`: one job with its result per destination (`destinations[].status`, `snapshot_id`, `size_bytes`, `error`).
+- `GET /api/v1/jobs/{id}`: one job with its result per destination (`destinations[].status`, `snapshot_id`, `size_bytes`, `error`). While it runs, `progress` is the last progress its agent reported (also on running items of `GET /api/v1/jobs`): `percent_done` (0 to 1), `bytes_done`, `total_bytes`, `files_done`, `total_files`, `seconds_elapsed`, `seconds_remaining`, `destination_id`, and `phase` for a check. For a backup these count what restic has read, not what it has uploaded, so a backup can stay at `percent_done` 1 for a while as it uploads and saves the snapshot. With an upload limit the agent adds `upload_estimate` (`limit_bytes_per_second`, `total_bytes` to upload so far, `bytes_done` sent, `seconds_remaining`): an estimate that assumes the upload runs at the limit. A command backup has no `total_bytes`.
 - `GET /api/v1/jobs/{id}/logs`: the job's log lines, `{"data":[{"id":"...","level":"info","message":"...","timestamp":"..."}]}`.
 - `GET /api/v1/snapshots`: snapshots, newest first (`?policy_id=`, `?destination_id=`). Item: `id`, `policy_id`, `policy_name`, `destination_id`, `destination_name`, `agent_id`, `agent_name`, `job_id`, `restic_snapshot_id`, `size_bytes`, `hostname`, `created_at`, `summary`.
 - `GET /api/v1/snapshots/{id}`: one snapshot.

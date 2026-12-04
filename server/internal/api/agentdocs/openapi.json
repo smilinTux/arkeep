@@ -3494,6 +3494,9 @@
               "$ref": "#/components/schemas/JobDestination"
             }
           },
+          "progress": {
+            "$ref": "#/components/schemas/JobProgress"
+          },
           "command_sources": {
             "type": "array",
             "items": {
@@ -3513,6 +3516,81 @@
           "params": {},
           "requested_by": {
             "type": "string"
+          }
+        }
+      },
+      "JobProgress": {
+        "type": "object",
+        "description": "The last progress the agent reported for a running job; absent on other jobs. For a backup the counts are of what restic has read, not uploaded.",
+        "properties": {
+          "destination_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "The command source being run, empty for the regular sources."
+          },
+          "percent_done": {
+            "type": "number",
+            "description": "Share done, 0 to 1."
+          },
+          "bytes_done": {
+            "type": "integer"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "description": "0 for a command backup, whose output has no known size."
+          },
+          "files_done": {
+            "type": "integer"
+          },
+          "total_files": {
+            "type": "integer"
+          },
+          "seconds_elapsed": {
+            "type": "integer"
+          },
+          "seconds_remaining": {
+            "type": "integer",
+            "description": "restic's estimate of the reading, absent while it has none."
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "index",
+              "packs",
+              "structure",
+              "data"
+            ],
+            "description": "Integrity checks only."
+          },
+          "upload_estimate": {
+            "$ref": "#/components/schemas/UploadEstimate"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "UploadEstimate": {
+        "type": "object",
+        "description": "The agent's estimate of the upload of a backup that runs with an upload limit: restic reports the bytes it reads, not the bytes it uploads. It assumes the upload runs at the limit; every figure is an estimate.",
+        "properties": {
+          "limit_bytes_per_second": {
+            "type": "integer"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "description": "Bytes to upload, as far as restic has read."
+          },
+          "bytes_done": {
+            "type": "integer",
+            "description": "Estimated part of total_bytes sent."
+          },
+          "seconds_remaining": {
+            "type": "integer",
+            "description": "Estimated time the rest needs at the limit."
           }
         }
       },
