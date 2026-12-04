@@ -6,7 +6,7 @@ import SettingsPage from './SettingsPage.vue'
 
 const Section = { render: () => null }
 const names = ['settings-oidc', 'settings-smtp', 'settings-notifications', 'settings-logs',
-  'settings-jobs-queue', 'settings-snapshot-sync', 'settings-api-tokens']
+  'settings-jobs-queue', 'settings-snapshot-sync', 'settings-api-tokens', 'settings-server-backup']
 
 async function mountAt(path: string) {
   const router = createRouter({
@@ -28,7 +28,7 @@ describe('SettingsPage', () => {
   it('offers the sections as a select for phones, on the current one', async () => {
     const { wrapper } = await mountAt('/settings/smtp')
     const select = wrapper.get('select[data-testid="settings-section"]')
-    expect(select.findAll('option')).toHaveLength(7)
+    expect(select.findAll('option')).toHaveLength(names.length)
     expect((select.element as HTMLSelectElement).value).toBe('settings-smtp')
   })
 
@@ -43,6 +43,6 @@ describe('SettingsPage', () => {
     const { wrapper } = await mountAt('/settings/oidc')
     const nav = wrapper.get('aside')
     expect(nav.classes()).toEqual(expect.arrayContaining(['hidden', 'md:block']))
-    expect(nav.findAll('a')).toHaveLength(7)
+    expect(nav.findAll('a')).toHaveLength(names.length)
   })
 })

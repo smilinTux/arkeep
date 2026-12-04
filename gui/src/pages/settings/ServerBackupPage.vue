@@ -6,7 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { FieldError } from '@/components/ui/field'
 import { integerInRange } from '@/lib/validation'
-import { formatDate } from '@/lib/jobUtils'
+import { formatDateTime } from '@/lib/format'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -211,7 +211,7 @@ const retireNeedsForce = computed(() => retireError.value?.includes('with force'
 const lastRetired = ref<string | null>(null)
 
 function when(iso: string | null | undefined): string {
-    return iso ? formatDate(iso) : t('settingsServerBackup.never')
+    return iso ? formatDateTime(iso) : t('settingsServerBackup.never')
 }
 
 // ---------------------------------------------------------------------------
@@ -445,7 +445,7 @@ async function exportKit() {
                     <li v-for="k in status.keys" :key="k.fingerprint" class="flex items-center justify-between gap-3 text-xs">
                         <span>
                             <code>{{ k.fingerprint }}</code>
-                            <span class="text-muted-foreground"> {{ formatDate(k.created_at) }}</span>
+                            <span class="text-muted-foreground"> {{ formatDateTime(k.created_at) }}</span>
                             <Badge v-if="k.current" variant="secondary" class="ml-2">{{ t('settingsServerBackup.archiveKey.current') }}</Badge>
                         </span>
                         <Button v-if="!k.current" variant="ghost" size="sm" :disabled="retiring !== null"
@@ -482,10 +482,10 @@ async function exportKit() {
                 {{ t('settingsServerBackup.kit.never') }}
             </p>
             <p v-else-if="kit" class="text-sm" data-testid="kit-generated">
-                {{ t('settingsServerBackup.kit.generated', { when: formatDate(kit.generated_at), by: kit.generated_by ?? '' }) }}
+                {{ t('settingsServerBackup.kit.generated', { when: formatDateTime(kit.generated_at), by: kit.generated_by ?? '' }) }}
             </p>
             <Alert v-if="kit?.export_blocked_until" variant="destructive" data-testid="kit-blocked">
-                <AlertDescription>{{ t('settingsServerBackup.kit.blocked', { when: formatDate(kit.export_blocked_until) }) }}</AlertDescription>
+                <AlertDescription>{{ t('settingsServerBackup.kit.blocked', { when: formatDateTime(kit.export_blocked_until) }) }}</AlertDescription>
             </Alert>
             <Alert v-if="kit?.stale" variant="destructive" data-testid="kit-stale">
                 <AlertDescription>{{ t('settingsServerBackup.kit.stale') }}</AlertDescription>
