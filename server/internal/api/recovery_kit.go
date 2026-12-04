@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/auth"
@@ -36,6 +37,11 @@ const RecoveryKitTwoFactorCooloff = 24 * time.Hour
 // totpStepKeyPrefix, followed by the user ID, stores the last authenticator
 // time step accepted for an export, so the same code cannot export twice.
 const totpStepKeyPrefix = "recovery_kit.totp_last_step."
+
+// forgetStep removes the step record of a deleted account.
+func (h *RecoveryKitHandler) forgetStep(ctx context.Context, userID uuid.UUID) error {
+	return h.src.Settings.Delete(ctx, totpStepKeyPrefix+userID.String())
+}
 
 // RecoveryKitHandler serves the break-glass recovery kit (ADR 0033). The kit
 // holds every repository password and the server key, so the export is

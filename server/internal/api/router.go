@@ -187,6 +187,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 		Version:      cfg.ServerVersion,
 		Driver:       cfg.DBDriver,
 	}, cfg.Users, cfg.Audit, cfg.RecoveryKitStore, cfg.Logger)
+	userHandler.forget = append(userHandler.forget, recoveryKitHandler.forgetStep)
 	settingsHandler := NewSettingsHandler(cfg.OIDCProviders, cfg.Settings, cfg.Audit, cfg.LogRetention, cfg.JobReport, cfg.Logger)
 	notificationProviderHandler := NewNotificationProviderHandler(cfg.NotificationProviders, cfg.Audit, cfg.Logger)
 	wsHandler := NewWSHandler(cfg.Hub, cfg.AuthService, cfg.Logger)
