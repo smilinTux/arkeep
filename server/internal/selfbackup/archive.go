@@ -309,13 +309,17 @@ func dumpPostgres(ctx context.Context, dsn, path string) error {
 		if strings.ContainsAny(sslPassword, "\r\n") {
 			return errors.New("selfbackup: the PostgreSQL sslpassword contains a line break")
 		}
+		var content string
+		content, conn, err = pgServiceFile(conn, sslPassword)
+		if err != nil {
+			return err
+		}
 		svc := filepath.Join(filepath.Dir(path), "pg_service.conf")
-		if err := os.WriteFile(svc, []byte("["+pgService+"]\nsslpassword="+sslPassword+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(svc, []byte(content), 0o600); err != nil {
 			return fmt.Errorf("selfbackup: write the pg_dump service file: %w", err)
 		}
 		defer func() { _ = os.Remove(svc) }()
 		env = append(env, "PGSERVICEFILE="+svc)
-		conn = withService(conn)
 	}
 	cmd := exec.CommandContext(ctx, bin,
 		"--format=custom", "--no-owner", "--no-privileges",
@@ -372,6 +376,98 @@ func splitSSLPassword(conn string) (string, string, error) {
 		v = b.String()
 	}
 	return strings.TrimSpace(kvSSLPassword.ReplaceAllString(conn, "$1")), v, nil
+}
+
+// kvService matches the service of a key=value PostgreSQL DSN.
+var kvService = regexp.MustCompile(`(?i)(^|\s)service\s*=\s*('(?:[^'\\]|\\.)*'|\S+)`)
+
+// pgServiceFile returns the service file dumpPostgres hands pg_dump to carry
+// sslPassword, and the conn that uses it. A conn that names no service gets
+// a section of its own. A conn that names one keeps it: the section is copied
+// from the service file libpq would read it from, with the sslpassword first
+// so it wins over one the section holds, as a DSN value does. The user's own
+// file is only read.
+func pgServiceFile(conn, sslPassword string) (string, string, error) {
+	name := dsnService(conn)
+	if name == "" {
+		return "[" + pgService + "]\nsslpassword=" + sslPassword + "\n", withService(conn), nil
+	}
+	if strings.ContainsAny(name, "[]\r\n") {
+		return "", "", errors.New("selfbackup: the PostgreSQL service name is not valid")
+	}
+	body, err := serviceSection(name)
+	if err != nil {
+		return "", "", err
+	}
+	return "[" + name + "]\nsslpassword=" + sslPassword + "\n" + body, conn, nil
+}
+
+// dsnService returns the service a PostgreSQL DSN names, or "".
+func dsnService(conn string) string {
+	if strings.HasPrefix(conn, "postgres://") || strings.HasPrefix(conn, "postgresql://") {
+		if u, err := url.Parse(conn); err == nil {
+			return u.Query().Get("service")
+		}
+		return ""
+	}
+	m := kvService.FindStringSubmatch(conn)
+	if m == nil {
+		return ""
+	}
+	v := m[2]
+	if len(v) >= 2 && v[0] == '\'' {
+		var b strings.Builder
+		for i := 1; i < len(v)-1; i++ {
+			if v[i] == '\\' && i+1 < len(v)-1 {
+				i++
+			}
+			b.WriteByte(v[i])
+		}
+		v = b.String()
+	}
+	return v
+}
+
+// serviceSection returns the lines of service name, looked up as libpq does:
+// the file PGSERVICEFILE names, or ~/.pg_service.conf, then the
+// pg_service.conf of PGSYSCONFDIR when it is set.
+func serviceSection(name string) (string, error) {
+	var files []string
+	if f := os.Getenv("PGSERVICEFILE"); f != "" {
+		files = append(files, f)
+	} else if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".pg_service.conf"))
+	}
+	if d := os.Getenv("PGSYSCONFDIR"); d != "" {
+		files = append(files, filepath.Join(d, "pg_service.conf"))
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("selfbackup: read the PostgreSQL service file: %w", err)
+		}
+		var body strings.Builder
+		in, found := false, false
+		for _, l := range strings.Split(string(data), "\n") {
+			t := strings.TrimSpace(l)
+			if strings.HasPrefix(t, "[") {
+				in = t == "["+name+"]"
+				found = found || in
+				continue
+			}
+			if in && t != "" && !strings.HasPrefix(t, "#") {
+				body.WriteString(t + "\n")
+			}
+		}
+		if found {
+			return body.String(), nil
+		}
+	}
+	return "", fmt.Errorf("selfbackup: the PostgreSQL DSN names service %q, which no service file the server reads holds: "+
+		"put sslpassword in that service's section instead of the DSN", name)
 }
 
 // withService adds service=pgService to conn.
