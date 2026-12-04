@@ -74,6 +74,7 @@ to deploy the server and add agents on other machines.
 Other deployment options:
 [Standalone binary](https://arkeep.io/docs/installation/binary/) ·
 [Agent via systemd](https://arkeep.io/docs/installation/agent-systemd/) ·
+[Agent on Windows](deploy/windows/README.md) ·
 [Agent on Home Assistant](deploy/home-assistant/README.md) ·
 [Kubernetes (Helm)](https://arkeep.io/docs/installation/kubernetes/) ·
 [Reverse proxy and TLS](https://arkeep.io/docs/installation/reverse-proxy-tls/).
@@ -87,7 +88,7 @@ Everything else lives at **[arkeep.io/docs](https://arkeep.io/docs/)**:
 
 | | |
 |---|---|
-| **Install** | [Docker Compose](https://arkeep.io/docs/installation/docker-compose/) · [Binary](https://arkeep.io/docs/installation/binary/) · [Kubernetes (Helm)](https://arkeep.io/docs/installation/kubernetes/) · [Agent via systemd](https://arkeep.io/docs/installation/agent-systemd/) · [Reverse proxy and TLS](https://arkeep.io/docs/installation/reverse-proxy-tls/) |
+| **Install** | [Docker Compose](https://arkeep.io/docs/installation/docker-compose/) · [Binary](https://arkeep.io/docs/installation/binary/) · [Kubernetes (Helm)](https://arkeep.io/docs/installation/kubernetes/) · [Agent via systemd](https://arkeep.io/docs/installation/agent-systemd/) · [Agent on Windows](deploy/windows/README.md) · [Reverse proxy and TLS](https://arkeep.io/docs/installation/reverse-proxy-tls/) |
 | **Operate** | [Upgrading](https://arkeep.io/docs/installation/upgrading/) · [Backing up Arkeep itself](https://arkeep.io/docs/installation/backing-up-arkeep/) · [Health and metrics](https://arkeep.io/docs/reference/health-and-metrics/) |
 | **Use** | [Destinations](https://arkeep.io/docs/guides/destinations/) · [Policies](https://arkeep.io/docs/guides/policies/) · [Databases](https://arkeep.io/docs/guides/databases/) · [Docker volumes](https://arkeep.io/docs/guides/docker-volumes/) · [Snapshots and restore](https://arkeep.io/docs/guides/snapshots-and-restore/) · [Notifications](https://arkeep.io/docs/guides/notifications/) |
 | **Reference** | [Server configuration](https://arkeep.io/docs/reference/server-config/) · [Agent configuration](https://arkeep.io/docs/reference/agent-config/) · [Webhook events](https://arkeep.io/docs/reference/webhook-events/) · [FAQ](https://arkeep.io/docs/reference/faq/) |
