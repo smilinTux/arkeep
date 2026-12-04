@@ -101,6 +101,11 @@ certificates. Backups made after the restored snapshot are in the
 repositories; Arkeep lists them at the next snapshot sync (or Sync on the
 destination page).
 
+The restored database is the one from the snapshot, so it may not know about
+a kit exported after that snapshot: the page then says no kit was exported.
+Your kit still works; export a new one once the server is back, and destroy
+the old copy.
+
 The procedure is exercised end to end in the pull request that introduced it:
 self-backup on a schedule, kit export, data directory wiped, restore with only
 the kit and plain restic, server started and logged in.
