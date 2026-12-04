@@ -53,7 +53,8 @@ func TestScheduledSweepIsNotARemovalOutsideArkeep(t *testing.T) {
 
 	// Two backups of the policy on the same day, recorded as the gRPC server
 	// records a backup: its policy and job, no restic tags, no host.
-	day := time.Now().UTC().Truncate(24 * time.Hour)
+	// Yesterday, so both are in the past at any time of day.
+	day := time.Now().UTC().Add(-24 * time.Hour).Truncate(24 * time.Hour)
 	for _, s := range []struct {
 		id string
 		at time.Time
