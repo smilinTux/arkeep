@@ -204,6 +204,9 @@ func TestRender_PostgresRestoresAsTheAppRole(t *testing.T) {
 	for _, want := range []string{
 		"APP_ROLE=arkeep ", "PGDB=arkeep ", "OWNER=arkeep:arkeep ",
 		`$PG createdb -O "$APP_ROLE" "$PGDB"`,
+		`  0) $PG dropdb "$PGDB" ;;`,
+		`  *) echo "database $PGDB already holds $N tables: restore into an empty one" >&2; exit 1 ;;`,
+		`N=$($PG psql -XtAq -d "$PGDB" -c "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')" 2>/dev/null || true)`,
 		`$PG pg_restore --no-owner --role="$APP_ROLE" --dbname "$PGDB" < arkeep-restore/arkeep-server/arkeep.pgdump`,
 		"docker exec -i -e PGUSER=<superuser>",
 		"DIR=$(dirname \"$DATA\")",

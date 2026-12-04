@@ -219,12 +219,25 @@ rm -rf arkeep-restore arkeep-server-keys.txt
 the server's own role owns, instead of copying `arkeep.db`:
 
 ```bash
-PGDB=arkeep                          # the database name in --db-dsn; it must not exist yet
+PGDB=arkeep                          # the database name in --db-dsn: absent, or empty
 APP_ROLE=arkeep                      # the role in --db-dsn, which will own every object
 PG="sudo -u postgres"                # runs a client as a database superuser
+N=$($PG psql -XtAq -d "$PGDB" -c "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')" 2>/dev/null || true)
+case "$N" in
+  '') ;;                                   # no such database yet
+  0) $PG dropdb "$PGDB" ;;                 # empty, as docker-compose.postgres.yml creates it
+  *) echo "database $PGDB already holds $N tables: restore into an empty one" >&2; exit 1 ;;
+esac
 $PG createdb -O "$APP_ROLE" "$PGDB"
 $PG pg_restore --no-owner --role="$APP_ROLE" --dbname "$PGDB" < arkeep-restore/arkeep-server/arkeep.pgdump
 ```
+
+The shipped `docker-compose.postgres.yml` creates an empty `arkeep`
+database when its volume is new (`POSTGRES_DB`). The block drops a database
+of that name only while it holds no table, and creates it again owned by
+`APP_ROLE`; a database with tables stops the block, so a restore never
+overwrites one. With that compose file, `PG="docker exec -i -e PGUSER=arkeep
+arkeep-postgres"` and `APP_ROLE=arkeep`.
 
 Without `--no-owner --role`, a restore run as the superuser leaves every
 table owned by the superuser, and the server gets permission denied on its
