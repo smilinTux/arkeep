@@ -200,6 +200,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	jobHandler.progress = cfg.Progress
 	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
 	userHandler := NewUserHandler(cfg.Users, cfg.RefreshTokens, cfg.APITokens, cfg.PasswordChanges, cfg.Audit, cfg.Logger)
+	userHandler.forget = append(userHandler.forget, totpSteps.Forget)
 	notificationHandler := NewNotificationHandler(cfg.Notifications, cfg.Logger)
 	selfBackupHandler := NewSelfBackupHandler(cfg.SelfBackup, cfg.Settings, cfg.Destinations, cfg.Audit, cfg.Logger)
 	recoveryKitHandler := NewRecoveryKitHandler(recoverykit.Source{
