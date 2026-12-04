@@ -76,8 +76,11 @@ type AuthHandler struct {
 	auditRepo       repositories.AuditRepository
 	// twoFactorAccounts counts second-factor codes per account (ADR 0022).
 	twoFactorAccounts *RateLimiter
-	logger            *zap.Logger
-	secure            bool // true in production (HTTPS), false in development
+	// totpSteps accepts each authenticator code once, shared with
+	// TwoFactorHandler. Set by NewRouter.
+	totpSteps *TOTPSteps
+	logger    *zap.Logger
+	secure    bool // true in production (HTTPS), false in development
 }
 
 // NewAuthHandler creates a new AuthHandler.
@@ -591,25 +594,38 @@ func (h *AuthHandler) LoginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// verifySecondFactor accepts a six-digit TOTP value or a recovery code. The
-// second return value reports whether a recovery code was consumed.
+// verifySecondFactor accepts a six-digit TOTP value not accepted from the
+// account before, or a recovery code. The second return value reports
+// whether a recovery code was consumed.
 func (h *AuthHandler) verifySecondFactor(ctx context.Context, user *db.User, code string) (valid, usedRecovery bool) {
+	return checkSecondFactor(ctx, h.totpSteps, h.recoveryCodes, h.logger, user, code)
+}
+
+// checkSecondFactor checks code as the account's second factor: an
+// authenticator code, accepted once (TOTPSteps), or one of its unused
+// recovery codes, which it consumes. usedRecovery reports which.
+func checkSecondFactor(ctx context.Context, steps *TOTPSteps, recoveryCodes repositories.RecoveryCodeRepository, logger *zap.Logger, user *db.User, code string) (valid, usedRecovery bool) {
 	if totpCodePattern.MatchString(code) {
-		return auth.ValidateTOTPCode(string(user.TOTPSecret), code), false
+		ok, err := steps.Consume(ctx, user.ID, string(user.TOTPSecret), code)
+		if err != nil {
+			logger.Error("second factor: recording the code failed", zap.Error(err))
+			return false, false
+		}
+		return ok, false
 	}
 
-	stored, err := h.recoveryCodes.GetUnusedByHash(ctx, auth.HashToken(auth.NormaliseRecoveryCode(code)))
+	stored, err := recoveryCodes.GetUnusedByHash(ctx, auth.HashToken(auth.NormaliseRecoveryCode(code)))
 	if err != nil {
 		return false, false
 	}
-	// A code belonging to another account must never satisfy this challenge.
+	// A code belonging to another account must never satisfy this check.
 	if stored.UserID != user.ID {
 		return false, false
 	}
 	// Only one of parallel requests with the same code consumes it.
-	if err := h.recoveryCodes.Consume(ctx, stored.ID); err != nil {
+	if err := recoveryCodes.Consume(ctx, stored.ID); err != nil {
 		if !errors.Is(err, repositories.ErrNotFound) {
-			h.logger.Error("2fa login: consuming recovery code failed", zap.Error(err))
+			logger.Error("second factor: consuming recovery code failed", zap.Error(err))
 		}
 		return false, false
 	}

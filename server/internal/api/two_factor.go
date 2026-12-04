@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -25,6 +26,13 @@ type TwoFactorHandler struct {
 	apiTokens     repositories.APITokenRepository
 	auditRepo     repositories.AuditRepository
 	logger        *zap.Logger
+	// totpSteps accepts each authenticator code once, shared with
+	// AuthHandler. Set by NewRouter.
+	totpSteps *TOTPSteps
+	// disableAccounts counts attempts to turn two-factor off per account,
+	// like the second step of a login (ADR 0022), so a stolen session cannot
+	// try codes from many addresses.
+	disableAccounts *RateLimiter
 }
 
 // NewTwoFactorHandler creates a new TwoFactorHandler.
@@ -38,13 +46,14 @@ func NewTwoFactorHandler(
 	logger *zap.Logger,
 ) *TwoFactorHandler {
 	return &TwoFactorHandler{
-		users:         users,
-		challenges:    challenges,
-		recoveryCodes: recoveryCodes,
-		refresh:       refresh,
-		apiTokens:     apiTokens,
-		auditRepo:     auditRepo,
-		logger:        logger.Named("two_factor_handler"),
+		users:           users,
+		challenges:      challenges,
+		recoveryCodes:   recoveryCodes,
+		refresh:         refresh,
+		apiTokens:       apiTokens,
+		auditRepo:       auditRepo,
+		logger:          logger.Named("two_factor_handler"),
+		disableAccounts: NewRateLimiter(maxTwoFactorAccountAttempts, twoFactorAccountWindow),
 	}
 }
 
@@ -195,7 +204,15 @@ func (h *TwoFactorHandler) Verify(w http.ResponseWriter, r *http.Request) {
 		ErrBadRequest(w, "call setup before verify")
 		return
 	}
-	if !auth.ValidateTOTPCode(string(user.TOTPSecret), req.Code) {
+	// The enrolling code is recorded like any other, so it cannot be used
+	// again to sign in or to turn two-factor off.
+	valid, err := h.totpSteps.Consume(r.Context(), user.ID, string(user.TOTPSecret), req.Code)
+	if err != nil {
+		h.logger.Error("failed to record the two-factor code", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	if !valid {
 		ErrBadRequest(w, "invalid code")
 		return
 	}
@@ -234,11 +251,17 @@ func (h *TwoFactorHandler) Verify(w http.ResponseWriter, r *http.Request) {
 
 type twoFactorDisableRequest struct {
 	Password string `json:"password"`
+	// Code is a current authenticator code or an unused recovery code.
+	// Required while two-factor is enabled.
+	Code string `json:"code"`
 }
 
 // Disable handles POST /api/v1/auth/2fa/disable. It requires the current
-// password so a hijacked, still-valid access token cannot turn off two-factor
-// on its own.
+// password and, while two-factor is enabled, the second factor itself (an
+// authenticator code not used before, or a recovery code): a hijacked,
+// still-valid access token together with a password seen once must not be
+// enough to remove the second factor. Attempts are rate limited per client
+// address (in the router) and per account, like a login.
 func (h *TwoFactorHandler) Disable(w http.ResponseWriter, r *http.Request) {
 	user, ok := h.currentUser(w, r)
 	if !ok {
@@ -252,9 +275,25 @@ func (h *TwoFactorHandler) Disable(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if !h.disableAccounts.Allow(user.ID.String()) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(twoFactorAccountWindow.Seconds())))
+		http.Error(w, "too many attempts, try again later", http.StatusTooManyRequests)
+		return
+	}
 	if !auth.VerifyPassword(req.Password, string(user.Password)) {
 		ErrBadRequest(w, "incorrect password")
 		return
+	}
+	if user.TwoFactorEnabled {
+		if req.Code == "" {
+			ErrBadRequest(w, "a current authenticator code or a recovery code is required")
+			return
+		}
+		if valid, _ := checkSecondFactor(r.Context(), h.totpSteps, h.recoveryCodes, h.logger, user, req.Code); !valid {
+			logAudit(r, h.auditRepo, h.logger, "auth.2fa.disable_failed", "user", user.ID.String(), map[string]any{})
+			ErrBadRequest(w, "invalid code")
+			return
+		}
 	}
 
 	if err := h.clearTwoFactor(r.Context(), user); err != nil {
