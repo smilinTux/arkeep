@@ -570,10 +570,12 @@ export interface SelfBackupKey {
 // outcome of the latest run and whether one is overdue.
 export interface SelfBackupStatus extends SelfBackupSettings {
   last_run_at: string | null
-  last_status: '' | 'succeeded' | 'failed' | 'cancelled'
+  last_status: '' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
   last_error: string
   last_job_id: string
   last_success_at: string | null
+  // failing: the last run failed, was cancelled or was interrupted.
+  failing: boolean
   supported: boolean
   unsupported_reason?: string
   driver: string

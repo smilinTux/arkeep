@@ -66,6 +66,18 @@ type Outcome struct {
 	LastSuccessAt *time.Time `json:"last_success_at"`
 }
 
+// Failing reports whether the last run ended without a backup: failed,
+// cancelled, or interrupted (its agent disconnected, or the server
+// restarted, while it ran). Each leaves the server as unprotected as a
+// failure does.
+func (o Outcome) Failing() bool {
+	switch o.LastStatus {
+	case "failed", "cancelled", "interrupted":
+		return true
+	}
+	return false
+}
+
 // ErrInvalidSettings wraps every validation error of Validate.
 var ErrInvalidSettings = errors.New("invalid self-backup settings")
 

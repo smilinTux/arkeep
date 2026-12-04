@@ -34,7 +34,7 @@ const problems = computed<string[]>(() => {
     if (st) {
         if (!st.enabled) out.push(t('dashboard.serverBackup.off'))
         else if (st.overdue) out.push(t('dashboard.serverBackup.overdue'))
-        else if (st.last_status === 'failed') out.push(t('dashboard.serverBackup.failed'))
+        else if (st.failing) out.push(t('dashboard.serverBackup.failed'))
     }
     if (kit.value && !kit.value.generated) out.push(t('dashboard.serverBackup.noKit'))
     else if (kit.value?.stale) out.push(t('dashboard.serverBackup.staleKit'))

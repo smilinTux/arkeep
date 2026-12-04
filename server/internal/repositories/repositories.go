@@ -400,6 +400,7 @@ type JobFilter struct {
 	PolicyID      *uuid.UUID // jobs of this policy
 	AgentID       *uuid.UUID // jobs run by this agent
 	DestinationID *uuid.UUID // jobs that wrote to or swept this destination
+	ExcludeTypes  []string   // jobs of none of these types
 }
 
 type JobRepository interface {

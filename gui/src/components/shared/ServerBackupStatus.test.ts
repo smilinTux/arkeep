@@ -12,7 +12,7 @@ const base = {
   enabled: true, destination_id: 'd', schedule: '30 2 * * *', keep_last: 14,
   last_run_at: '2026-01-01T02:30:00Z', last_status: 'succeeded', last_error: '', last_job_id: 'j',
   last_success_at: '2026-01-01T02:30:00Z', supported: true, driver: 'sqlite', destination_name: 'offsite',
-  agent_name: 'a', agent_problem: '', next_run_at: '2026-01-02T02:30:00Z', overdue: false,
+  agent_name: 'a', agent_problem: '', next_run_at: '2026-01-02T02:30:00Z', overdue: false, failing: false,
 }
 
 function answer(selfBackup: object | Error, kit: object) {
@@ -39,7 +39,8 @@ describe('ServerBackupStatus', () => {
   it.each([
     ['off', { ...base, enabled: false }, { generated: true, stale: false }, 'The server itself is not backed up.'],
     ['overdue', { ...base, overdue: true }, { generated: true, stale: false }, 'The server self-backup is overdue.'],
-    ['failed', { ...base, last_status: 'failed' }, { generated: true, stale: false }, 'The last server self-backup failed.'],
+    ['failed', { ...base, last_status: 'failed', failing: true }, { generated: true, stale: false }, 'The last server self-backup did not complete.'],
+    ['interrupted', { ...base, last_status: 'interrupted', failing: true }, { generated: true, stale: false }, 'The last server self-backup did not complete.'],
     ['without a kit', base, { generated: false, stale: false }, 'No recovery kit has been exported.'],
     ['with a stale kit', base, { generated: true, stale: true }, 'The recovery kit is out of date.'],
   ])('warns when %s', async (_, st, kit, message) => {

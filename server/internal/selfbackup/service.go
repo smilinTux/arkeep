@@ -106,6 +106,9 @@ type Status struct {
 	AgentProblem string     `json:"agent_problem"`
 	NextRunAt    *time.Time `json:"next_run_at"`
 	Overdue      bool       `json:"overdue"`
+	// Failing is Outcome.Failing: the last run failed, was cancelled or
+	// was interrupted.
+	Failing bool `json:"failing"`
 	// ArchivePublicKey is the age recipient new archives are encrypted to,
 	// empty before the first key exists; ArchiveKeys counts all the keys a
 	// recovery kit carries, at most MaxArchiveKeys; Keys lists them.
@@ -544,6 +547,45 @@ func (s *Service) RecordOutcome(ctx context.Context, jobID uuid.UUID, status, er
 	}
 }
 
+// catchUpOutcome records the newest self-backup job when it ended after the
+// recorded outcome without reaching RecordOutcome: a job marked interrupted
+// when its agent disconnected or the server restarted is never reported by
+// an agent. It returns the outcome to show.
+func (s *Service) catchUpOutcome(ctx context.Context, out Outcome) Outcome {
+	jobs, _, err := s.jobs.ListFiltered(ctx, repositories.JobFilter{Type: JobType}, repositories.ListOptions{Limit: 1})
+	if err != nil || len(jobs) == 0 {
+		return out
+	}
+	j := jobs[0]
+	if j.ID.String() == out.LastJobID {
+		return out
+	}
+	switch j.Status {
+	case "succeeded", "failed", "cancelled", "interrupted":
+	default:
+		return out
+	}
+	at := j.CreatedAt
+	if j.EndedAt != nil {
+		at = *j.EndedAt
+	}
+	if out.LastRunAt != nil && !at.After(*out.LastRunAt) {
+		return out
+	}
+	errMsg := j.Error
+	if j.Status == "succeeded" {
+		errMsg = ""
+	}
+	if err := saveOutcome(ctx, s.settings, j.ID, j.Status, errMsg, at); err != nil {
+		s.logger.Warn("self-backup: record the outcome of a job that ended unreported", zap.String("job_id", j.ID.String()), zap.Error(err))
+		return out
+	}
+	if _, latest, err := LoadSettings(ctx, s.settings); err == nil {
+		return latest
+	}
+	return out
+}
+
 // Status reports the configuration, the last outcome, the next run and
 // whether the self-backup is overdue.
 func (s *Service) Status(ctx context.Context) (Status, error) {
@@ -551,8 +593,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	out = s.catchUpOutcome(ctx, out)
 	now := s.now().UTC()
-	st := Status{Settings: cfg, Outcome: out, Supported: true, Driver: s.src.Driver}
+	st := Status{Settings: cfg, Outcome: out, Supported: true, Driver: s.src.Driver, Failing: out.Failing()}
 	if st.Driver == "" {
 		st.Driver = DriverSQLite
 	}
