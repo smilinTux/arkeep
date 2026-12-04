@@ -20,6 +20,93 @@ for your machines — this is about protecting the Arkeep installation.
 
 ---
 
+## Built-in server self-backup and recovery kit
+
+Since this release Arkeep can back itself up, and export a recovery kit that
+opens every repository without Arkeep ([ADR 0033](../adr/0033-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md)).
+The manual methods below still work and remain the way to go for PostgreSQL
+servers without `pg_dump`, or when you want the copy outside any repository.
+
+### Set up the self-backup
+
+1. Pick a destination that is **not** on the server host and has a
+   maintenance agent (destination page, Maintenance). That agent runs the
+   self-backup and must be at this version or later.
+2. Settings, Server Backup: enable it, choose the destination, a cron schedule
+   (default `30 2 * * *`, server time zone) and how many server snapshots to
+   keep (default 14). Save, then **Run now** once and check the job.
+3. Each run stores one restic snapshot tagged `arkeep-server` in that
+   destination's repository, containing `arkeep-server.tar`:
+
+   | Entry | Content |
+   |---|---|
+   | `arkeep-server/MANIFEST.json` | Server version, database driver, time, list of entries |
+   | `arkeep-server/arkeep.db` | SQLite copy made with `VACUUM INTO` (SQLite servers) |
+   | `arkeep-server/arkeep.pgdump` | `pg_dump --format=custom` output (PostgreSQL servers; needs `pg_dump` on the server host or image) |
+   | `arkeep-server/data/` | The data directory: CA, certificates, JWT keys |
+
+   It does **not** contain `ARKEEP_SECRET_KEY`. Keep that in your vault, and
+   in the recovery kit.
+
+The dashboard shows admins the last success and the next run, and warns when
+the self-backup is off, overdue (no success since the last scheduled run plus
+one hour) or failed.
+
+### Export the recovery kit
+
+Settings, Server Backup, Recovery kit. You need a **local** admin account
+(OIDC accounts cannot export: there is no password to confirm), your current
+password, and a passphrase of at least 16 characters. Arkeep keeps neither the
+passphrase nor the file; every export is in the audit log.
+
+The file (`arkeep-recovery-kit-YYYY-MM-DD.txt`) holds, encrypted: every
+destination's repository URL and password, the non-secret variables restic
+needs, the **names** of the credential variables (not their values), the
+server key, and the restore steps below. Store it offline, away from the
+backups, and test that it opens:
+
+```bash
+sed -n '/^-----BEGIN AGE ENCRYPTED FILE-----$/,$p' arkeep-recovery-kit-YYYY-MM-DD.txt | age -d > kit.md
+```
+
+`age` is packaged by most distributions and Homebrew (`age`), and any
+implementation of the age v1 format works. Export a new kit, and destroy the
+old one, whenever the page says the kit is out of date: a destination, a
+repository password or the server key changed since.
+
+### Restore the server from its self-backup
+
+On a new host, with the same Arkeep version installed but not started:
+
+```bash
+# From the kit: the destination's repository, password and variables,
+# plus the storage credentials from your provider or vault.
+export RESTIC_REPOSITORY='...' RESTIC_PASSWORD='...'
+restic snapshots --tag arkeep-server
+mkdir arkeep-restore
+restic dump --tag arkeep-server latest /arkeep-server.tar | tar -x -C arkeep-restore
+cat arkeep-restore/arkeep-server/MANIFEST.json
+
+# Data directory (the server's --data-dir)
+cp -a arkeep-restore/arkeep-server/data/. /var/lib/arkeep/data/
+# SQLite (the server's --db-dsn)
+cp arkeep-restore/arkeep-server/arkeep.db /var/lib/arkeep/arkeep.db
+# or PostgreSQL, into an empty database
+createdb arkeep && pg_restore --no-owner --dbname arkeep arkeep-restore/arkeep-server/arkeep.pgdump
+```
+
+Start the server with `ARKEEP_SECRET_KEY` from the kit and the same
+`--data-dir` and `--db-dsn`. Agents reconnect with their existing
+certificates. Backups made after the restored snapshot are in the
+repositories; Arkeep lists them at the next snapshot sync (or Sync on the
+destination page).
+
+The procedure is exercised end to end in the pull request that introduced it:
+self-backup on a schedule, kit export, data directory wiped, restore with only
+the kit and plain restic, server started and logged in.
+
+---
+
 ## SQLite
 
 ### Scheduled backup (recommended)
