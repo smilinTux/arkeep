@@ -92,12 +92,30 @@ export interface DestinationHealth {
     check: MaintenanceHealth | null
 }
 
-/** Mirrors fleetHealthResponse: machines and destinations come worst first. */
+/**
+ * Mirrors serverBackupHealthResponse: the server's own backup (ADR 0033),
+ * judged like a policy: failing when its last run failed, stale when overdue.
+ */
+export interface ServerBackupHealth {
+    health: Status
+    enabled: boolean
+    overdue: boolean
+    last_status: string
+    last_job_id: string
+    last_success_at: string | null
+    stale_after_hours: number
+}
+
+/**
+ * Mirrors fleetHealthResponse: machines and destinations come worst first.
+ * server_backup is there for an admin only.
+ */
 export interface FleetHealthResponse {
     generated_at: string
     days: number
     machines: MachineHealth[]
     destinations?: DestinationHealth[]
+    server_backup?: ServerBackupHealth | null
 }
 
 /** Statuses that put a policy on the needs-attention list. */
@@ -236,6 +254,21 @@ export function machineReason(m: MachineHealth, now: number = Date.now()): strin
     return others > 0 ? t('dashboard.fleet.reason.andMore', { reason: named, n: others }, others) : named
 }
 
+/** Why the server's own backup needs attention, null when it does not. */
+export function serverBackupReason(s: ServerBackupHealth, now: number = Date.now()): string | null {
+    const { t } = i18n.global
+    switch (s.health) {
+        case 'failing':
+            return t('dashboard.fleet.reason.serverBackupFailed')
+        case 'stale':
+            return s.last_success_at
+                ? t('dashboard.fleet.reason.serverBackupOverdueFor', { span: spanSince(s.last_success_at, now) })
+                : t('dashboard.fleet.reason.serverBackupOverdueNever')
+        default:
+            return null
+    }
+}
+
 export interface AttentionItem {
     key: string
     /**
@@ -247,6 +280,8 @@ export interface AttentionItem {
     policy: PolicyHealth | null
     /** The overdue retention or check of a destination, null for a policy. */
     maintenance: { destination: DestinationHealth; kind: MaintenanceKind } | null
+    /** The server's own backup, failing or overdue; null for anything else. */
+    serverBackup: ServerBackupHealth | null
     status: Status
     reason: string
     /** When the trouble began, for a tooltip; null when unknown. */
@@ -258,11 +293,32 @@ export interface AttentionItem {
 }
 
 /**
- * Every enabled policy that needs attention and every overdue retention or
- * integrity check of a destination, worst first, oldest trouble first.
+ * Every enabled policy that needs attention, every overdue retention or
+ * integrity check of a destination and the server's own backup when it
+ * failed or is overdue, worst first, oldest trouble first.
  */
-export function attentionItems(machines: MachineHealth[], now: number = Date.now(), destinations: DestinationHealth[] = []): AttentionItem[] {
+export function attentionItems(
+    machines: MachineHealth[],
+    now: number = Date.now(),
+    destinations: DestinationHealth[] = [],
+    serverBackup: ServerBackupHealth | null = null,
+): AttentionItem[] {
     const items: AttentionItem[] = []
+    const serverReason = serverBackup ? serverBackupReason(serverBackup, now) : null
+    if (serverBackup && serverReason) {
+        items.push({
+            key: 'server-backup',
+            machine: null,
+            policy: null,
+            maintenance: null,
+            serverBackup,
+            status: serverBackup.health,
+            reason: serverReason,
+            since: serverBackup.last_success_at,
+            jobId: serverBackup.health === 'failing' && serverBackup.last_job_id ? serverBackup.last_job_id : null,
+            destinationId: null,
+        })
+    }
     for (const destination of destinations) {
         for (const kind of ['retention', 'check'] as const) {
             const m = destination[kind]
@@ -272,6 +328,7 @@ export function attentionItems(machines: MachineHealth[], now: number = Date.now
                 machine: machines.find((x) => x.agent_id === destination.agent_id) ?? null,
                 policy: null,
                 maintenance: { destination, kind },
+                serverBackup: null,
                 status: 'stale',
                 reason: maintenanceReason(kind, destination.name, m.last_success_at, now),
                 since: m.last_success_at ?? m.stale_since,
@@ -292,6 +349,7 @@ export function attentionItems(machines: MachineHealth[], now: number = Date.now
                 machine,
                 policy,
                 maintenance: null,
+                serverBackup: null,
                 status: policy.health,
                 reason: policyReason(policy, now) ?? '',
                 since,

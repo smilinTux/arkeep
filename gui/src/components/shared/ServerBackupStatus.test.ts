@@ -38,14 +38,24 @@ describe('ServerBackupStatus', () => {
 
   it.each([
     ['off', { ...base, enabled: false }, { generated: true, stale: false }, 'The server itself is not backed up.'],
-    ['overdue', { ...base, overdue: true }, { generated: true, stale: false }, 'The server self-backup is overdue.'],
-    ['failed', { ...base, last_status: 'failed' }, { generated: true, stale: false }, 'The last server self-backup failed.'],
     ['without a kit', base, { generated: false, stale: false }, 'No recovery kit has been exported.'],
     ['with a stale kit', base, { generated: true, stale: true }, 'The recovery kit is out of date.'],
   ])('warns when %s', async (_, st, kit, message) => {
     answer(st, kit)
     const { wrapper } = await mountPage(ServerBackupStatus)
     expect(wrapper.find('[data-testid="server-backup-status"]').text()).toContain(message)
+  })
+
+  // The fleet health lists a failed or overdue self-backup, with its actions.
+  it.each([
+    ['overdue', { ...base, overdue: true }],
+    ['failed', { ...base, last_status: 'failed' }],
+  ])('leaves a self-backup that is %s to the attention list', async (_, st) => {
+    answer(st, { generated: true, stale: false })
+    const { wrapper } = await mountPage(ServerBackupStatus)
+    const text = wrapper.find('[data-testid="server-backup-status"]').text()
+    expect(text).not.toContain('overdue')
+    expect(text).not.toContain('failed')
   })
 
   it('hides itself when the status cannot be read', async () => {

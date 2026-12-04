@@ -59,7 +59,7 @@ const machines = computed(() => health.value?.machines ?? [])
 const summary = computed(() => summarizeFleet(machines.value, now.value))
 const headline = computed(() => (locale.value, fleetHeadline(summary.value)))
 const destinations = computed(() => health.value?.destinations ?? [])
-const items = computed(() => (locale.value, attentionItems(machines.value, now.value, destinations.value)))
+const items = computed(() => (locale.value, attentionItems(machines.value, now.value, destinations.value, health.value?.server_backup ?? null)))
 
 const SOFT: Record<Status, string> = {
     healthy: 'bg-status-healthy-soft text-status-healthy',

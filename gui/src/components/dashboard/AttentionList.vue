@@ -5,7 +5,8 @@
  * or partial backup opens its job (the error is there); a partial one can
  * open the failing destination; a stale one can run now (admins). An overdue
  * retention sweep or integrity check of a destination opens the destination
- * and can run now (admins).
+ * and can run now (admins). The server's own backup (admins only) opens its
+ * settings, its failed job, and can run now.
  */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -49,6 +50,7 @@ function canRun(item: AttentionItem): boolean {
 
 /** The name an item's buttons are labelled with. */
 function itemName(item: AttentionItem): string {
+    if (item.serverBackup) return t('dashboard.fleet.serverBackup')
     return item.policy?.name ?? item.maintenance?.destination.name ?? ''
 }
 
@@ -60,6 +62,7 @@ function runLabel(item: AttentionItem): string {
 }
 
 function runURL(item: AttentionItem): string {
+    if (item.serverBackup) return '/api/v1/settings/self-backup/run'
     if (!item.maintenance) return `/api/v1/policies/${item.policy!.policy_id}/trigger`
     const action = item.maintenance.kind === 'retention' ? 'trigger-retention' : 'trigger-check'
     return `/api/v1/destinations/${item.maintenance.destination.destination_id}/${action}`
@@ -93,7 +96,9 @@ async function runNow(item: AttentionItem) {
                 <div class="min-w-0">
                     <p class="text-sm">
                         <span class="sr-only">{{ statusName(item.status) }}: </span>
-                        <i18n-t v-if="item.maintenance" keypath="dashboard.fleet.maintenanceOn" tag="span" scope="global" class="text-muted-foreground">
+                        <RouterLink v-if="item.serverBackup" to="/settings/server-backup"
+                            class="font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:underline">{{ t('dashboard.fleet.serverBackup') }}</RouterLink>
+                        <i18n-t v-else-if="item.maintenance" keypath="dashboard.fleet.maintenanceOn" tag="span" scope="global" class="text-muted-foreground">
                             <template #kind>
                                 <span class="text-foreground">{{ t(`dashboard.fleet.kind.${item.maintenance.kind}`) }}</span>
                             </template>
@@ -136,6 +141,9 @@ async function runNow(item: AttentionItem) {
                 </Button>
                 <Button v-if="item.destinationId" size="sm" :variant="item.maintenance && !canRun(item) ? 'outline' : 'ghost'" as-child>
                     <RouterLink :to="`/destinations/${item.destinationId}`">{{ t('dashboard.fleet.openDestination') }}</RouterLink>
+                </Button>
+                <Button v-if="item.serverBackup" size="sm" :variant="canRun(item) || item.jobId ? 'ghost' : 'outline'" as-child>
+                    <RouterLink to="/settings/server-backup">{{ t('dashboard.fleet.openServerBackup') }}</RouterLink>
                 </Button>
                 <Button v-if="!item.jobId && item.policy" size="sm" :variant="canRun(item) ? 'ghost' : 'outline'" as-child>
                     <RouterLink :to="`/policies/${item.policy.policy_id}`">{{ t('dashboard.fleet.openPolicy') }}</RouterLink>

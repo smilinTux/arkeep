@@ -208,4 +208,22 @@ describe('overdue maintenance of destinations', () => {
     })
     expect(items[0]!.maintenance?.kind).toBe('retention')
   })
+
+  it('puts a failed or overdue server backup on the attention list, worst first', () => {
+    const server = (health: 'failing' | 'stale' | 'healthy' | 'idle', last: string | null = hoursAgo(72)) => ({
+      health, enabled: health !== 'idle', overdue: health === 'stale', last_status: health === 'failing' ? 'failed' : 'succeeded',
+      last_job_id: 'sj', last_success_at: last, stale_after_hours: 48,
+    })
+    const stale = policy({ policy_id: 's', health: 'stale', last_success_at: hoursAgo(100) })
+    const failing = attentionItems([machine('m', 'stale', [stale])], NOW, [], server('failing'))
+    expect(failing.map((i) => i.key)).toEqual(['server-backup', 'm:s'])
+    expect(failing[0]).toMatchObject({
+      status: 'failing', machine: null, policy: null, maintenance: null, jobId: 'sj', destinationId: null,
+      reason: 'Last server backup failed',
+    })
+    expect(attentionItems([], NOW, [], server('stale'))[0]).toMatchObject({ status: 'stale', jobId: null, reason: 'No server backup for 3 days' })
+    expect(attentionItems([], NOW, [], server('stale', null))[0]!.reason).toBe('No server backup yet')
+    expect(attentionItems([], NOW, [], server('healthy'))).toEqual([])
+    expect(attentionItems([], NOW, [], server('idle'))).toEqual([])
+  })
 })
