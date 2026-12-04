@@ -1,0 +1,74 @@
+name: Windows service
+
+# Builds the agent on Windows, runs the tests of the Windows-only code, and
+# installs the agent as a real Windows service on the runner: start, status,
+# stop, recovery after a crash, the permissions of %ProgramData%\Arkeep, the
+# log file and the Event Log, and the one-line installer
+# (scripts/test-agent-windows-service.ps1, deploy/windows/install-agent.ps1).
+# Runs only when something the Windows service is made of changes.
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - agent/cmd/**
+      - agent/internal/envfile/**
+      - agent/internal/logfile/**
+      - agent/go.mod
+      - agent/go.sum
+      - deploy/windows/**
+      - scripts/test-agent-windows-service.ps1
+      - .github/workflows/windows-service.yml
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - agent/cmd/**
+      - agent/internal/envfile/**
+      - agent/internal/logfile/**
+      - agent/go.mod
+      - agent/go.sum
+      - deploy/windows/**
+      - scripts/test-agent-windows-service.ps1
+      - .github/workflows/windows-service.yml
+
+permissions: read-all
+
+jobs:
+  agent-windows-service:
+    name: Agent Windows service
+    # A pinned image, like the Linux jobs (ADR 0013 leaves runner images to GitHub).
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: |
+            agent/go.sum
+            shared/go.sum
+
+      - name: Download agent deps (restic + rclone)
+        shell: bash
+        run: cd agent && go run ./scripts/download_deps.go
+        env:
+          # restic is downloaded through the GitHub API (scripts/download_deps.go).
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # TestResolveHostname creates /etc/hostname and /etc/HOSTNAME in one
+      # directory, which a case-insensitive filesystem cannot hold apart.
+      - name: Test the Windows code
+        shell: bash
+        run: cd agent && go test -v -count=1 -timeout 10m -skip '^TestResolveHostname$' ./cmd/agent/... ./internal/envfile/... ./internal/logfile/...
+
+      - name: Build the agent
+        shell: bash
+        run: cd agent && go build -o "$RUNNER_TEMP/arkeep-agent.exe" ./cmd/agent
+
+      - name: Install, run, crash, stop and remove the service
+        shell: pwsh
+        run: ./scripts/test-agent-windows-service.ps1 -Exe "$env:RUNNER_TEMP\arkeep-agent.exe"
+        env:
+          ARKEEP_TEST_ALLOW_SERVICE_INSTALL: "1"
