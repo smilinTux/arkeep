@@ -415,7 +415,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				// scope. The reads too: they name the destination holding the
 				// server's database and say when the key was last exported.
 				r.Group(func(r chi.Router) {
-					r.Use(RequireInteractiveSession)
+					r.Use(RequireSession)
 					r.Get("/settings/self-backup", selfBackupHandler.Get)
 					r.Put("/settings/self-backup", selfBackupHandler.Update)
 					r.Post("/settings/self-backup/run", selfBackupHandler.Run)

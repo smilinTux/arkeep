@@ -219,9 +219,9 @@ We will let an administrator export, on demand, one encrypted file:
   for this. Attempts are limited per address (5 a minute) and per account
   (5 in 15 minutes).
 - **No API token, whatever its scope.** Every `/settings/self-backup*` and
-  `/settings/recovery-kit` route, reads included, sits behind a
-  `RequireInteractiveSession` middleware that refuses any request
-  authenticated with an API token. Today tokens are read-only and act as
+  `/settings/recovery-kit` route, reads included, sits behind
+  `RequireSession`, the middleware that already keeps API tokens off token
+  management: it refuses any request authenticated with an API token. Today tokens are read-only and act as
   role `user`, but scoped tokens that carry their owner's role (and a write
   scope) would otherwise reach these admin routes. The reads are guarded
   too: they name the destination that holds the server's database and when

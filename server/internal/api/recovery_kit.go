@@ -58,18 +58,6 @@ func NewRecoveryKitHandler(src recoverykit.Source, users repositories.UserReposi
 	}
 }
 
-// RequireInteractiveSession refuses requests authenticated with an API token,
-// whatever its method or scope. It must be used after Authenticate.
-func RequireInteractiveSession(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if apiTokenFromCtx(r.Context()) != nil {
-			errJSON(w, http.StatusForbidden, "this route needs an interactive session, not an API token", "api_token_forbidden")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // Status handles GET /api/v1/settings/recovery-kit (admin, session only):
 // when the last kit was exported, by whom, whether it is out of date, and
 // whether the export form must ask the requesting admin for a 2FA code.
@@ -111,7 +99,7 @@ func (h *RecoveryKitHandler) Export(w http.ResponseWriter, r *http.Request) {
 	// The route middleware already refuses tokens; checked again here because
 	// this is the one route where a token must never get through.
 	if apiTokenFromCtx(r.Context()) != nil {
-		errJSON(w, http.StatusForbidden, "this route needs an interactive session, not an API token", "api_token_forbidden")
+		errJSON(w, http.StatusForbidden, "API tokens cannot make this request: it needs a session", "api_token_forbidden")
 		return
 	}
 	userID, err := parseUUIDString(claims.UserID)

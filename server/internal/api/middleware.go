@@ -102,14 +102,15 @@ func apiTokenFromCtx(ctx context.Context) *db.APIToken {
 	return t
 }
 
-// RequireSession refuses requests authenticated with an API token. It guards
-// the routes that manage API tokens: a token must never be able to list,
-// create or revoke tokens, even read-only. It must be used after
-// Authenticate.
+// RequireSession refuses requests authenticated with an API token, whatever
+// its method, scope or role. It guards the routes that manage API tokens (a
+// token must never list, create or revoke tokens, even read-only) and the
+// server self-backup and recovery kit routes (ADR 0033). It must be used
+// after Authenticate.
 func RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if apiTokenFromCtx(r.Context()) != nil {
-			errJSON(w, http.StatusForbidden, "API tokens cannot manage API tokens", "api_token_forbidden")
+			errJSON(w, http.StatusForbidden, "API tokens cannot make this request: it needs a session", "api_token_forbidden")
 			return
 		}
 		next.ServeHTTP(w, r)

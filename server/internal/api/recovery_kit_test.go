@@ -148,7 +148,7 @@ func TestRecoveryKit_Refused(t *testing.T) {
 		assertStatus(t, exportKit(t, e, "", "test-password-123", kitTestPassphrase), http.StatusUnauthorized)
 	})
 	// Today an API token always acts as role "user", so the admin group
-	// refuses it first; TestRequireInteractiveSession covers the layer that
+	// refuses it first; TestRequireSession_AdminToken covers the layer that
 	// holds if a token scope ever carries the admin role.
 	t.Run("API token, status", func(t *testing.T) {
 		assertStatus(t, e.get(t, "/api/v1/settings/recovery-kit", plain), http.StatusForbidden)
@@ -211,11 +211,11 @@ func TestRecoveryKit_RateLimitedPerAccount(t *testing.T) {
 	}
 }
 
-// TestRequireInteractiveSession checks the session-only layer by itself: a
+// TestRequireSession_AdminToken checks the session-only layer by itself: a
 // request carrying an API token is refused whatever role its claims have.
-func TestRequireInteractiveSession(t *testing.T) {
+func TestRequireSession_AdminToken(t *testing.T) {
 	reached := false
-	h := RequireInteractiveSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	h := RequireSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/settings/recovery-kit", nil)
 	ctx := context.WithValue(req.Context(), contextKeyUser, &auth.Claims{UserID: "u", Role: "admin"})

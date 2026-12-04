@@ -32,7 +32,7 @@ func isSessionOnlyRoute(route string) bool {
 
 // TestSelfBackupRoutes_NeverReachableWithAPIToken walks the real router: every
 // self-backup and recovery kit route, present and future, must carry
-// RequireInteractiveSession, and a request with an admin-claims token must be
+// RequireSession, and a request with an admin-claims token must be
 // refused on each of them whatever its method.
 func TestSelfBackupRoutes_NeverReachableWithAPIToken(t *testing.T) {
 	var router *chi.Mux
@@ -41,7 +41,7 @@ func TestSelfBackupRoutes_NeverReachableWithAPIToken(t *testing.T) {
 		router = NewRouter(*c)
 	})
 
-	guard := reflect.ValueOf(RequireInteractiveSession).Pointer()
+	guard := reflect.ValueOf(RequireSession).Pointer()
 	type route struct{ method, path string }
 	var found []route
 	err := chi.Walk(router, func(method, path string, _ http.Handler, mws ...func(http.Handler) http.Handler) error {
@@ -54,7 +54,7 @@ func TestSelfBackupRoutes_NeverReachableWithAPIToken(t *testing.T) {
 				return nil
 			}
 		}
-		t.Errorf("%s %s is not behind RequireInteractiveSession", method, path)
+		t.Errorf("%s %s is not behind RequireSession", method, path)
 		return nil
 	})
 	if err != nil {
