@@ -3,8 +3,11 @@ package db
 import (
 	"bytes"
 	"database/sql"
+	"io/fs"
 	"net/url"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,10 +98,36 @@ func TestPostgresMigration_ServerSelfBackup(t *testing.T) {
 	checkMigration61(t, gdb, m)
 }
 
+// versionBefore61 is the newest migration below 000061: the test steps down
+// to it, so it runs the same on a line that carries more migrations.
+func versionBefore61(t *testing.T) uint {
+	t.Helper()
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prev uint
+	for _, e := range entries {
+		n, ok := strings.CutSuffix(e.Name(), ".up.sql")
+		if !ok {
+			continue
+		}
+		v, err := strconv.ParseUint(strings.SplitN(n, "_", 2)[0], 10, 32)
+		if err == nil && v < 61 && uint(v) > prev {
+			prev = uint(v)
+		}
+	}
+	if prev == 0 {
+		t.Fatal("no migration below 000061")
+	}
+	return prev
+}
+
 func checkMigration61(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 	t.Helper()
-	if err := m.Migrate(48); err != nil {
-		t.Fatalf("down to 000048: %v", err)
+	prev := versionBefore61(t)
+	if err := m.Migrate(prev); err != nil {
+		t.Fatalf("down to %d: %v", prev, err)
 	}
 	if gdb.Migrator().HasColumn(&Agent{}, "server_backup_available") || gdb.Migrator().HasColumn(&User{}, "two_factor_disabled_at") {
 		t.Fatal("the down migration kept a column of 000061")
@@ -172,7 +201,7 @@ func checkMigration61(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 		t.Errorf("two_factor_disabled_at = %v, want %v", got.TwoFactorDisabledAt, now)
 	}
 
-	if err := m.Migrate(48); err != nil {
+	if err := m.Migrate(prev); err != nil {
 		t.Fatalf("down again: %v", err)
 	}
 	if gdb.Migrator().HasColumn(&Agent{}, "server_backup_available") || gdb.Migrator().HasColumn(&User{}, "two_factor_disabled_at") {
