@@ -569,6 +569,10 @@ export interface SelfBackupStatus extends SelfBackupSettings {
   agent_problem: string
   next_run_at: string | null
   overdue: boolean
+  // archive_public_key is the age recipient new archives are encrypted to,
+  // empty before the first key; archive_keys counts every key the kit carries.
+  archive_public_key: string
+  archive_keys: number
 }
 
 // RecoveryKitStatus is GET /api/v1/settings/recovery-kit. stale is true when
@@ -579,6 +583,8 @@ export interface RecoveryKitStatus {
   generated_at?: string
   generated_by?: string
   stale: boolean
+  // second_factor_required: the export must carry the current TOTP code.
+  second_factor_required: boolean
 }
 
 // JobQueueSettings configures the destination queue: how long a job may wait

@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { Download, Loader2, Play, RefreshCw } from '@lucide/vue'
+import { Download, KeyRound, Loader2, Play, RefreshCw } from '@lucide/vue'
 import { api, apiErrorMessage } from '@/services/api'
 import UnsavedChangesBar from '@/components/shared/UnsavedChangesBar.vue'
 import type { ApiResponse, Destination, PaginatedResponse, RecoveryKitStatus, SelfBackupStatus } from '@/types'
@@ -154,6 +154,26 @@ const lastStatusLabel = computed(() => {
     }
 })
 
+const rotating = ref(false)
+const rotateMessage = ref<string | null>(null)
+const rotateError = ref<string | null>(null)
+
+async function rotateKey() {
+    if (!window.confirm(t('settingsServerBackup.archiveKey.rotateConfirm'))) return
+    rotating.value = true
+    rotateMessage.value = null
+    rotateError.value = null
+    try {
+        await api('/api/v1/settings/self-backup/rotate-key', { method: 'POST' })
+        rotateMessage.value = t('settingsServerBackup.archiveKey.rotated')
+        await Promise.all([fetchAll(), fetchKitStatus()])
+    } catch (e: any) {
+        rotateError.value = apiErrorMessage(e, t('settingsServerBackup.archiveKey.rotateFailed'))
+    } finally {
+        rotating.value = false
+    }
+}
+
 function when(iso: string | null | undefined): string {
     return iso ? formatDate(iso) : t('settingsServerBackup.never')
 }
@@ -164,6 +184,7 @@ function when(iso: string | null | undefined): string {
 
 const kit = ref<RecoveryKitStatus | null>(null)
 const currentPassword = ref('')
+const totpCode = ref('')
 const passphrase = ref('')
 const passphraseConfirm = ref('')
 const exporting = ref(false)
@@ -195,6 +216,7 @@ const confirmProblem = computed(() =>
         : null)
 const canExport = computed(() =>
     currentPassword.value !== '' && passphrase.value !== '' && !passphraseProblem.value &&
+    (!kit.value?.second_factor_required || /^[0-9]{6}$/.test(totpCode.value)) &&
     passphraseConfirm.value === passphrase.value && !exporting.value)
 
 function saveFile(name: string, content: string) {
@@ -205,7 +227,9 @@ function saveFile(name: string, content: string) {
     document.body.appendChild(a)
     a.click()
     a.remove()
-    URL.revokeObjectURL(url)
+    // Some browsers start the download after click() returns: revoking the
+    // URL at once can cancel it.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 async function exportKit() {
@@ -216,7 +240,11 @@ async function exportKit() {
     try {
         const file = await api<string>('/api/v1/settings/recovery-kit', {
             method: 'POST',
-            body: { current_password: currentPassword.value, passphrase: passphrase.value },
+            body: {
+                current_password: currentPassword.value,
+                totp_code: kit.value?.second_factor_required ? totpCode.value : undefined,
+                passphrase: passphrase.value,
+            },
             responseType: 'text',
         } as never)
         const name = `arkeep-recovery-kit-${new Date().toISOString().slice(0, 10)}.txt`
@@ -232,6 +260,7 @@ async function exportKit() {
     } finally {
         // Nothing typed here outlives the attempt.
         currentPassword.value = ''
+        totpCode.value = ''
         passphrase.value = ''
         passphraseConfirm.value = ''
         exporting.value = false
@@ -341,6 +370,28 @@ async function exportKit() {
             </div>
         </form>
 
+        <!-- ── Archive key ────────────────────────────────────────────── -->
+        <div class="flex flex-col gap-2 rounded-lg border px-4 py-3" data-testid="archive-key">
+            <div class="flex items-start justify-between gap-4">
+                <div>
+                    <h3 class="text-sm font-medium">{{ t('settingsServerBackup.archiveKey.title') }}</h3>
+                    <p class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.help') }}</p>
+                </div>
+                <Button v-if="status.archive_keys > 0" variant="outline" size="sm" :disabled="rotating" data-testid="rotate-key" @click="rotateKey">
+                    <Loader2 v-if="rotating" class="size-4 animate-spin" />
+                    <KeyRound v-else class="size-4" />
+                    {{ t('settingsServerBackup.archiveKey.rotate') }}
+                </Button>
+            </div>
+            <template v-if="status.archive_keys > 0">
+                <code class="break-all text-xs" data-testid="archive-public-key">{{ status.archive_public_key }}</code>
+                <p class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.count', { count: status.archive_keys }, status.archive_keys) }}</p>
+            </template>
+            <p v-else class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.none') }}</p>
+            <p v-if="rotateMessage" class="text-xs text-emerald-600 dark:text-emerald-400">{{ rotateMessage }}</p>
+            <p v-if="rotateError" class="text-xs text-destructive">{{ rotateError }}</p>
+        </div>
+
         <Separator />
 
         <!-- ── Recovery kit ───────────────────────────────────────────── -->
@@ -369,6 +420,11 @@ async function exportKit() {
                 <div class="flex flex-col gap-2">
                     <Label for="kit-current-password">{{ t('settingsServerBackup.kit.currentPassword') }}</Label>
                     <Input id="kit-current-password" v-model="currentPassword" type="password" autocomplete="current-password" class="max-w-80" />
+                </div>
+                <div v-if="kit?.second_factor_required" class="flex flex-col gap-2">
+                    <Label for="kit-totp">{{ t('settingsServerBackup.kit.totpCode') }}</Label>
+                    <p class="text-xs text-muted-foreground">{{ t('settingsServerBackup.kit.totpHelp') }}</p>
+                    <Input id="kit-totp" v-model="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="max-w-40 font-mono" />
                 </div>
                 <div class="flex flex-col gap-2">
                     <Label for="kit-passphrase">{{ t('settingsServerBackup.kit.passphrase') }}</Label>

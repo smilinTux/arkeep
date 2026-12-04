@@ -1508,7 +1508,7 @@ const en = {
   settingsServerBackup: {
     title: 'Server Backup',
     description:
-      "Back up Arkeep itself: its database and its data directory (the certificate authority that signed the agents' certificates). The backup is a restic snapshot tagged arkeep-server in one destination's repository, made by that destination's maintenance agent, so plain restic can find and restore it without Arkeep.",
+      "Back up Arkeep itself: its database and its data directory (the certificate authority that signed the agents' certificates). The backup is a restic snapshot tagged arkeep-server in one destination's repository, made by that destination's maintenance agent. The server encrypts it with an archive key before the agent sees it, so the agents that share that repository cannot read it; the recovery kit holds the key, and plain restic and age restore it without Arkeep.",
     unsupported: 'This server cannot back up its database: {reason}',
     statusTitle: 'Last self-backup',
     overdue: 'Overdue',
@@ -1539,17 +1539,29 @@ const en = {
       "After each run, older server snapshots beyond this number are forgotten. The destination's own prune frees the space. Append-only destinations keep everything.",
     saved: 'Server backup settings saved.',
     saveFailed: 'Failed to save server backup settings',
+    archiveKey: {
+      title: 'Archive key',
+      help: 'New self-backups are encrypted to this key. Every key ever used stays on the server and in each recovery kit, so a new kit opens every self-backup still in the repository.',
+      none: 'No archive key yet: one is created when the self-backup is enabled.',
+      count: '{count} key in total | {count} keys in total',
+      rotate: 'Rotate key',
+      rotateConfirm: 'Create a new archive key for the next self-backups? Export a new recovery kit afterwards: the current one lacks the new key.',
+      rotated: 'New archive key created. Export a new recovery kit now.',
+      rotateFailed: 'Failed to rotate the archive key',
+    },
     kit: {
       title: 'Recovery kit',
       description:
-        'One encrypted file that opens every backup repository with plain restic, and restores this server from its self-backup, without Arkeep. It holds every repository password and the server key, but not the storage credentials: only the names of the variables to set. Store it offline, away from the backups.',
+        'One encrypted file that opens every backup repository with plain restic, and restores this server from its self-backup, without Arkeep. It holds every repository password, the server key and the archive keys, but not the storage credentials: only the names of the variables to set. Store it offline, away from the backups.',
       never: 'No recovery kit has been exported yet.',
       generated: 'Last exported {when} by {by}.',
       stale:
-        'The last kit is out of date: a destination, a repository password or the server key changed after it was exported. Export a new one and destroy the old copy.',
+        'The last kit is out of date: a destination, a repository password, the archive key or the server key changed after it was exported. Export a new one and destroy the old copy.',
       warning:
         'Export needs your current password and a passphrase for the file. Arkeep keeps neither the passphrase nor the file: a lost passphrase cannot be recovered. The file decrypts with the standard age tool; its first lines say how.',
       currentPassword: 'Your current password',
+      totpCode: 'Authentication code',
+      totpHelp: 'Your account uses two-factor authentication: enter the current code from your authenticator app.',
       passphrase: 'Passphrase for the file',
       passphraseHelp: 'At least {min} characters. A few unrelated words work well.',
       passphraseConfirm: 'Passphrase again',

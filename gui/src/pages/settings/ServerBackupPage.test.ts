@@ -31,6 +31,8 @@ function selfBackup(over: Partial<SelfBackupStatus> = {}): SelfBackupStatus {
     agent_problem: '',
     next_run_at: '2026-01-02T02:30:00Z',
     overdue: false,
+    archive_public_key: 'age1testpublickeynotreal',
+    archive_keys: 1,
     ...over,
   }
 }
@@ -38,7 +40,7 @@ function selfBackup(over: Partial<SelfBackupStatus> = {}): SelfBackupStatus {
 type Opts = { method?: string; body?: unknown }
 
 // openPage mounts the page; kitResult answers the export POST.
-async function openPage(st: SelfBackupStatus = selfBackup(), kit: RecoveryKitStatus = { generated: false, stale: false },
+async function openPage(st: SelfBackupStatus = selfBackup(), kit: RecoveryKitStatus = { generated: false, stale: false, second_factor_required: false },
   kitResult: () => Promise<unknown> = () => Promise.resolve('kit file')) {
   vi.mocked(api).mockImplementation(((url: string, opts?: Opts) => {
     if (url.startsWith('/api/v1/destinations')) {
@@ -103,7 +105,7 @@ describe('ServerBackupPage', () => {
     let wrapper = await openPage()
     expect(wrapper.find('[data-testid="kit-never"]').exists()).toBe(true)
     wrapper.unmount()
-    wrapper = await openPage(selfBackup(), { generated: true, generated_at: '2026-01-01T00:00:00Z', generated_by: 'admin@example.com', stale: true })
+    wrapper = await openPage(selfBackup(), { generated: true, generated_at: '2026-01-01T00:00:00Z', generated_by: 'admin@example.com', stale: true, second_factor_required: false })
     expect(wrapper.find('[data-testid="kit-generated"]').text()).toContain('admin@example.com')
     expect(wrapper.find('[data-testid="kit-stale"]').exists()).toBe(true)
   })
@@ -131,12 +133,13 @@ describe('ServerBackupPage', () => {
     const post = call('POST', '/api/v1/settings/recovery-kit')
     expect(post?.[1]?.body).toEqual({ current_password: 'my password', passphrase: PASSPHRASE })
     expect(URL.createObjectURL).toHaveBeenCalled()
+    expect(wrapper.find('#kit-totp').exists()).toBe(false)
     expect((wrapper.find('#kit-passphrase').element as HTMLInputElement).value).toBe('')
     expect((wrapper.find('#kit-current-password').element as HTMLInputElement).value).toBe('')
   })
 
   it('shows the server message when the export is refused', async () => {
-    const wrapper = await openPage(selfBackup(), { generated: false, stale: false },
+    const wrapper = await openPage(selfBackup(), { generated: false, stale: false, second_factor_required: false },
       () => Promise.reject({ data: JSON.stringify({ error: { message: 'current password is incorrect', code: 'bad_request' } }) }))
     await wrapper.find('#kit-current-password').setValue('wrong')
     await wrapper.find('#kit-passphrase').setValue(PASSPHRASE)
@@ -145,5 +148,62 @@ describe('ServerBackupPage', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="kit-error"]').text()).toBe('current password is incorrect')
     expect(URL.createObjectURL).not.toHaveBeenCalled()
+  })
+
+  it('revokes the download URL only after the browser had time to start the download', async () => {
+    const wrapper = await openPage()
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      await wrapper.find('#kit-current-password').setValue('my password')
+      await wrapper.find('#kit-passphrase').setValue(PASSPHRASE)
+      await wrapper.find('#kit-passphrase-confirm').setValue(PASSPHRASE)
+      await wrapper.find('[data-testid="recovery-kit"] form').trigger('submit')
+      await flushPromises()
+      expect(URL.createObjectURL).toHaveBeenCalled()
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+      vi.runAllTimers()
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:kit')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks for the authentication code when the account has two-factor', async () => {
+    const wrapper = await openPage(selfBackup(), { generated: false, stale: false, second_factor_required: true })
+    await wrapper.find('#kit-current-password').setValue('my password')
+    await wrapper.find('#kit-passphrase').setValue(PASSPHRASE)
+    await wrapper.find('#kit-passphrase-confirm').setValue(PASSPHRASE)
+    const submit = () => wrapper.find('[data-testid="recovery-kit"] button[type="submit"]')
+    expect(submit().attributes('disabled')).toBeDefined()
+    await wrapper.find('#kit-totp').setValue('12345')
+    expect(submit().attributes('disabled')).toBeDefined()
+    await wrapper.find('#kit-totp').setValue('123456')
+    expect(submit().attributes('disabled')).toBeUndefined()
+    await wrapper.find('[data-testid="recovery-kit"] form').trigger('submit')
+    await flushPromises()
+    expect(call('POST', '/api/v1/settings/recovery-kit')?.[1]?.body).toEqual({
+      current_password: 'my password', totp_code: '123456', passphrase: PASSPHRASE,
+    })
+    expect((wrapper.find('#kit-totp').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('shows the archive key and rotates it after confirmation', async () => {
+    const wrapper = await openPage()
+    expect(wrapper.find('[data-testid="archive-public-key"]').text()).toBe('age1testpublickeynotreal')
+    window.confirm = vi.fn(() => false)
+    await wrapper.find('[data-testid="rotate-key"]').trigger('click')
+    await flushPromises()
+    expect(call('POST', '/api/v1/settings/self-backup/rotate-key')).toBeUndefined()
+    window.confirm = vi.fn(() => true)
+    await wrapper.find('[data-testid="rotate-key"]').trigger('click')
+    await flushPromises()
+    expect(call('POST', '/api/v1/settings/self-backup/rotate-key')).toBeDefined()
+    expect(wrapper.find('[data-testid="archive-key"]').text()).toContain('Export a new recovery kit now')
+  })
+
+  it('says no archive key exists before the self-backup is enabled', async () => {
+    const wrapper = await openPage(selfBackup({ enabled: false, archive_keys: 0, archive_public_key: '' }))
+    expect(wrapper.find('[data-testid="rotate-key"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="archive-key"]').text()).toContain('No archive key yet')
   })
 })
