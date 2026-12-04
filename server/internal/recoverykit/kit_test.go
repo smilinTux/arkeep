@@ -153,7 +153,7 @@ func TestBuild_ContentsAndCredentialNamesOnly(t *testing.T) {
 			t.Errorf("rendered kit contains a storage credential")
 		}
 	}
-	if strings.ContainsAny(doc, "–—") {
+	if strings.ContainsAny(doc, "\u2013\u2014") {
 		t.Error("rendered kit contains an en or em dash")
 	}
 }

@@ -1592,7 +1592,7 @@ func (w *Wrapper) runWithProgressOnce(ctx context.Context, dest Destination, arg
 
 		var event ProgressEvent
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			// Non-JSON line (e.g. a warning from an older restic version) —
+			// Non-JSON line (e.g. a warning from an older restic version):
 			// skip silently. The raw line is not forwarded to avoid noise.
 			continue
 		}
@@ -1600,7 +1600,7 @@ func (w *Wrapper) runWithProgressOnce(ctx context.Context, dest Destination, arg
 
 		if onProgress != nil {
 			if err := onProgress(event); err != nil {
-				// Caller signalled cancellation — kill the process.
+				// Caller signalled cancellation: kill the process.
 				killAndWait(cmd)
 				return fmt.Errorf("restic: progress callback cancelled: %w", err)
 			}
