@@ -193,7 +193,7 @@ func checkMigration61(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	driver := gdb.Dialector.Name()
+	driver := gdb.Name()
 	if err := requireMigration61Columns(m, sqlDB, driver); err != nil {
 		t.Fatalf("complete schema refused: %v", err)
 	}
