@@ -166,3 +166,53 @@ func postFromWithToken(t *testing.T, e *testEnv, remote, path, token string, bod
 	e.Config.Handler.ServeHTTP(w, req)
 	return w.Result()
 }
+
+// TestTOTPSteps_OneWinnerAcrossProcesses: two servers sharing a database
+// each have their own TOTPSteps (and lock); of parallel requests with one
+// code, spread over both, still exactly one is accepted.
+func TestTOTPSteps_OneWinnerAcrossProcesses(t *testing.T) {
+	e := newTestEnv(t)
+	secret := enable2FA(t, e.deps, createDBUser(t, e.deps, "p@test.local", "user"))
+	user := uuid.New()
+	now := time.Unix(1_800_000_015, 0)
+	code := codeAt(t, secret, now)
+	for round := range 5 {
+		at := now.Add(time.Duration(round) * time.Minute)
+		code = codeAt(t, secret, at)
+		var wins atomic.Int32
+		var wg sync.WaitGroup
+		for range 8 {
+			steps := NewTOTPSteps(e.deps.settings)
+			steps.now = func() time.Time { return at }
+			wg.Go(func() {
+				if ok, err := steps.Consume(context.Background(), user, secret, code); err == nil && ok {
+					wins.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if wins.Load() != 1 {
+			t.Fatalf("round %d: %d of 8 processes accepted one code, want 1", round, wins.Load())
+		}
+	}
+}
+
+// TestTOTPSteps_ForgottenWhenTheUserIsDeleted: deleting an account removes
+// its step record.
+func TestTOTPSteps_ForgottenWhenTheUserIsDeleted(t *testing.T) {
+	e := newTestEnv(t)
+	id := createDBUser(t, e.deps, "gone@test.local", "user")
+	secret := enable2FA(t, e.deps, id)
+	if ok, err := NewTOTPSteps(e.deps.settings).Consume(context.Background(), id, secret, currentCode(t, secret)); err != nil || !ok {
+		t.Fatalf("consume: %v, %v", ok, err)
+	}
+	if _, err := e.deps.settings.Get(context.Background(), totpStepKeyPrefix+id.String()); err != nil {
+		t.Fatalf("no record after a code: %v", err)
+	}
+	resp := e.del(t, "/api/v1/users/"+id.String(), e.adminToken(t))
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusNoContent)
+	if _, err := e.deps.settings.Get(context.Background(), totpStepKeyPrefix+id.String()); err == nil {
+		t.Error("the step record outlived the account")
+	}
+}

@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/auth"
@@ -23,6 +25,9 @@ type UserHandler struct {
 	passwordChanges repositories.PasswordChangeChallengeRepository
 	auditRepo       repositories.AuditRepository
 	logger          *zap.Logger
+	// forget removes what other parts of the server keep per account
+	// outside the users table, once the account is deleted.
+	forget []func(ctx context.Context, userID uuid.UUID) error
 }
 
 // NewUserHandler creates a new UserHandler.
@@ -383,6 +388,12 @@ func (h *UserHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("failed to delete user", zap.String("id", id.String()), zap.Error(err))
 		ErrInternal(w)
 		return
+	}
+
+	for _, forget := range h.forget {
+		if err := forget(r.Context(), id); err != nil {
+			h.logger.Warn("failed to remove a deleted user's records", zap.String("id", id.String()), zap.Error(err))
+		}
 	}
 
 	email := ""
