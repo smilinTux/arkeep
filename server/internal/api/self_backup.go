@@ -123,7 +123,8 @@ func (h *SelfBackupHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 // Run handles POST /api/v1/settings/self-backup/run (admin only): start a
-// self-backup now. 202 with the job, or 409 when it cannot run.
+// self-backup now. 202 with {"data":{"job_id","status"}}, like every other
+// run-now endpoint, or 409 when it cannot run.
 func (h *SelfBackupHandler) Run(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
 		ErrServiceUnavailable(w, "the server self-backup is not available")
@@ -144,7 +145,7 @@ func (h *SelfBackupHandler) Run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logAudit(r, h.auditRepo, h.logger, "self_backup.trigger", "job", job.ID.String(), map[string]any{})
-	JSON(w, http.StatusAccepted, map[string]string{"job_id": job.ID.String(), "status": job.Status})
+	JSON(w, http.StatusAccepted, envelope{"data": map[string]string{"job_id": job.ID.String(), "status": job.Status}})
 }
 
 // RotateKey handles POST /api/v1/settings/self-backup/rotate-key (admin,
