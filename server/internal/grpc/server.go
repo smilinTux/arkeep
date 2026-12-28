@@ -41,6 +41,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
@@ -953,7 +954,7 @@ func isResticEvent(msg string) bool {
 }
 
 // recordProgress keeps the progress in a restic event of job jobID for the job
-// lists, and announces it to every client when it is due (at most once per
+// lists, and announces it on progressTopic when it is due (at most once per
 // jobprogress.PublishInterval, so that a list of running jobs stays cheap).
 func (s *Server) recordProgress(jobID, msg string) {
 	p, ok := jobprogress.Parse(msg)
@@ -961,11 +962,39 @@ func (s *Server) recordProgress(jobID, msg string) {
 		return
 	}
 	if p, due := s.progress.Update(jobID, p); due {
-		s.hub.Publish(websocket.ChangesTopic, websocket.Message{
+		s.hub.Publish(s.progressTopic(jobID), websocket.Message{
 			Type:    websocket.MsgJobProgress,
 			Payload: jobprogress.Event{JobID: jobID, Progress: p},
 		})
 	}
+}
+
+// serverBackupJobs is the type cache of the job repository that
+// changes.NewJobRepository returns.
+type serverBackupJobs interface {
+	IsServerBackup(id uuid.UUID) bool
+}
+
+// progressTopic returns the topic for the progress of job jobID: the common
+// changes topic, which every connection receives, or the admin changes topic
+// for a server self-backup job, whose ID a user must not learn. A job ID that
+// does not parse, or a job that cannot be read, goes to admins.
+func (s *Server) progressTopic(jobID string) string {
+	id, err := uuid.Parse(jobID)
+	if err != nil {
+		return websocket.AdminChangesTopic
+	}
+	if c, ok := s.jobRepo.(serverBackupJobs); ok {
+		if c.IsServerBackup(id) {
+			return websocket.AdminChangesTopic
+		}
+		return websocket.ChangesTopic
+	}
+	job, err := s.jobRepo.GetByID(context.Background(), id)
+	if err != nil || job.Type == selfbackup.JobType {
+		return websocket.AdminChangesTopic
+	}
+	return websocket.ChangesTopic
 }
 
 func (s *Server) StreamLogs(stream proto.AgentService_StreamLogsServer) error {
