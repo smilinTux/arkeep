@@ -61,6 +61,16 @@ describe('previewKey and sameAsStored', () => {
     expect(previewKey({ groupBy: 'host,paths', hosts: 'a', tags: '' }, dest)).not.toBe(previewKey({ groupBy: 'host,paths,tags', hosts: 'a', tags: '' }, dest))
   })
 
+  it.each([
+    ['a count', { retention_daily: 3 }],
+    ['a keep-within duration', { retention_within: '30d' }],
+    ['a keep-within duration per interval', { retention_within_weekly: '1y' }],
+    ['a keep tag', { retention_keep_tags: ['gold'] }],
+  ])('changes with %s of the keep rules', (_, change) => {
+    const form = { groupBy: 'host,paths' as const, hosts: '', tags: '' }
+    expect(previewKey(form, { ...dest, ...change } as Destination)).not.toBe(previewKey(form, dest))
+  })
+
   it('compares the form with the stored settings', () => {
     expect(sameAsStored({ groupBy: 'host,paths', hosts: 'helios', tags: 'legacy,nightly' }, repository)).toBe(true)
     expect(sameAsStored({ groupBy: 'host,paths', hosts: '', tags: 'legacy,nightly' }, repository)).toBe(false)

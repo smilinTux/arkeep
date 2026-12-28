@@ -93,6 +93,8 @@ export function previewKey(form: RetentionScopeForm, d: Destination): string {
   return JSON.stringify([
     settingsKey(form), d.config, d.retention_agent_id,
     d.retention_last, d.retention_hourly, d.retention_daily, d.retention_weekly, d.retention_monthly, d.retention_yearly,
+    d.retention_within, d.retention_within_hourly, d.retention_within_daily, d.retention_within_weekly,
+    d.retention_within_monthly, d.retention_within_yearly, d.retention_keep_tags,
   ])
 }
 

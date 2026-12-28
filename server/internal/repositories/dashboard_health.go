@@ -174,11 +174,13 @@ type MachineHealth struct {
 
 // PolicyHealth is the health of one policy and the facts it was judged on.
 type PolicyHealth struct {
-	PolicyID  uuid.UUID
-	Name      string
-	Enabled   bool
-	CreatedAt time.Time
-	Health    string
+	PolicyID uuid.UUID
+	Name     string
+	Enabled  bool
+	// ExpectedSince is when it started to be expected to back up, see
+	// expectedSince.
+	ExpectedSince time.Time
+	Health        string
 	// Running is true while one of its backups is queued or running.
 	Running bool
 	// LastSuccessAt is when its latest run saved a copy on any destination,
@@ -224,7 +226,7 @@ func judgePolicy(p *PolicyHealth, now time.Time) string {
 	if p.LastJob != nil && p.LastJob.Status == "failed" && !p.LastJob.Partial {
 		return HealthFailing
 	}
-	reference := p.CreatedAt
+	reference := p.ExpectedSince
 	if p.LastSuccessAt != nil {
 		reference = *p.LastSuccessAt
 	}
@@ -249,12 +251,25 @@ func judgePolicy(p *PolicyHealth, now time.Time) string {
 	return HealthIdle
 }
 
+// expectedSince is the reference of a policy, retention or check that has
+// never succeeded: its creation, or when the overdue alerts last started
+// counting (stale_watched_from), such as when a check was turned on for an
+// old destination. One that did succeed is judged by that success alone: the
+// alerts stay quiet for a while after a policy is enabled again, but without
+// a recent copy the dashboard must not call it healthy.
+func expectedSince(created time.Time, watchedFrom *time.Time) time.Time {
+	if watchedFrom != nil {
+		return *watchedFrom
+	}
+	return created
+}
+
 // maintenanceOverdue reports whether a destination's retention or check,
-// expected to succeed since created, is overdue at now: no success within its
+// expected to succeed since since, is overdue at now: no success within its
 // limit, or reported overdue by the alerts with no success since (as
 // judgePolicy does for backups).
-func maintenanceOverdue(m *MaintenanceHealth, created, now time.Time) bool {
-	reference := created
+func maintenanceOverdue(m *MaintenanceHealth, since, now time.Time) bool {
+	reference := since
 	if m.LastSuccessAt != nil {
 		reference = *m.LastSuccessAt
 	}
@@ -299,16 +314,18 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 	}
 
 	var policies []struct {
-		ID              uuid.UUID
-		AgentID         uuid.UUID
-		Name            string
-		Schedule        string
-		Enabled         bool
-		CreatedAt       time.Time
-		StaleAfterHours int
-		StaleSince      *time.Time
+		ID               uuid.UUID
+		AgentID          uuid.UUID
+		Name             string
+		Schedule         string
+		Enabled          bool
+		CreatedAt        time.Time
+		StaleAfterHours  int
+		StaleSince       *time.Time
+		StaleWatchedFrom *time.Time
 	}
-	if err := d.Raw(`SELECT id, agent_id, name, schedule, enabled, created_at, stale_after_hours, stale_since
+	if err := d.Raw(`SELECT id, agent_id, name, schedule, enabled, created_at, stale_after_hours, stale_since,
+		stale_watched_from
 		FROM policies WHERE deleted_at IS NULL`).
 		Scan(&policies).Error; err != nil {
 		return nil, fmt.Errorf("dashboard: health policies: %w", err)
@@ -408,10 +425,10 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 	byAgent := make(map[uuid.UUID][]*PolicyHealth)
 	for _, p := range policies {
 		ph := &PolicyHealth{
-			PolicyID:  p.ID,
-			Name:      p.Name,
-			Enabled:   p.Enabled,
-			CreatedAt: p.CreatedAt,
+			PolicyID:      p.ID,
+			Name:          p.Name,
+			Enabled:       p.Enabled,
+			ExpectedSince: expectedSince(p.CreatedAt, p.StaleWatchedFrom),
 		}
 		if p.Enabled {
 			ph.StaleLimit = policyStaleLimit(p.StaleAfterHours, p.Schedule, location, now)
@@ -543,23 +560,26 @@ func compareOptionalTime(a, b *time.Time) int {
 // dashboard.
 func (r *gormDashboardRepository) destinationHealth(ctx context.Context, now time.Time, location *time.Location) ([]DestinationHealth, error) {
 	var dests []struct {
-		ID                       uuid.UUID
-		Name                     string
-		Enabled                  bool
-		CreatedAt                time.Time
-		RetentionAgentID         *uuid.UUID
-		RetentionEnabled         bool
-		AppendOnly               bool
-		RetentionSchedule        string
-		RetentionStaleAfterHours int
-		RetentionStaleSince      *time.Time
-		CheckEnabled             bool
-		CheckSchedule            string
-		CheckStaleAfterHours     int
-		CheckStaleSince          *time.Time
+		ID                        uuid.UUID
+		Name                      string
+		Enabled                   bool
+		CreatedAt                 time.Time
+		RetentionAgentID          *uuid.UUID
+		RetentionEnabled          bool
+		AppendOnly                bool
+		RetentionSchedule         string
+		RetentionStaleAfterHours  int
+		RetentionStaleSince       *time.Time
+		RetentionStaleWatchedFrom *time.Time
+		CheckEnabled              bool
+		CheckSchedule             string
+		CheckStaleAfterHours      int
+		CheckStaleSince           *time.Time
+		CheckStaleWatchedFrom     *time.Time
 	}
 	if err := r.db.WithContext(ctx).Raw(`SELECT id, name, enabled, created_at, retention_agent_id,
 		retention_enabled, append_only, retention_schedule, retention_stale_after_hours, retention_stale_since,
+		retention_stale_watched_from, check_stale_watched_from,
 		check_enabled, check_schedule, check_stale_after_hours, check_stale_since
 		FROM destinations WHERE deleted_at IS NULL`).Scan(&dests).Error; err != nil {
 		return nil, fmt.Errorf("dashboard: health destinations: %w", err)
@@ -592,7 +612,7 @@ func (r *gormDashboardRepository) destinationHealth(ctx context.Context, now tim
 				StaleLimit:    policyStaleLimit(d.RetentionStaleAfterHours, d.RetentionSchedule, location, now),
 				StaleSince:    d.RetentionStaleSince,
 			}
-			dh.Retention.Overdue = maintenanceOverdue(dh.Retention, d.CreatedAt, now)
+			dh.Retention.Overdue = maintenanceOverdue(dh.Retention, expectedSince(d.CreatedAt, d.RetentionStaleWatchedFrom), now)
 		}
 		if d.Enabled && d.CheckEnabled && d.CheckSchedule != "" {
 			dh.Check = &MaintenanceHealth{
@@ -600,7 +620,7 @@ func (r *gormDashboardRepository) destinationHealth(ctx context.Context, now tim
 				StaleLimit:    policyStaleLimit(d.CheckStaleAfterHours, d.CheckSchedule, location, now),
 				StaleSince:    d.CheckStaleSince,
 			}
-			dh.Check.Overdue = maintenanceOverdue(dh.Check, d.CreatedAt, now)
+			dh.Check.Overdue = maintenanceOverdue(dh.Check, expectedSince(d.CreatedAt, d.CheckStaleWatchedFrom), now)
 		}
 		if dh.Retention == nil && dh.Check == nil {
 			continue

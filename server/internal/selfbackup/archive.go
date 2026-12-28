@@ -260,7 +260,7 @@ func restoreSteps(driver string) []string {
 	if driver == DriverPostgres {
 		steps = append(steps, "Restore "+postgresDumpName+" into an empty database: pg_restore --no-owner --dbname <database> "+postgresDumpName)
 	} else {
-		steps = append(steps, "Copy "+sqliteDumpName+" to the server's --db-dsn path.")
+		steps = append(steps, "Delete the -wal, -shm and -journal files next to the server's --db-dsn path, if any, then copy "+sqliteDumpName+" there.")
 	}
 	if driver == DriverPostgres {
 		steps = append(steps, "When restoring as root, give the data directory (chown -R) and the directory that holds it (chown, not recursive) to the user the server runs as: arkeep:arkeep, or 100:101 for the Docker image. Keep "+dataDirName+"/grpc at mode 0700.")

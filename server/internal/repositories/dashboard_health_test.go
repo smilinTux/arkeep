@@ -43,11 +43,11 @@ func TestJudgePolicy(t *testing.T) {
 		{"last run saved nothing", PolicyHealth{Enabled: true, LastSuccessAt: ago(30), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "failed"}}, HealthFailing},
 		{"failing outranks stale", PolicyHealth{Enabled: true, LastSuccessAt: ago(100), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "failed"}}, HealthFailing},
 		{"no copy within the limit", PolicyHealth{Enabled: true, LastSuccessAt: ago(49), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}}, HealthStale},
-		{"never backed up, created long ago", PolicyHealth{Enabled: true, CreatedAt: now.Add(-72 * time.Hour), StaleLimit: 48 * time.Hour}, HealthStale},
+		{"never backed up, created long ago", PolicyHealth{Enabled: true, ExpectedSince: now.Add(-72 * time.Hour), StaleLimit: 48 * time.Hour}, HealthStale},
 		{"partial success", PolicyHealth{Enabled: true, LastSuccessAt: ago(1), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "failed", Partial: true}}, HealthWarning},
 		{"running after a success", PolicyHealth{Enabled: true, Running: true, LastSuccessAt: ago(20), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}}, HealthRunning},
 		{"recent success", PolicyHealth{Enabled: true, LastSuccessAt: ago(20), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}}, HealthHealthy},
-		{"new, nothing due yet", PolicyHealth{Enabled: true, CreatedAt: now.Add(-time.Hour), StaleLimit: 48 * time.Hour}, HealthIdle},
+		{"new, nothing due yet", PolicyHealth{Enabled: true, ExpectedSince: now.Add(-time.Hour), StaleLimit: 48 * time.Hour}, HealthIdle},
 		{"unwatched schedule keeps its last verdict", PolicyHealth{Enabled: true, LastSuccessAt: ago(1000), LastJob: &HealthJob{Status: "succeeded"}}, HealthHealthy},
 		{"reported overdue, nothing since", PolicyHealth{Enabled: true, LastSuccessAt: ago(5), StaleLimit: 48 * time.Hour, StaleSince: ago(1), LastJob: &HealthJob{Status: "succeeded"}}, HealthStale},
 		{"reported overdue, saved since", PolicyHealth{Enabled: true, LastSuccessAt: ago(1), StaleLimit: 48 * time.Hour, StaleSince: ago(2), LastJob: &HealthJob{Status: "succeeded"}}, HealthHealthy},
@@ -363,6 +363,23 @@ func TestMaintenanceOverdue(t *testing.T) {
 		if got := maintenanceOverdue(&tc.m, created, now); got != tc.want {
 			t.Errorf("%s: maintenanceOverdue = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestExpectedSince(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	enabled := created.AddDate(0, 6, 0)
+	if got := expectedSince(created, nil); !got.Equal(created) {
+		t.Errorf("without a restart = %v, want the creation", got)
+	}
+	// A check turned on for an old destination is not overdue at once.
+	since := expectedSince(created, &enabled)
+	m := &MaintenanceHealth{StaleLimit: 48 * time.Hour}
+	if maintenanceOverdue(m, since, enabled.Add(time.Hour)) {
+		t.Error("overdue an hour after it was turned on")
+	}
+	if !maintenanceOverdue(m, since, enabled.Add(49*time.Hour)) {
+		t.Error("not overdue past its limit after it was turned on")
 	}
 }
 

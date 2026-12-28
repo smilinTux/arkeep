@@ -124,6 +124,8 @@ func renderSelfBackup(b *strings.Builder, k Kit) {
 		w("$PG createdb -O \"$APP_ROLE\" \"$PGDB\"\n")
 		w("$PG pg_restore --no-owner --role=\"$APP_ROLE\" --dbname \"$PGDB\" < arkeep-restore/arkeep-server/arkeep.pgdump\n")
 	} else {
+		w("# leftovers of a database that was not closed cleanly: SQLite would replay them into the restored file\n")
+		w("rm -f \"$DB-wal\" \"$DB-shm\" \"$DB-journal\"\n")
 		w("cp arkeep-restore/arkeep-server/arkeep.db \"$DB\"\n")
 	}
 	w("chmod 700 \"$DATA\"/grpc\n")

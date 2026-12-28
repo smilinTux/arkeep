@@ -206,6 +206,9 @@ DIR=$(dirname "$DB")
 case "$DIR" in /|/var|/var/lib|/usr|/usr/local|/etc|/opt|/srv|/home) echo "put the server's files in a directory of their own, not $DIR" >&2; exit 1;; esac
 mkdir -p "$DATA" "$DIR"
 cp -a arkeep-restore/arkeep-server/data/. "$DATA"/
+# Leftovers of a database that was not closed cleanly: SQLite would replay
+# them into the restored file.
+rm -f "$DB-wal" "$DB-shm" "$DB-journal"
 cp arkeep-restore/arkeep-server/arkeep.db "$DB"
 chmod 700 "$DATA"/grpc
 # As root, every file copied and directory created belongs to root: give
@@ -666,6 +669,9 @@ environment variable at startup. Store it in a password manager or secrets vault
 
    **SQLite:**
    ```bash
+   # With the server stopped. A leftover write-ahead log would be replayed
+   # into the restored file, and can corrupt it.
+   rm -f /var/lib/arkeep/arkeep.db-wal /var/lib/arkeep/arkeep.db-shm /var/lib/arkeep/arkeep.db-journal
    cp /var/backups/arkeep/arkeep-YYYYMMDD-HHMMSS.db /var/lib/arkeep/arkeep.db
    sqlite3 /var/lib/arkeep/arkeep.db "PRAGMA integrity_check;"
    ```
