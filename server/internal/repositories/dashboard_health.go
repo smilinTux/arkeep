@@ -174,9 +174,10 @@ type MachineHealth struct {
 
 // PolicyHealth is the health of one policy and the facts it was judged on.
 type PolicyHealth struct {
-	PolicyID uuid.UUID
-	Name     string
-	Enabled  bool
+	PolicyID  uuid.UUID
+	Name      string
+	Enabled   bool
+	CreatedAt time.Time
 	// ExpectedSince is when it started to be expected to back up, see
 	// expectedSince.
 	ExpectedSince time.Time
@@ -428,6 +429,7 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 			PolicyID:      p.ID,
 			Name:          p.Name,
 			Enabled:       p.Enabled,
+			CreatedAt:     p.CreatedAt,
 			ExpectedSince: expectedSince(p.CreatedAt, p.StaleWatchedFrom),
 		}
 		if p.Enabled {
