@@ -3,6 +3,7 @@ package db
 import (
 	"bytes"
 	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 	gormlogger "gorm.io/gorm/logger"
 )
@@ -48,6 +50,17 @@ func openSQLite(t *testing.T, path string) (*sql.DB, error) {
 	return sqlDB, nil
 }
 
+// linearForkStatements turn a new database into one sk/release-6 left.
+var linearForkStatements = []string{
+	"ALTER TABLE policies DROP COLUMN stale_watched_from",
+	"ALTER TABLE destinations DROP COLUMN retention_stale_watched_from",
+	"ALTER TABLE destinations DROP COLUMN check_stale_watched_from",
+	"DROP TABLE schema_migrations_sk",
+	"UPDATE schema_migrations SET version = 61",
+	`INSERT INTO destinations (id, name, type, config, enabled, retention_within, created_at, updated_at)
+		VALUES ('00000000-0000-0000-0000-000000000061', 'nas', 'local', '{}', true, '30d', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+}
+
 // linearForkDatabase writes a database as sk/release-6 left it: one sequence
 // at 61, no table for the fork's, and no *_stale_watched_from columns.
 func linearForkDatabase(t *testing.T) string {
@@ -57,15 +70,7 @@ func linearForkDatabase(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	for _, s := range []string{
-		"ALTER TABLE policies DROP COLUMN stale_watched_from",
-		"ALTER TABLE destinations DROP COLUMN retention_stale_watched_from",
-		"ALTER TABLE destinations DROP COLUMN check_stale_watched_from",
-		"DROP TABLE schema_migrations_sk",
-		"UPDATE schema_migrations SET version = 61",
-		`INSERT INTO destinations (id, name, type, config, enabled, retention_within, created_at, updated_at)
-			VALUES ('00000000-0000-0000-0000-000000000061', 'nas', 'local', '{}', true, '30d', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-	} {
+	for _, s := range linearForkStatements {
 		if _, err := sqlDB.Exec(s); err != nil {
 			t.Fatalf("%s: %v", s, err)
 		}
@@ -76,7 +81,7 @@ func linearForkDatabase(t *testing.T) string {
 	return path
 }
 
-func checkBridged(t *testing.T, sqlDB *sql.DB) {
+func checkBridged(t *testing.T, sqlDB *sql.DB, driver string) {
 	t.Helper()
 	for table, want := range map[string]int{"schema_migrations": linearUpstreamVersion, forkMigrationsTable: linearForkMigrations} {
 		var version, rows int
@@ -89,7 +94,7 @@ func checkBridged(t *testing.T, sqlDB *sql.DB) {
 		}
 	}
 	for _, c := range [][2]string{{"policies", "stale_watched_from"}, {"destinations", "retention_stale_watched_from"}, {"destinations", "check_stale_watched_from"}} {
-		if ok, err := hasColumn(sqlDB, "sqlite", c[0], c[1]); err != nil || !ok {
+		if ok, err := hasColumn(sqlDB, driver, c[0], c[1]); err != nil || !ok {
 			t.Errorf("%s.%s after the conversion: %t, %v", c[0], c[1], ok, err)
 		}
 	}
@@ -104,13 +109,90 @@ func TestBridgeLinearForkDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		checkBridged(t, sqlDB)
+		checkBridged(t, sqlDB, "sqlite")
 		var within string
 		if err := sqlDB.QueryRow("SELECT retention_within FROM destinations WHERE name = 'nas'").Scan(&within); err != nil || within != "30d" {
 			t.Errorf("destination after the conversion: retention_within %q, %v", within, err)
 		}
 		if err := sqlDB.Close(); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// postgresTestSchema returns the DSN of a new, empty schema of the database
+// ARKEEP_TEST_POSTGRES_DSN names, or skips the test.
+func postgresTestSchema(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("ARKEEP_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("ARKEEP_TEST_POSTGRES_DSN is not set")
+	}
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	// A schema of its own, so the test neither sees nor leaves tables in the
+	// database it is given.
+	schema := "sk_" + uuid.NewString()[:8]
+	admin, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = admin.Close() }()
+	if _, err := admin.Exec("CREATE SCHEMA " + schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() { _, _ = admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
+
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("ARKEEP_TEST_POSTGRES_DSN must be a URL: %v", err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// TestBridgeLinearForkDatabase_Postgres converts a PostgreSQL database of
+// sk/release-6 and compares its columns with those of a new one.
+func TestBridgeLinearForkDatabase_Postgres(t *testing.T) {
+	dsn := postgresTestSchema(t)
+	open := func() *sql.DB {
+		t.Helper()
+		gdb, err := New(Config{Driver: "postgres", DSN: dsn, Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		sqlDB, err := gdb.DB()
+		if err != nil {
+			t.Fatalf("sql.DB: %v", err)
+		}
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		return sqlDB
+	}
+	columns := func(sqlDB *sql.DB) string {
+		t.Helper()
+		var s string
+		if err := sqlDB.QueryRow(`SELECT string_agg(table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable, chr(10)
+			ORDER BY table_name, column_name) FROM information_schema.columns WHERE table_schema = current_schema()`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	sqlDB := open()
+	want := columns(sqlDB)
+	for _, s := range linearForkStatements {
+		if _, err := sqlDB.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	for range 2 {
+		sqlDB = open()
+		checkBridged(t, sqlDB, "postgres")
+		if got := columns(sqlDB); got != want {
+			t.Errorf("columns after the conversion:\n%s\nwant:\n%s", got, want)
 		}
 	}
 }
@@ -183,7 +265,7 @@ func TestBridgeRealDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	checkBridged(t, sqlDB)
+	checkBridged(t, sqlDB, "sqlite")
 	if after := counts(sqlDB); after != before {
 		t.Errorf("rows changed: %v to %v", before, after)
 	}

@@ -2,9 +2,6 @@ package db
 
 import (
 	"bytes"
-	"database/sql"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -42,35 +39,8 @@ func TestSQLiteMigration_ServerSelfBackup(t *testing.T) {
 }
 
 func TestPostgresMigration_ServerSelfBackup(t *testing.T) {
-	dsn := os.Getenv("ARKEEP_TEST_POSTGRES_DSN")
-	if dsn == "" {
-		t.Skip("ARKEEP_TEST_POSTGRES_DSN is not set")
-	}
-	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
-		t.Fatalf("InitEncryption: %v", err)
-	}
-	// A schema of its own, so the test neither sees nor leaves tables in the
-	// database it is given.
-	schema := "m61_" + uuid.NewString()[:8]
-	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	defer func() { _ = admin.Close() }()
-	if _, err := admin.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
-
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatalf("ARKEEP_TEST_POSTGRES_DSN must be a URL: %v", err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-
-	gdb, err := New(Config{Driver: "postgres", DSN: u.String(), Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
+	dsn := postgresTestSchema(t)
+	gdb, err := New(Config{Driver: "postgres", DSN: dsn, Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

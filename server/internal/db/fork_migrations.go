@@ -140,13 +140,17 @@ func bridgeLinearForkDatabase(sqlDB *sql.DB, driver string, log *zap.Logger) err
 		return err
 	}
 
+	// The columns golang-migrate gives its table on each database.
+	bookkeeping := "(version uint64, dirty bool)"
+	if driver == "postgres" {
+		bookkeeping = "(version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)"
+	}
 	statements := []string{
 		"ALTER TABLE policies ADD COLUMN stale_watched_from TIMESTAMP",
 		"ALTER TABLE destinations ADD COLUMN retention_stale_watched_from TIMESTAMP",
 		"ALTER TABLE destinations ADD COLUMN check_stale_watched_from TIMESTAMP",
 		fmt.Sprintf("UPDATE schema_migrations SET version = %d", linearUpstreamVersion),
-		// The table as golang-migrate creates it.
-		"CREATE TABLE " + forkMigrationsTable + " (version BIGINT NOT NULL PRIMARY KEY, dirty BOOLEAN NOT NULL)",
+		"CREATE TABLE " + forkMigrationsTable + " " + bookkeeping,
 		fmt.Sprintf("INSERT INTO %s (version, dirty) VALUES (%d, false)", forkMigrationsTable, linearForkMigrations),
 	}
 	for _, s := range statements {

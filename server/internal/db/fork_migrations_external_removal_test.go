@@ -49,7 +49,7 @@ func TestSQLiteMigration_SnapshotDisappearanceAlert(t *testing.T) {
 	}
 
 	if err := gdb.Exec(`INSERT INTO destinations (id, name, type, config, enabled, created_at, updated_at)
-		VALUES ('00000000-0000-0000-0000-000000sk 000003', 'nas', 'local', '{}', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`).Error; err != nil {
+		VALUES ('00000000-0000-0000-0000-000000000060', 'nas', 'local', '{}', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`).Error; err != nil {
 		t.Fatalf("insert destination: %v", err)
 	}
 
@@ -57,7 +57,7 @@ func TestSQLiteMigration_SnapshotDisappearanceAlert(t *testing.T) {
 		t.Fatalf("up sk 000003: %v", err)
 	}
 	var got Destination
-	if err := gdb.First(&got, "id = ?", "00000000-0000-0000-0000-000000sk 000003").Error; err != nil {
+	if err := gdb.First(&got, "id = ?", "00000000-0000-0000-0000-000000000060").Error; err != nil {
 		t.Fatalf("load destination: %v", err)
 	}
 	if got.SnapshotsListedAt != nil || got.ExternalRemovalAt != nil || got.ExternalPruneExpected {
