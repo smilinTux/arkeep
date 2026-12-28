@@ -1363,6 +1363,8 @@ const zhCN: MessageSchema = {
       retentionReviewReason: '在您确认此目标存储的保留规则之前，保留清理处于关闭状态。',
       noMaintenanceAgent: '没有维护代理',
       noMaintenanceAgentReason: '已开启完整性检查，但没有指定运行检查的代理。',
+      noCheckSchedule: '检查未计划',
+      noCheckScheduleReason: '已开启完整性检查，但没有计划，只有手动启动时才会运行。',
       externalRemoval: '快照在 Arkeep 之外被删除',
       externalRemovalReason: '有快照在 Arkeep 未删除的情况下从存储库中消失。在管理员确认之前，保留策略将暂停。',
       empty: '尚无备份',

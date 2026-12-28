@@ -8,6 +8,7 @@ const base = {
     last_check_status: 'succeeded',
     retention_needs_review: false,
     check_enabled: true,
+    check_schedule: '0 3 * * 0',
     retention_agent_id: 'a1',
     repo_initialized_at: '2026-10-01T00:00:00Z',
     retention_last: 0,
@@ -36,6 +37,11 @@ describe('destinationHealth', () => {
     it('warns when retention needs review or checks have no agent to run them', () => {
         expect(destinationHealth({ ...base, retention_needs_review: true })).toMatchObject({ status: 'warning', tab: 'retention' })
         expect(destinationHealth({ ...base, retention_agent_id: '' })).toMatchObject({ status: 'warning', tab: 'integrity' })
+    })
+
+    it('warns when checks are on without a schedule, not when they are off', () => {
+        expect(destinationHealth({ ...base, check_schedule: '' })).toMatchObject({ status: 'warning', label: 'Checks not scheduled', tab: 'integrity' })
+        expect(destinationHealth({ ...base, check_enabled: false, check_schedule: '' }).status).toBe('healthy')
     })
 
     it('is idle before the first backup', () => {

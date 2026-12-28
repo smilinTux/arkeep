@@ -100,6 +100,10 @@ function depthLabel(d: Destination): string {
                 <AlertTriangle aria-hidden="true" />
                 <AlertDescription>{{ t('destinationDetail.noMaintenanceAgent') }}</AlertDescription>
             </Alert>
+            <Alert v-else-if="destination.check_enabled && !destination.check_schedule" variant="warning" data-testid="no-check-schedule">
+                <AlertTriangle aria-hidden="true" />
+                <AlertDescription>{{ t('destinationTabs.health.noCheckScheduleReason') }}</AlertDescription>
+            </Alert>
         </SectionCard>
 
         <SectionCard :title="t('destinationTabs.integrity.history')" data-testid="check-history">

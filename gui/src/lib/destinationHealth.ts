@@ -33,6 +33,8 @@ export function destinationHealth(d: Destination): DestinationHealth {
     if (d.last_check_status === 'failed') return v('failing', 'checkFailed', 'integrity')
     if (d.retention_needs_review) return v('warning', 'retentionReview', 'retention')
     if (d.check_enabled && !d.retention_agent_id) return v('warning', 'noMaintenanceAgent', 'integrity')
+    // The API accepts checks without a schedule: they never run on their own.
+    if (d.check_enabled && !d.check_schedule) return v('warning', 'noCheckSchedule', 'integrity')
     if (!d.repo_initialized_at) return v('idle', 'empty', 'overview')
     return v('healthy', 'healthy', 'overview')
 }

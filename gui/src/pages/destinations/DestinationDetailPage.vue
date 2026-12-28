@@ -344,8 +344,9 @@ const tabs = computed<PageTab[]>(() => {
         {
             value: 'integrity', label: t('destinationTabs.tabs.integrity'), icon: ShieldCheck,
             status: d?.last_check_status === 'failed' ? 'failing'
-                : d?.check_enabled && !d.retention_agent_id ? 'warning' : null,
-            statusLabel: d?.last_check_status === 'failed' ? t('destinationTabs.health.checkFailed') : t('destinationTabs.health.noMaintenanceAgent'),
+                : d?.check_enabled && (!d.retention_agent_id || !d.check_schedule) ? 'warning' : null,
+            statusLabel: d?.last_check_status === 'failed' ? t('destinationTabs.health.checkFailed')
+                : d?.retention_agent_id ? t('destinationTabs.health.noCheckSchedule') : t('destinationTabs.health.noMaintenanceAgent'),
         },
         {
             value: 'settings', label: t('destinationTabs.tabs.settings'), icon: Settings2,

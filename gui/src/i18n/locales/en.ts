@@ -1394,6 +1394,8 @@ const en = {
       retentionReviewReason: 'Retention is off until you confirm the keep rules for this destination.',
       noMaintenanceAgent: 'No maintenance agent',
       noMaintenanceAgentReason: 'Integrity checks are on, but no agent is assigned to run them.',
+      noCheckSchedule: 'Checks not scheduled',
+      noCheckScheduleReason: 'Integrity checks are on, but without a schedule they only run when you start one.',
       externalRemoval: 'Snapshots removed outside Arkeep',
       externalRemovalReason: 'Snapshots vanished from the repository without Arkeep removing them. Retention is held until an admin acknowledges it.',
       empty: 'No backups yet',
