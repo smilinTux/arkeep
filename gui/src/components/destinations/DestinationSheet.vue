@@ -260,7 +260,7 @@ function defaultValues() {
         sftp_host_key: '',
         rest_url: '', rest_user: '', rest_password: '',
         rclone_remote: '', rclone_path: '',
-        // Maintenance credentials (ADR 0030), s3 and rest only.
+        // Maintenance credentials (ADR 0031), s3 and rest only.
         maint_s3_access_key: '', maint_s3_secret_key: '',
         maint_rest_user: '', maint_rest_password: '', maint_rest_url: '',
         remove_maintenance: false,
@@ -349,7 +349,7 @@ function hasEnteredCredentials(creds: Record<string, string>): boolean {
 }
 
 // MAINTENANCE_TYPES take a second credential set that only the maintenance
-// agent receives (ADR 0030). Mirrors destutil.MaintenanceCredentialTypes.
+// agent receives (ADR 0031). Mirrors destutil.MaintenanceCredentialTypes.
 const MAINTENANCE_TYPES: readonly DestType[] = ['s3', 'rest']
 
 // maintenanceCreds builds the maintenance credentials of the selected type
@@ -535,7 +535,7 @@ const { value: restPassword } = useField<string>('rest_password')
 const { value: rcloneRemote, errorMessage: rcloneRemoteError } = useField<string>('rclone_remote')
 const { value: rclonePath, errorMessage: rclonePathError } = useField<string>('rclone_path')
 
-// Maintenance credentials (ADR 0030)
+// Maintenance credentials (ADR 0031)
 const { value: maintS3AccessKey, errorMessage: maintS3AccessKeyError } = useField<string>('maint_s3_access_key')
 const { value: maintS3SecretKey, errorMessage: maintS3SecretKeyError } = useField<string>('maint_s3_secret_key')
 const { value: maintRestUser, errorMessage: maintRestUserError } = useField<string>('maint_rest_user')
@@ -602,7 +602,7 @@ function savedAutoLimit(kind: 'retention' | 'check'): number | undefined {
 // it is needed as soon as either is on.
 const needsMaintenanceAgent = computed(() => (retentionEnabled.value && !appendOnly.value) || checkEnabled.value)
 
-// Maintenance credentials (ADR 0030): offered for s3 and rest. Stored ones are
+// Maintenance credentials (ADR 0031): offered for s3 and rest. Stored ones are
 // never shown, only that they exist.
 const supportsMaintenance = computed(() => MAINTENANCE_TYPES.includes(selectedType.value))
 const hasStoredMaintenance = computed(() => isEdit.value && !!props.destination?.has_maintenance_credentials)
@@ -809,9 +809,13 @@ watch(
 )
 
 // Clear errors when the type changes: they belong to the previous type's fields.
-watch(selectedType, () => {
+watch(selectedType, (type, previous) => {
     setErrors({})
     submitError.value = null
+    // Cloning a local destination as SFTP, to reach the same directory from
+    // other machines (or the reverse), keeps its path.
+    if (isClone.value && previous === 'local' && type === 'sftp' && !sftpPath.value) sftpPath.value = localPath.value
+    if (isClone.value && previous === 'sftp' && type === 'local' && !localPath.value) localPath.value = sftpPath.value
 })
 
 // Clear import error when toggle is turned off
@@ -1413,7 +1417,7 @@ function onOpenChange(value: boolean) {
                                 </Field>
                             </template>
 
-                            <!-- Maintenance credentials (ADR 0030), s3 and rest only: a
+                            <!-- Maintenance credentials (ADR 0031), s3 and rest only: a
                                  second credential set that only the maintenance agent
                                  receives, so the backup credentials can be ones that
                                  cannot delete. -->

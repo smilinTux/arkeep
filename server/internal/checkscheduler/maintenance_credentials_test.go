@@ -9,7 +9,7 @@ import (
 )
 
 // TestCheck_MaintenanceCredentials checks which credentials an integrity check receives
-// (ADR 0030): the maintenance credentials when the destination has them,
+// (ADR 0031): the maintenance credentials when the destination has them,
 // otherwise the destination's credentials, exactly as before.
 func TestCheck_MaintenanceCredentials(t *testing.T) {
 	const (

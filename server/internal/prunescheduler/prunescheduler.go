@@ -383,7 +383,7 @@ func (s *PruneScheduler) start(ctx context.Context, job *db.Job, dest *db.Destin
 
 // newPayload builds the prune job payload of dest. A prune deletes data, so
 // it gets the maintenance credentials when the destination has them, exactly
-// like the retention sweep (ADR 0030).
+// like the retention sweep (ADR 0031).
 func newPayload(dest *db.Destination, password string) prunePayload {
 	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	return prunePayload{

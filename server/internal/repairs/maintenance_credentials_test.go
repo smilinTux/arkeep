@@ -11,7 +11,7 @@ import (
 
 // TestStart_MaintenanceCredentials checks that a repair receives the
 // destination's maintenance credentials when it has them, otherwise its
-// credentials, exactly as before (ADR 0030).
+// credentials, exactly as before (ADR 0031).
 func TestStart_MaintenanceCredentials(t *testing.T) {
 	const (
 		backup      = `{"user":"backup","password":"backup-pass"}`

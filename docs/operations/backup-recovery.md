@@ -743,14 +743,15 @@ therefore not enough. Either:
    above), then start the older version; anything written since the upgrade
    is lost. Or
 2. Undo the newer migrations by hand, with the server stopped, and set the
-   recorded version back. For the server self-backup release (migration
-   61, back to 60), on SQLite:
+   recorded version back. The migrations of this fork are recorded in
+   schema_migrations_sk, those of upstream Arkeep in schema_migrations. For
+   the server self-backup (fork migration 6, back to 5), on SQLite:
 
    ```bash
    sqlite3 /var/lib/arkeep/arkeep.db <<'SQL'
    ALTER TABLE users DROP COLUMN two_factor_disabled_at;
    ALTER TABLE agents DROP COLUMN server_backup_available;
-   UPDATE schema_migrations SET version = 60, dirty = 0;
+   UPDATE schema_migrations_sk SET version = 5, dirty = 0;
    SQL
    ```
 
@@ -758,5 +759,10 @@ therefore not enough. Either:
    The self-backup settings, archive keys and kit record stay in the
    settings table, unused by the older version; snapshot records the
    migration removed are not brought back (a snapshot sync finds them).
+
+A database of the fork releases before sk/release-7 numbered both in one
+line, up to 61. The first start of a newer server moves it to the two tables
+in one transaction (61 becomes upstream 54 and fork 6); those older releases
+cannot open it afterwards, so go back to them with option 1 only.
 
 Take a fresh backup before either, so the rollback itself can be undone.

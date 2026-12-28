@@ -82,16 +82,24 @@ export function buildEnableRequest(form: RetentionScopeForm, confirm: string): R
   return { scope: 'repository', ...buildPreviewRequest(form), confirm }
 }
 
-// previewKey identifies the settings a preview ran with: the switch is only
-// offered while the form still holds them.
-export function previewKey(form: RetentionScopeForm): string {
+// settingsKey identifies the settings the form holds.
+function settingsKey(form: RetentionScopeForm): string {
   return JSON.stringify(buildPreviewRequest(form))
+}
+
+// previewKey identifies what a preview ran with, the destination's keep rules
+// included: the switch is only offered while none of it changed.
+export function previewKey(form: RetentionScopeForm, d: Destination): string {
+  return JSON.stringify([
+    settingsKey(form), d.config, d.retention_agent_id,
+    d.retention_last, d.retention_hourly, d.retention_daily, d.retention_weekly, d.retention_monthly, d.retention_yearly,
+  ])
 }
 
 // sameAsStored reports whether the form holds the destination's current
 // repository-wide settings.
 export function sameAsStored(form: RetentionScopeForm, d: Destination): boolean {
-  return previewKey(form) === previewKey(formFromDestination(d))
+  return settingsKey(form) === settingsKey(formFromDestination(d))
 }
 
 // describeScope summarises a destination's retention scope in one sentence.

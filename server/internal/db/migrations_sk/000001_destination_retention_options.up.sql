@@ -1,4 +1,4 @@
--- Migration: 000055_destination_retention_options
+-- Migration: 000001_destination_retention_options
 -- More of restic's retention options per destination, and a prune that can
 -- run on its own schedule instead of with every forget.
 --

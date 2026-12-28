@@ -38,7 +38,7 @@ const authStore = useAuthStore()
 const location = computed(() => destinationLocation(props.destination))
 const region = computed(() => destinationRegion(props.destination))
 
-// DeleteRights says who can delete from a destination's repository (ADR 0030):
+// DeleteRights says who can delete from a destination's repository (ADR 0031):
 // nobody (append-only), only the maintenance agent (maintenance credentials),
 // every backup host (s3 and rest with one credential set), or whatever the
 // storage itself allows (local, sftp) or each agent's rclone.conf (rclone).
@@ -94,7 +94,7 @@ const takesMaintenanceCredentials = computed(() => props.destination.type === 's
             </dl>
         </SectionCard>
 
-        <!-- Which hosts receive credentials that can delete this repository (ADR 0030). -->
+        <!-- Which hosts receive credentials that can delete this repository (ADR 0031). -->
         <SectionCard :title="t('destinationDetail.deleteRights')" data-testid="delete-rights">
             <Alert v-if="deleteRights === 'shared'" variant="warning" data-testid="delete-rights-shared">
                 <AlertTriangle aria-hidden="true" />

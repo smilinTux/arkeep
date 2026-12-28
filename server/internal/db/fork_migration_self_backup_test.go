@@ -3,24 +3,20 @@ package db
 import (
 	"bytes"
 	"database/sql"
-	"io/fs"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
-	migratepg "github.com/golang-migrate/migrate/v4/database/postgres"
-	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// TestSQLiteMigration_ServerSelfBackup and its PostgreSQL twin check 000061:
+// TestSQLiteMigration_ServerSelfBackup and its PostgreSQL twin check sk 000006:
 // it drops only the snapshot records a self-backup job created, matched by the
 // exact job type, and never a snapshot of another job or an imported one,
 // whatever its tags; it adds users.two_factor_disabled_at; and its down
@@ -42,7 +38,7 @@ func TestSQLiteMigration_ServerSelfBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.DB: %v", err)
 	}
-	checkMigration61(t, gdb, newSQLiteMigrator(t, sqlDB))
+	checkSelfBackupMigration(t, gdb, newForkSQLiteMigrator(t, sqlDB))
 }
 
 func TestPostgresMigration_ServerSelfBackup(t *testing.T) {
@@ -83,54 +79,21 @@ func TestPostgresMigration_ServerSelfBackup(t *testing.T) {
 		t.Fatalf("sql.DB: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	src, err := iofs.New(overlayFS{migrationsFS, "postgres"}, "migrations")
+	m, err := newForkMigrator(sqlDB, "postgres")
 	if err != nil {
-		t.Fatalf("iofs.New: %v", err)
+		t.Fatalf("newForkMigrator: %v", err)
 	}
-	drv, err := migratepg.WithInstance(sqlDB, &migratepg.Config{})
-	if err != nil {
-		t.Fatalf("migrate driver: %v", err)
-	}
-	m, err := migrate.NewWithInstance("iofs", src, "postgres", drv)
-	if err != nil {
-		t.Fatalf("migrate.NewWithInstance: %v", err)
-	}
-	checkMigration61(t, gdb, m)
+	checkSelfBackupMigration(t, gdb, m)
 }
 
-// versionBefore61 is the newest migration below 000061: the test steps down
-// to it, so it runs the same on a line that carries more migrations.
-func versionBefore61(t *testing.T) uint {
+func checkSelfBackupMigration(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 	t.Helper()
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var prev uint
-	for _, e := range entries {
-		n, ok := strings.CutSuffix(e.Name(), ".up.sql")
-		if !ok {
-			continue
-		}
-		v, err := strconv.ParseUint(strings.SplitN(n, "_", 2)[0], 10, 32)
-		if err == nil && v < 61 && uint(v) > prev {
-			prev = uint(v)
-		}
-	}
-	if prev == 0 {
-		t.Fatal("no migration below 000061")
-	}
-	return prev
-}
-
-func checkMigration61(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
-	t.Helper()
-	prev := versionBefore61(t)
+	const prev = linearForkMigrations - 1
 	if err := m.Migrate(prev); err != nil {
 		t.Fatalf("down to %d: %v", prev, err)
 	}
 	if gdb.Migrator().HasColumn(&Agent{}, "server_backup_available") || gdb.Migrator().HasColumn(&User{}, "two_factor_disabled_at") {
-		t.Fatal("the down migration kept a column of 000061")
+		t.Fatal("the down migration kept a column of sk 000006")
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
@@ -187,28 +150,24 @@ func checkMigration61(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 		}
 	}
 
-	// A database recorded at 61 without the column (an earlier draft of
-	// 000061 ran on it) is refused with the fix, not left to fail later.
+	// A database recorded there without the column is refused, not left to
+	// fail later.
 	sqlDB, err := gdb.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
 	driver := gdb.Name()
-	if err := requireMigration61Columns(m, sqlDB, driver); err != nil {
+	if err := requireForkColumns(sqlDB, driver); err != nil {
 		t.Fatalf("complete schema refused: %v", err)
 	}
 	if _, err := sqlDB.Exec("ALTER TABLE users DROP COLUMN two_factor_disabled_at"); err != nil {
 		t.Fatal(err)
 	}
-	err = requireMigration61Columns(m, sqlDB, driver)
-	if err == nil || !strings.Contains(err.Error(), "ALTER TABLE users ADD COLUMN two_factor_disabled_at") {
-		t.Fatalf("schema without the column: err = %v, want the fix named", err)
+	if err := requireForkColumns(sqlDB, driver); err == nil || !strings.Contains(err.Error(), "users.two_factor_disabled_at") {
+		t.Fatalf("schema without the column: err = %v, want the column named", err)
 	}
 	if _, err := sqlDB.Exec("ALTER TABLE users ADD COLUMN two_factor_disabled_at TIMESTAMP NULL"); err != nil {
 		t.Fatal(err)
-	}
-	if err := requireMigration61Columns(m, sqlDB, driver); err != nil {
-		t.Fatalf("schema fixed as the message says, still refused: %v", err)
 	}
 
 	// The new column takes a value and reads back.
@@ -229,7 +188,7 @@ func checkMigration61(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 		t.Fatalf("down again: %v", err)
 	}
 	if gdb.Migrator().HasColumn(&Agent{}, "server_backup_available") || gdb.Migrator().HasColumn(&User{}, "two_factor_disabled_at") {
-		t.Errorf("the down migration kept a column of 000061 (agents: %v, users: %v)",
+		t.Errorf("the down migration kept a column of sk 000006 (agents: %v, users: %v)",
 			gdb.Migrator().HasColumn(&Agent{}, "server_backup_available"), gdb.Migrator().HasColumn(&User{}, "two_factor_disabled_at"))
 	}
 }

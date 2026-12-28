@@ -93,7 +93,7 @@ type destinationResponse struct {
 	// this API.
 	HasRepoPassword bool `json:"has_repo_password"`
 	// HasMaintenanceCredentials reports whether this destination has a
-	// separate maintenance credential set (ADR 0030): only its maintenance
+	// separate maintenance credential set (ADR 0031): only its maintenance
 	// agent then receives credentials meant to delete, and backups get the
 	// others. Never the credentials themselves.
 	HasMaintenanceCredentials bool `json:"has_maintenance_credentials"`
@@ -495,7 +495,7 @@ type createDestinationRequest struct {
 	ImportRepoPassword string `json:"import_repo_password,omitempty"`
 
 	// MaintenanceCredentials is the optional credential set of the
-	// maintenance agent's jobs (ADR 0030), JSON, stored encrypted. s3 and
+	// maintenance agent's jobs (ADR 0031), JSON, stored encrypted. s3 and
 	// rest only; blank means none.
 	MaintenanceCredentials string `json:"maintenance_credentials"`
 
@@ -812,7 +812,7 @@ type updateDestinationRequest struct {
 	Config      *string `json:"config"`
 	Enabled     *bool   `json:"enabled"`
 	// MaintenanceCredentials replaces the maintenance credential set (ADR
-	// 0030); blank keeps the stored one, like Credentials.
+	// 0031); blank keeps the stored one, like Credentials.
 	// RemoveMaintenanceCredentials deletes it, so every job uses Credentials
 	// again. The two cannot be combined.
 	MaintenanceCredentials       *string `json:"maintenance_credentials"`
@@ -871,11 +871,10 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Blank credentials keep the stored ones and change nothing.
-	// Removing the maintenance credentials changes which credentials delete
-	// (ADR 0030), so it takes a session as setting them does.
-	if refuseTokenCredentialChange(w, r, req.Credentials != nil && hasNonEmptyCredential(*req.Credentials) ||
+	setsCredentials := req.Credentials != nil && hasNonEmptyCredential(*req.Credentials) ||
 		req.MaintenanceCredentials != nil && hasNonEmptyCredential(*req.MaintenanceCredentials) ||
-		req.RemoveMaintenanceCredentials) {
+		req.RemoveMaintenanceCredentials
+	if refuseTokenCredentialChange(w, r, setsCredentials) {
 		return
 	}
 
@@ -889,6 +888,8 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		ErrInternal(w)
 		return
 	}
+
+	retentionWatch, checkWatch := destinationStaleWatches(dest)
 
 	if req.Name != nil {
 		if *req.Name == "" {
@@ -913,11 +914,12 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	oldSweepRepoURL := destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance))
 	newCredentials := req.Credentials != nil && hasNonEmptyCredential(*req.Credentials)
 	if newCredentials {
 		dest.Credentials = db.EncryptedString(*req.Credentials)
 	}
-	// Maintenance credentials (ADR 0030): replaced, removed or kept.
+	// Maintenance credentials (ADR 0031): replaced, removed or kept.
 	newMaintenance := req.MaintenanceCredentials != nil && hasNonEmptyCredential(*req.MaintenanceCredentials)
 	if newMaintenance && req.RemoveMaintenanceCredentials {
 		ErrBadRequest(w, "maintenance_credentials and remove_maintenance_credentials cannot be combined")
@@ -945,6 +947,7 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	oldRepoURL := destutil.BuildRepoURL(dest)
+	oldMaintenanceRepoURL := destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance))
 	oldHost := destutil.CredentialHost(dest)
 	if req.Config != nil {
 		dest.Config = *req.Config
@@ -967,6 +970,20 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	// A new location holds a new repository, which the next backup creates.
 	repoMoved := destutil.BuildRepoURL(dest) != oldRepoURL
+	// Kept maintenance credentials with their own URL still name the old
+	// repository: retention would go on deleting there, and never here.
+	if repoMoved && keptMaintenance && destutil.HasMaintenanceCredentials(dest) &&
+		destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance)) == oldMaintenanceRepoURL {
+		ErrBadRequest(w, "the repository moved: enter the maintenance credentials again with their URL for the new one")
+		return
+	}
+	// The repository scope was previewed and confirmed for the repository the
+	// sweeps ran on: on another one, they go back to the policies' snapshots.
+	scopeReset := dest.RetentionScope == retention.ScopeRepository &&
+		destutil.BuildRepoURL(destutil.ForRole(dest, destutil.RoleMaintenance)) != oldSweepRepoURL
+	if scopeReset {
+		dest.RetentionScope = retention.ScopePolicies
+	}
 	if req.Enabled != nil {
 		dest.Enabled = *req.Enabled
 	}
@@ -1122,6 +1139,14 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		dest.RetentionNeedsReview = false
 	}
 
+	newRetentionWatch, newCheckWatch := destinationStaleWatches(dest)
+	if newRetentionWatch != retentionWatch {
+		dest.RetentionStaleWatchedFrom = new(time.Now().UTC())
+	}
+	if newCheckWatch != checkWatch {
+		dest.CheckStaleWatchedFrom = new(time.Now().UTC())
+	}
+
 	if err := h.repo.Update(r.Context(), dest); err != nil {
 		h.logger.Error("failed to update destination", zap.String("id", id.String()), zap.Error(err))
 		ErrInternal(w)
@@ -1163,7 +1188,7 @@ func (h *DestinationHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	details := map[string]any{
 		"name": dest.Name, "retention_updated": retentionTouched, "location_changed": repoMoved, "host": newHost,
-		"maintenance_credentials": maintenanceChange,
+		"maintenance_credentials": maintenanceChange, "retention_scope_reset": scopeReset,
 	}
 	if pruneExpectedChanged {
 		details["external_prune_expected"] = dest.ExternalPruneExpected
@@ -1260,9 +1285,6 @@ func validateCheckSettings(schedule, mode string, subsetPercent, rollingParts in
 	return nil
 }
 
-// hasNonEmptyCredential reports whether the credentials JSON carries at least
-// one non-empty value. Prevents an edit form that never echoes secrets back
-// from wiping stored credentials with a blank payload (e.g. {"password":""}).
 // validateMaintenanceAlerts checks a destination's staleness alert settings
 // and Healthchecks.io ping URLs.
 func validateMaintenanceAlerts(retentionStale, checkStale int, retentionURL, checkURL string) error {
@@ -1285,6 +1307,9 @@ func validateMaintenanceAlerts(retentionStale, checkStale int, retentionURL, che
 	return nil
 }
 
+// hasNonEmptyCredential reports whether the credentials JSON carries at least
+// one non-empty value. Prevents an edit form that never echoes secrets back
+// from wiping stored credentials with a blank payload (e.g. {"password":""}).
 func hasNonEmptyCredential(creds string) bool {
 	s := strings.TrimSpace(creds)
 	if s == "" || s == "{}" {

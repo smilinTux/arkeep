@@ -141,6 +141,16 @@ describe('DestinationRetentionScopeSection', () => {
     expect(wrapper.text()).toContain('Invalid tag "a/b"')
   })
 
+  it('needs a new preview after the keep rules changed', async () => {
+    const wrapper = await mount({ ...destination, retention_daily: 30 })
+    await wrapper.find('[data-testid="retention-scope-preview"]').trigger('click')
+    await settle()
+    expect(wrapper.find('[data-testid="retention-scope-enable"]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.setProps({ destination: { ...destination, retention_daily: 1 } })
+    expect(wrapper.find('[data-testid="retention-scope-enable"]').attributes('disabled')).toBeDefined()
+  })
+
   it('goes back to policy snapshots without a preview', async () => {
     const wrapper = await mount({ ...destination, retention_scope: 'repository', retention_hosts: ['helios'] })
     expect(wrapper.find('[data-testid="retention-scope-badge"]').text()).toBe('Whole repository')

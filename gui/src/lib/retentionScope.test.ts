@@ -55,9 +55,10 @@ describe('buildEnableRequest', () => {
 })
 
 describe('previewKey and sameAsStored', () => {
+  const dest = { config: '{}', retention_daily: 7 } as Destination
   it('ignores how the filters are written', () => {
-    expect(previewKey({ groupBy: 'host,paths', hosts: 'a,b', tags: '' })).toBe(previewKey({ groupBy: 'host,paths', hosts: ' a  b ', tags: '' }))
-    expect(previewKey({ groupBy: 'host,paths', hosts: 'a', tags: '' })).not.toBe(previewKey({ groupBy: 'host,paths,tags', hosts: 'a', tags: '' }))
+    expect(previewKey({ groupBy: 'host,paths', hosts: 'a,b', tags: '' }, dest)).toBe(previewKey({ groupBy: 'host,paths', hosts: ' a  b ', tags: '' }, dest))
+    expect(previewKey({ groupBy: 'host,paths', hosts: 'a', tags: '' }, dest)).not.toBe(previewKey({ groupBy: 'host,paths,tags', hosts: 'a', tags: '' }, dest))
   })
 
   it('compares the form with the stored settings', () => {

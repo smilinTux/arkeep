@@ -18,10 +18,10 @@ import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job } from '@/types'
 import { jobTypeLabel } from '@/lib/jobUtils'
-import { formatBytes, formatElapsed } from '@/lib/format'
+import { formatBytes } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
-import { useNow } from '@/composables/useNow'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 import ActivityCharts from '@/components/dashboard/ActivityCharts.vue'
 import FleetHealth from '@/components/dashboard/FleetHealth.vue'
 import BackupCalendar from '@/components/shared/BackupCalendar.vue'
@@ -58,8 +58,6 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
-// Ticks the duration of running jobs.
-const now = useNow()
 
 // On a phone: policy and status on top, then type, agent, start and duration.
 const recentJobColumns = computed<ListColumn[]>(() => [
@@ -280,7 +278,7 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                         <TimeAgo :value="job.started_at" />
                     </template>
                     <template #duration="{ item: job }">
-                        {{ formatElapsed(job.started_at, job.ended_at, now) }}
+                        <LiveDuration :started-at="job.started_at" :ended-at="job.ended_at" :live="job.status === 'running'" />
                     </template>
                     <template #empty>
                         <EmptyState :icon="BriefcaseBusiness" :title="t('dashboard.noJobs')" :description="t('dashboard.noJobsDetail')" compact />

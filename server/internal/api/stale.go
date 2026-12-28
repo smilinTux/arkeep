@@ -29,3 +29,21 @@ func formatTimeOrEmpty(t *time.Time) string {
 	}
 	return t.UTC().Format(time.RFC3339)
 }
+
+// staleWatch is what a staleness alert counts against. When an update changes
+// it, the count restarts (StaleWatchedFrom): the time the subject was disabled,
+// or ran on another schedule, must not raise an alert.
+type staleWatch struct {
+	active     bool // the subject is scheduled at all
+	schedule   string
+	afterHours int
+}
+
+func policyStaleWatch(p *db.Policy) staleWatch {
+	return staleWatch{p.Enabled, p.Schedule, p.StaleAfterHours}
+}
+
+func destinationStaleWatches(d *db.Destination) (retention, check staleWatch) {
+	return staleWatch{d.Enabled && d.RetentionEnabled && !d.AppendOnly, d.RetentionSchedule, d.RetentionStaleAfterHours},
+		staleWatch{d.Enabled && d.CheckEnabled, d.CheckSchedule, d.CheckStaleAfterHours}
+}

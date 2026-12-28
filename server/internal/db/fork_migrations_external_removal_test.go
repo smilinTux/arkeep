@@ -10,7 +10,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// TestSQLiteMigration_SnapshotDisappearanceAlert checks that 000057 adds the
+// TestSQLiteMigration_SnapshotDisappearanceAlert checks that sk 000003 adds the
 // external removal columns to existing destinations with their defaults (no
 // listing yet, no alert, alert on) and that its down migration drops them.
 func TestSQLiteMigration_SnapshotDisappearanceAlert(t *testing.T) {
@@ -30,43 +30,43 @@ func TestSQLiteMigration_SnapshotDisappearanceAlert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.DB: %v", err)
 	}
-	// Steps rather than version numbers for the version before 000057, which
+	// Steps rather than version numbers for the version before sk 000003, which
 	// depends on what was merged before it.
-	m := newSQLiteMigrator(t, sqlDB)
+	m := newForkSQLiteMigrator(t, sqlDB)
 	// New already applied every migration: this only matters once later
 	// ones exist.
-	if err := m.Migrate(57); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		t.Fatalf("Migrate(57): %v", err)
+	if err := m.Migrate(3); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		t.Fatalf("Migrate(3): %v", err)
 	}
 	if err := m.Steps(-1); err != nil {
-		t.Fatalf("down 000057: %v", err)
+		t.Fatalf("down sk 000003: %v", err)
 	}
 	columns := []string{"snapshots_listed_at", "external_removal_at", "external_prune_expected"}
 	for _, c := range columns {
 		if gdb.Migrator().HasColumn(&Destination{}, c) {
-			t.Fatalf("destinations.%s exists before 000057", c)
+			t.Fatalf("destinations.%s exists before sk 000003", c)
 		}
 	}
 
 	if err := gdb.Exec(`INSERT INTO destinations (id, name, type, config, enabled, created_at, updated_at)
-		VALUES ('00000000-0000-0000-0000-000000000057', 'nas', 'local', '{}', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`).Error; err != nil {
+		VALUES ('00000000-0000-0000-0000-000000sk 000003', 'nas', 'local', '{}', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`).Error; err != nil {
 		t.Fatalf("insert destination: %v", err)
 	}
 
 	if err := m.Steps(1); err != nil {
-		t.Fatalf("up 000057: %v", err)
+		t.Fatalf("up sk 000003: %v", err)
 	}
 	var got Destination
-	if err := gdb.First(&got, "id = ?", "00000000-0000-0000-0000-000000000057").Error; err != nil {
+	if err := gdb.First(&got, "id = ?", "00000000-0000-0000-0000-000000sk 000003").Error; err != nil {
 		t.Fatalf("load destination: %v", err)
 	}
 	if got.SnapshotsListedAt != nil || got.ExternalRemovalAt != nil || got.ExternalPruneExpected {
-		t.Errorf("after 000057: listed=%v alert=%v expected=%v; want nil, nil, false",
+		t.Errorf("after sk 000003: listed=%v alert=%v expected=%v; want nil, nil, false",
 			got.SnapshotsListedAt, got.ExternalRemovalAt, got.ExternalPruneExpected)
 	}
 
 	if err := m.Steps(-1); err != nil {
-		t.Fatalf("down 000057: %v", err)
+		t.Fatalf("down sk 000003: %v", err)
 	}
 	for _, c := range columns {
 		if gdb.Migrator().HasColumn(&Destination{}, c) {
@@ -74,6 +74,6 @@ func TestSQLiteMigration_SnapshotDisappearanceAlert(t *testing.T) {
 		}
 	}
 	if err := m.Steps(1); err != nil {
-		t.Fatalf("up 000057 again: %v", err)
+		t.Fatalf("up sk 000003 again: %v", err)
 	}
 }

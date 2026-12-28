@@ -1,4 +1,4 @@
--- Migration: 000060_destination_size_samples
+-- Migration: 000005_destination_size_samples
 -- The history of each destination's repository size, so the GUI can chart how
 -- a repository grows and project where it is heading. A sample is the restic
 -- raw-data size the agent reports after a backup, an import or a snapshot

@@ -58,6 +58,7 @@ import DestinationIntegrityTab from '@/components/destinations/tabs/DestinationI
 import DestinationSettingsTab from '@/components/destinations/tabs/DestinationSettingsTab.vue'
 import RecentJobsCard from '@/components/shared/RecentJobsCard.vue'
 import DestinationSpaceSection from '@/components/space/DestinationSpaceSection.vue'
+import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
 import DestinationDeleteDialog from '@/components/destinations/DestinationDeleteDialog.vue'
 
 defineOptions({ inheritAttrs: false })
@@ -349,7 +350,7 @@ const tabs = computed<PageTab[]>(() => {
         {
             value: 'settings', label: t('destinationTabs.tabs.settings'), icon: Settings2,
             status: d?.maintenance ? 'warning' : null,
-            statusLabel: t('destinationDetail.inMaintenance'),
+            statusLabel: d?.maintenance?.effective === false ? t('repair.badge.entering') : t('repair.badge.inMaintenance'),
         },
         { value: 'activity', label: t('destinationTabs.tabs.activity'), icon: ListChecks },
     ]
@@ -382,8 +383,7 @@ useLiveRefresh((c) => c.type === 'jobs' || (c.type === 'destinations' && (c.id =
             <template v-if="destination" #status>
                 <StatusBadge v-if="!destination.enabled" status="idle" :label="t('common.disabled')" />
                 <Badge v-if="destination.append_only" variant="outline">{{ t('destinations.appendOnly') }}</Badge>
-                <StatusBadge v-if="destination.maintenance" status="warning"
-                    :label="t('destinationDetail.inMaintenance')" />
+                <MaintenanceBadge v-if="destination.maintenance" :maintenance="destination.maintenance" />
                 <Badge v-if="destination.locks.length" variant="outline">{{ lockLabel(destination.locks) }}</Badge>
                 <StatusBadge v-if="destination.retention_needs_review" status="warning"
                     :label="t('destinations.retentionNeedsReview')" />

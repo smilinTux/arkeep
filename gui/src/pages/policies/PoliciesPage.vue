@@ -29,9 +29,15 @@ import {
     Copy,
     Trash2,
     Play,
+    Power,
+    PowerOff,
     ShieldCheck,
 } from '@lucide/vue'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import BulkActionBar from '@/components/shared/BulkActionBar.vue'
+import BulkSummary from '@/components/shared/BulkSummary.vue'
+import { useSelection } from '@/composables/useSelection'
+import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -255,6 +261,47 @@ async function confirmDelete() {
 }
 
 // ---------------------------------------------------------------------------
+// Bulk actions (admins): run, enable, disable or delete the checked policies
+// ---------------------------------------------------------------------------
+
+const selection = useSelection(policies)
+const { count: selectedCount, keep, clear: clearSelection, selected } = selection
+const bulkBusy = ref(false)
+const bulkSummary = ref<BulkSummaryData | null>(null)
+const bulkDeleteOpen = ref(false)
+
+// bulk runs one action on every checked policy, then shows what it did and
+// leaves checked the policies it failed on.
+async function bulk(action: string, run: (policy: Policy) => Promise<unknown>) {
+    bulkBusy.value = true
+    bulkSummary.value = null
+    try {
+        const result = await runBulk(selected.value, run, t('bulk.failedFallback'))
+        bulkSummary.value = summarize(action, result, (p) => p.name)
+        keep(result.failed.map((f) => f.item))
+        await fetchPolicies({ quiet: true })
+        // A page emptied by deletions shows the previous one.
+        if (policies.value.length === 0 && page.value > 1) await goToPage(page.value - 1)
+    } finally {
+        bulkBusy.value = false
+    }
+}
+
+function bulkRun() {
+    return bulk(t('policies.runNow'), (p) => api(`/api/v1/policies/${p.id}/trigger`, { method: 'POST' }))
+}
+
+function bulkSetEnabled(enabled: boolean) {
+    return bulk(enabled ? t('bulk.enable') : t('bulk.disable'), (p) =>
+        api(`/api/v1/policies/${p.id}`, { method: 'PATCH', body: { enabled } }))
+}
+
+async function confirmBulkDelete() {
+    bulkDeleteOpen.value = false
+    await bulk(t('common.delete'), (p) => api(`/api/v1/policies/${p.id}`, { method: 'DELETE' }))
+}
+
+// ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -281,9 +328,31 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
             <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
 
+        <!-- Bulk actions on the checked policies -->
+        <BulkSummary v-if="bulkSummary" :summary="bulkSummary" @dismiss="bulkSummary = null" />
+        <BulkActionBar :count="selectedCount" :busy="bulkBusy" @clear="clearSelection">
+            <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-run" @click="bulkRun">
+                <Play class="w-4 h-4" />
+                {{ t('policies.runNow') }}
+            </Button>
+            <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-enable" @click="bulkSetEnabled(true)">
+                <Power class="w-4 h-4" />
+                {{ t('bulk.enable') }}
+            </Button>
+            <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-disable" @click="bulkSetEnabled(false)">
+                <PowerOff class="w-4 h-4" />
+                {{ t('bulk.disable') }}
+            </Button>
+            <Button size="sm" variant="destructive" :disabled="bulkBusy" data-testid="bulk-delete" @click="bulkDeleteOpen = true">
+                <Trash2 class="w-4 h-4" />
+                {{ t('common.delete') }}
+            </Button>
+        </BulkActionBar>
+
         <ResponsiveList :items="policies" :columns="columns" :loading="loading" :sort="listSort"
             :label="t('policies.title')" :to="(policy) => `/policies/${policy.id}`"
-            :row-label="(policy) => t('policies.viewPolicy', { name: policy.name })">
+            :row-label="(policy) => t('policies.viewPolicy', { name: policy.name })"
+            :selection="authStore.isAdmin ? selection : undefined" :select-name="(policy) => policy.name">
             <template #name="{ item: policy }">{{ policy.name }}</template>
             <template #agent="{ item: policy }">{{ policy.agent_name }}</template>
             <template #schedule="{ item: policy }">
@@ -402,6 +471,22 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
 
     <!-- Edit / create sheet -->
     <PolicySheet :policy="editingPolicy" :clone-from="cloningPolicy" :open="sheetOpen" @update:open="sheetOpen = $event" @saved="onSaved" />
+
+    <!-- Bulk delete confirmation -->
+    <AlertDialog :open="bulkDeleteOpen" @update:open="bulkDeleteOpen = $event">
+        <AlertDialogContent>
+            <AlertDialogHeader>
+                <AlertDialogTitle>{{ t('policies.bulkDeleteTitle', selectedCount, { named: { n: selectedCount } }) }}</AlertDialogTitle>
+                <AlertDialogDescription>{{ t('policies.bulkDeleteBody') }}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+                <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" data-testid="confirm-bulk-delete" @click="confirmBulkDelete">
+                    {{ t('common.delete') }}
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
 
     <!-- Delete confirmation dialog -->
     <AlertDialog :open="deleteDialogOpen" @update:open="deleteDialogOpen = $event">

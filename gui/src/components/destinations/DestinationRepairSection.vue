@@ -37,6 +37,7 @@ import type { ApiResponse, Destination, Job, RepairAction, RepairParams, RepairR
 import { jobBadge } from '@/lib/jobUtils'
 import { formatDateTime } from '@/lib/format'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
+import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
 import {
     actionInfo,
     buildRequest,
@@ -235,8 +236,7 @@ function selectAction(value: unknown) {
     <div class="rounded-xl border bg-card px-5 py-4 shadow-xs flex flex-col gap-4" data-testid="repair-section">
         <div class="flex items-center justify-between gap-3">
             <h2 class="text-base font-semibold">{{ t('repair.title') }}</h2>
-            <StatusBadge v-if="maintenance" status="warning"
-                :label="maintenance.effective ? t('repair.badge.inMaintenance') : t('repair.badge.entering')" />
+            <MaintenanceBadge v-if="maintenance" :maintenance="maintenance" />
         </div>
 
         <!-- Maintenance mode -->

@@ -1,0 +1,391 @@
+package db
+
+import (
+	"bytes"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/golang-migrate/migrate/v4"
+	"go.uber.org/zap"
+	gormlogger "gorm.io/gorm/logger"
+)
+
+// forkDestinationColumns and forkAgentColumns are the columns of the fork
+// migrations: a test that creates a row at an older fork version omits them.
+var (
+	forkDestinationColumns = append([]string{
+		"check_rolling_parts", "check_rolling_next", "last_full_coverage_at",
+		"snapshots_listed_at", "external_removal_at", "external_prune_expected",
+		"probe_results",
+	}, retentionOptionsColumns...)
+	forkAgentColumns = []string{"retention_options_available", "server_backup_available"}
+)
+
+func newForkSQLiteMigrator(t *testing.T, sqlDB *sql.DB) *migrate.Migrate {
+	t.Helper()
+	m, err := newForkMigrator(sqlDB, "sqlite")
+	if err != nil {
+		t.Fatalf("newForkMigrator: %v", err)
+	}
+	return m
+}
+
+func openSQLite(t *testing.T, path string) (*sql.DB, error) {
+	t.Helper()
+	gdb, err := New(Config{Driver: "sqlite", DSN: "file:" + path, Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
+	if err != nil {
+		return nil, err
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return sqlDB, nil
+}
+
+// linearForkDatabase writes a database as sk/release-6 left it: one sequence
+// at 61, no table for the fork's, and no *_stale_watched_from columns.
+func linearForkDatabase(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "linear.db")
+	sqlDB, err := openSQLite(t, path)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, s := range []string{
+		"ALTER TABLE policies DROP COLUMN stale_watched_from",
+		"ALTER TABLE destinations DROP COLUMN retention_stale_watched_from",
+		"ALTER TABLE destinations DROP COLUMN check_stale_watched_from",
+		"DROP TABLE schema_migrations_sk",
+		"UPDATE schema_migrations SET version = 61",
+		`INSERT INTO destinations (id, name, type, config, enabled, retention_within, created_at, updated_at)
+			VALUES ('00000000-0000-0000-0000-000000000061', 'nas', 'local', '{}', true, '30d', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := sqlDB.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	if err := sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func checkBridged(t *testing.T, sqlDB *sql.DB) {
+	t.Helper()
+	for table, want := range map[string]int{"schema_migrations": linearUpstreamVersion, forkMigrationsTable: linearForkMigrations} {
+		var version, rows int
+		var dirty bool
+		if err := sqlDB.QueryRow("SELECT version, dirty, (SELECT count(*) FROM "+table+") FROM "+table).Scan(&version, &dirty, &rows); err != nil {
+			t.Fatalf("%s: %v", table, err)
+		}
+		if version < want || dirty || rows != 1 {
+			t.Errorf("%s = (%d, dirty %t, %d rows), want at least %d, clean, 1 row", table, version, dirty, rows, want)
+		}
+	}
+	for _, c := range [][2]string{{"policies", "stale_watched_from"}, {"destinations", "retention_stale_watched_from"}, {"destinations", "check_stale_watched_from"}} {
+		if ok, err := hasColumn(sqlDB, "sqlite", c[0], c[1]); err != nil || !ok {
+			t.Errorf("%s.%s after the conversion: %t, %v", c[0], c[1], ok, err)
+		}
+	}
+}
+
+// TestBridgeLinearForkDatabase checks that a database of sk/release-6 is
+// converted to upstream's sequence plus ours, keeps its rows, and opens again.
+func TestBridgeLinearForkDatabase(t *testing.T) {
+	path := linearForkDatabase(t)
+	for range 2 {
+		sqlDB, err := openSQLite(t, path)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		checkBridged(t, sqlDB)
+		var within string
+		if err := sqlDB.QueryRow("SELECT retention_within FROM destinations WHERE name = 'nas'").Scan(&within); err != nil || within != "30d" {
+			t.Errorf("destination after the conversion: retention_within %q, %v", within, err)
+		}
+		if err := sqlDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestBridgeRefusesOtherVersions checks that a fork database that is not at
+// the last linear version, is dirty or lacks a column is refused untouched.
+func TestBridgeRefusesOtherVersions(t *testing.T) {
+	for name, change := range map[string]string{
+		"older":          "UPDATE schema_migrations SET version = 59",
+		"dirty":          "UPDATE schema_migrations SET dirty = 1",
+		"missing column": "ALTER TABLE users DROP COLUMN two_factor_disabled_at",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := linearForkDatabase(t)
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = raw.Close() }()
+			if _, err := raw.Exec(change); err != nil {
+				t.Fatal(err)
+			}
+			var before, after int
+			if err := raw.QueryRow("SELECT version FROM schema_migrations").Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := openSQLite(t, path); err == nil {
+				t.Fatal("the database was accepted")
+			}
+			if err := raw.QueryRow("SELECT version FROM schema_migrations").Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if split, err := hasColumn(raw, "sqlite", forkMigrationsTable, "version"); err != nil || split || after != before {
+				t.Errorf("a refused database changed: version %d to %d, fork table %t, %v", before, after, split, err)
+			}
+		})
+	}
+}
+
+// TestBridgeRealDatabase converts a copy of a real sk/release-6 database, when
+// ARKEEP_TEST_LINEAR_DB names one.
+func TestBridgeRealDatabase(t *testing.T) {
+	src := os.Getenv("ARKEEP_TEST_LINEAR_DB")
+	if src == "" {
+		t.Skip("ARKEEP_TEST_LINEAR_DB is not set")
+	}
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "real.db")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	counts := func(sqlDB *sql.DB) (out [4]int) {
+		for i, table := range []string{"agents", "policies", "destinations", "jobs"} {
+			if err := sqlDB.QueryRow("SELECT count(*) FROM " + table).Scan(&out[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := counts(raw)
+	_ = raw.Close()
+	sqlDB, err := openSQLite(t, path)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	checkBridged(t, sqlDB)
+	if after := counts(sqlDB); after != before {
+		t.Errorf("rows changed: %v to %v", before, after)
+	}
+	var integrity string
+	if err := sqlDB.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || !strings.EqualFold(integrity, "ok") {
+		t.Errorf("integrity_check: %q, %v", integrity, err)
+	}
+
+	// The schema is that of a new database, whatever the order of the columns.
+	fresh, err := openSQLite(t, filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns := func(sqlDB *sql.DB) string {
+		var s string
+		if err := sqlDB.QueryRow(`SELECT group_concat(c, char(10)) FROM (
+			SELECT m.name || '.' || p.name || ' ' || p.type || ' ' || p."notnull" || ' ' || coalesce(p.dflt_value, '') AS c
+			FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table' ORDER BY 1)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got, want := columns(sqlDB), columns(fresh); got != want {
+		have := strings.Split(got, "\n")
+		for _, l := range strings.Split(want, "\n") {
+			if !strings.Contains(got, l) {
+				t.Errorf("missing or different: %s", l)
+			}
+		}
+		for _, l := range have {
+			if !strings.Contains(want, l) {
+				t.Errorf("not in a new database: %s", l)
+			}
+		}
+	}
+}
+
+// TestSQLiteMigration_RollingCheck checks that sk 000002 leaves existing
+// destinations in their check mode with an unstarted 30-part cycle, and that
+// its down migration moves a rolling destination back to a mode older
+// versions know before removing the columns.
+func TestSQLiteMigration_RollingCheck(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/rolling.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newForkSQLiteMigrator(t, sqlDB)
+	// sk 000001 is the migration right before sk 000002.
+	if err := m.Migrate(1); err != nil {
+		t.Fatalf("down sk 000002: %v", err)
+	}
+	for _, c := range []string{"check_rolling_parts", "check_rolling_next", "last_full_coverage_at"} {
+		if gdb.Migrator().HasColumn(&Destination{}, c) {
+			t.Errorf("down migration kept destinations.%s", c)
+		}
+	}
+
+	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true, CheckMode: "full"}
+	if err := gdb.Omit(forkDestinationColumns...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.CheckMode != "full" || got.CheckRollingParts != 30 || got.CheckRollingNext != 1 || got.LastFullCoverageAt != nil {
+		t.Errorf("existing destination after Up: mode %q, parts %d, next %d, coverage %v; want full, 30, 1, nil",
+			got.CheckMode, got.CheckRollingParts, got.CheckRollingNext, got.LastFullCoverageAt)
+	}
+
+	if err := gdb.Model(&Destination{}).Where("id = ?", dest.ID).Update("check_mode", "rolling").Error; err != nil {
+		t.Fatalf("switch to rolling: %v", err)
+	}
+	if err := m.Migrate(1); err != nil {
+		t.Fatalf("down sk 000002 again: %v", err)
+	}
+	var mode string
+	if err := sqlDB.QueryRow("SELECT check_mode FROM destinations WHERE id = ?", dest.ID.String()).Scan(&mode); err != nil {
+		t.Fatalf("read check_mode: %v", err)
+	}
+	if mode != "subset" {
+		t.Errorf("check_mode after down = %q, want subset", mode)
+	}
+}
+
+// TestSQLiteMigration_DestinationProbeResults checks that sk 000004 adds
+// destinations.probe_results, empty for existing destinations, and that its
+// down migration drops it again.
+func TestSQLiteMigration_DestinationProbeResults(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/probe.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newForkSQLiteMigrator(t, sqlDB)
+	// sk 000003 is the migration right before sk 000004.
+	if err := m.Migrate(3); err != nil {
+		t.Fatalf("down sk 000004: %v", err)
+	}
+	if gdb.Migrator().HasColumn(&Destination{}, "probe_results") {
+		t.Fatal("down migration kept destinations.probe_results")
+	}
+	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
+	if err := gdb.Omit(forkDestinationColumns...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.ProbeResults != "" {
+		t.Errorf("existing destination ProbeResults = %q, want empty", got.ProbeResults)
+	}
+}
+
+// TestSQLiteMigration_DestinationSizeSamples checks that sk 000005 starts the
+// size history of each live destination with a measured size from that size,
+// and leaves unmeasured and deleted destinations without one.
+func TestSQLiteMigration_DestinationSizeSamples(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/samples.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newForkSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(4); err != nil {
+		t.Fatalf("down sk 000005: %v", err)
+	}
+	if gdb.Migrator().HasTable(&DestinationSizeSample{}) {
+		t.Fatal("down migration kept destination_size_samples")
+	}
+
+	measuredAt := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
+	dests := map[string]*Destination{}
+	for _, name := range []string{"sized", "unsized", "deleted"} {
+		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
+		if name != "unsized" {
+			d.RepoSizeBytes = 4096
+			d.RepoSizeUpdatedAt = &measuredAt
+		}
+		if err := gdb.Omit(forkDestinationColumns...).Create(d).Error; err != nil {
+			t.Fatalf("create destination: %v", err)
+		}
+		dests[name] = d
+	}
+	if err := gdb.Delete(dests["deleted"]).Error; err != nil {
+		t.Fatalf("delete destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var samples []DestinationSizeSample
+	if err := gdb.Find(&samples).Error; err != nil {
+		t.Fatalf("load samples: %v", err)
+	}
+	if len(samples) != 1 {
+		t.Fatalf("got %d samples, want 1: %+v", len(samples), samples)
+	}
+	s := samples[0]
+	if s.DestinationID != dests["sized"].ID || s.SizeBytes != 4096 || !s.SampledAt.Equal(measuredAt) {
+		t.Errorf("sample = %+v, want the sized destination at 4096 bytes on %v", s, measuredAt)
+	}
+}

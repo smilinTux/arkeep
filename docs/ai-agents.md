@@ -31,7 +31,7 @@ data about your server, so they are served without authentication.
 ## What a token allows
 
 An API token has one of three scopes (see
-[ADR 0032](adr/0032-scoped-api-tokens-read-operate-and-write.md)):
+[ADR 0030](adr/0030-scoped-api-tokens-read-operate-and-write.md)):
 
 - `read`: agents, destinations, policies, jobs, job logs, snapshots, the
   dashboard and fleet health. This covers monitoring and reporting: "which

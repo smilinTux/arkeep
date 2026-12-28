@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
 )
@@ -193,4 +194,56 @@ func TestDestinationHandler_MaintenanceAlerts(t *testing.T) {
 			t.Errorf("stale since = %+v, want only the check's", got)
 		}
 	})
+}
+
+// TestStaleWatchedFrom: turning a staleness alert on, enabling its subject or
+// changing the schedule restarts the count; any other edit, or one that saves
+// the same values, does not.
+func TestStaleWatchedFrom(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+
+	policy := createDBPolicy(t, e.deps, "nightly", createDBAgent(t, e.deps, "agent").ID)
+	patchPolicy := func(body map[string]any) *time.Time {
+		t.Helper()
+		assertStatus(t, e.patch(t, "/api/v1/policies/"+policy.ID.String(), e.adminToken(t), body), http.StatusOK)
+		p, err := e.deps.policies.GetByID(ctx, policy.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		return p.StaleWatchedFrom
+	}
+	last := patchPolicy(map[string]any{"name": "renamed", "schedule": policy.Schedule, "enabled": policy.Enabled})
+	if last != nil {
+		t.Errorf("after an unrelated edit: watched from %v, want nil", last)
+	}
+	for _, body := range []map[string]any{
+		{"stale_after_hours": db.StaleAuto}, {"schedule": "15 3 * * *"}, {"enabled": !policy.Enabled},
+	} {
+		got := patchPolicy(body)
+		if got == nil || (last != nil && !got.After(*last)) {
+			t.Errorf("after %v: watched from %v, want later than %v", body, got, last)
+		}
+		last = got
+	}
+
+	dest := createDBDestination(t, e.deps, "nas", "s3")
+	patchDest := func(body map[string]any) *db.Destination {
+		t.Helper()
+		assertStatus(t, e.patch(t, "/api/v1/destinations/"+dest.ID.String(), e.adminToken(t), body), http.StatusOK)
+		d, err := e.deps.dests.GetByID(ctx, dest.ID)
+		if err != nil {
+			t.Fatalf("GetByID: %v", err)
+		}
+		return d
+	}
+	if d := patchDest(map[string]any{"name": "renamed"}); d.CheckStaleWatchedFrom != nil || d.RetentionStaleWatchedFrom != nil {
+		t.Errorf("after a rename: check %v, retention %v; want nil", d.CheckStaleWatchedFrom, d.RetentionStaleWatchedFrom)
+	}
+	if d := patchDest(map[string]any{"check_enabled": !dest.CheckEnabled}); d.CheckStaleWatchedFrom == nil || d.RetentionStaleWatchedFrom != nil {
+		t.Errorf("after toggling the check: check %v, retention %v; want only check", d.CheckStaleWatchedFrom, d.RetentionStaleWatchedFrom)
+	}
+	if d := patchDest(map[string]any{"retention_enabled": true, "retention_daily": 7, "retention_schedule": "0 4 * * *"}); d.RetentionStaleWatchedFrom == nil {
+		t.Error("after turning retention on: retention count not restarted")
+	}
 }

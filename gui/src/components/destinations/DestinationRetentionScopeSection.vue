@@ -104,8 +104,8 @@ const blocked = computed<string | null>(() => {
     return null
 })
 
-// previewed: the form still holds the settings the last preview ran with.
-const previewed = computed(() => !!preview.value && previewedKey.value === previewKey(form.value))
+// previewed: the form and the keep rules are still those of the last preview.
+const previewed = computed(() => !!preview.value && previewedKey.value === previewKey(form.value, props.destination))
 
 // unchanged: the repository scope is already on with these settings.
 const unchanged = computed(() => repositoryScope.value && sameAsStored(form.value, props.destination))
@@ -125,6 +125,7 @@ function list(values: string[]): string {
 }
 
 const runPreview = scopeForm.handleSubmit(async (values) => {
+    const key = previewKey(values as RetentionScopeForm, props.destination)
     previewing.value = true
     error.value = null
     try {
@@ -133,7 +134,7 @@ const runPreview = scopeForm.handleSubmit(async (values) => {
             { method: 'POST', body: buildPreviewRequest(values as RetentionScopeForm) },
         )
         preview.value = res.data
-        previewedKey.value = previewKey(values as RetentionScopeForm)
+        previewedKey.value = key
     } catch (e: unknown) {
         preview.value = null
         previewedKey.value = null

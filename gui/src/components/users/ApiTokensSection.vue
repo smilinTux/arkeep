@@ -68,7 +68,7 @@ const expiryOptions = computed(() => [
     { value: 'never', label: t('apiTokens.noExpiry') },
 ])
 
-// Scope choices (ADR 0032): admins can create every scope, other roles only
+// Scope choices (ADR 0030): admins can create every scope, other roles only
 // read. The server enforces the same rule.
 const scopeOptions = computed<{ value: ApiTokenScope; label: string }[]>(() => [
     { value: 'read', label: t('apiTokens.scope.read') },

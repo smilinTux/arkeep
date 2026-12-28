@@ -10,7 +10,7 @@ import (
 )
 
 // Role is what a job does to a destination's repository, which decides the
-// credentials it receives (ADR 0030).
+// credentials it receives (ADR 0031).
 type Role int
 
 const (
@@ -58,7 +58,7 @@ func HasMaintenanceCredentials(dest *db.Destination) bool {
 //     example), which then replaces the configured URL.
 //
 // Without maintenance credentials both roles get the same destination, so the
-// jobs behave exactly as they did before ADR 0030.
+// jobs behave exactly as they did before ADR 0031.
 func ForRole(dest *db.Destination, role Role) *db.Destination {
 	out := *dest
 	out.MaintenanceCredentials = ""

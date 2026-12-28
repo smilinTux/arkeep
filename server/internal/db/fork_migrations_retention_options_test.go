@@ -8,7 +8,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// retentionOptionsColumns are the destination columns 000055 adds: a test
+// retentionOptionsColumns are the destination columns sk 000001 adds: a test
 // that creates a destination at an older schema omits them.
 var retentionOptionsColumns = []string{
 	"retention_within", "retention_within_hourly", "retention_within_daily", "retention_within_weekly",
@@ -16,7 +16,7 @@ var retentionOptionsColumns = []string{
 	"prune_schedule", "prune_max_unused", "last_prune_at", "last_prune_status", "last_prune_job_id",
 }
 
-// TestSQLiteMigration_DestinationRetentionOptions checks that 000055 gives
+// TestSQLiteMigration_DestinationRetentionOptions checks that sk 000001 gives
 // existing destinations no extra keep rule and no prune schedule, so their
 // sweeps forget and prune exactly as before, and existing agents no
 // retention options capability until they register again; and that its
@@ -38,10 +38,10 @@ func TestSQLiteMigration_DestinationRetentionOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.DB: %v", err)
 	}
-	m := newSQLiteMigrator(t, sqlDB)
-	// 000054 is the migration right before 000055.
-	if err := m.Migrate(54); err != nil {
-		t.Fatalf("down 000055: %v", err)
+	m := newForkSQLiteMigrator(t, sqlDB)
+	// upstream is the migration right before sk 000001.
+	if err := m.Steps(-6); err != nil {
+		t.Fatalf("down sk 000001: %v", err)
 	}
 	for _, c := range retentionOptionsColumns {
 		if gdb.Migrator().HasColumn(&Destination{}, c) {
@@ -53,12 +53,12 @@ func TestSQLiteMigration_DestinationRetentionOptions(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit(agentColumnsAfter48...).Create(agent).Error; err != nil {
+	if err := gdb.Omit(forkAgentColumns...).Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true,
 		RetentionEnabled: true, RetentionDaily: 7, RetentionSchedule: "0 2 * * *", RetentionAgentID: &agent.ID}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(forkDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 

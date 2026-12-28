@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/server/internal/destutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 	"github.com/arkeep-io/arkeep/shared/retention"
@@ -232,4 +233,67 @@ func TestSetRetentionScope(t *testing.T) {
 			t.Errorf("retention agent changed to one without the capability")
 		}
 	})
+}
+
+// TestPreviewRetentionScope_MaintenanceCredentials: the preview looks at the
+// repository the sweep would prune, with the credentials it would use (ADR
+// 0031).
+func TestPreviewRetentionScope_MaintenanceCredentials(t *testing.T) {
+	e := newTestEnv(t)
+	f := newScopeFixture(t, e, true, true)
+	f.stream.preview = &proto.ForgetPreviewReport{}
+	f.dest.Type = "rest"
+	f.dest.Config = `{"url":"https://rest.example.com:8000/repo"}`
+	f.dest.Credentials = db.EncryptedString(`{"user":"backup","password":"backup-pass"}`)
+	f.dest.MaintenanceCredentials = db.EncryptedString(`{"user":"maint","password":"maint-pass","url":"https://rest.example.com:8001/repo"}`)
+	if err := e.deps.dests.Update(context.Background(), f.dest); err != nil {
+		t.Fatalf("update destination: %v", err)
+	}
+
+	assertStatus(t, e.post(t, f.url("/preview"), e.adminToken(t), map[string]any{"group_by": "host,paths"}), http.StatusOK)
+	var payload forgetPreviewPayload
+	if err := json.Unmarshal(f.stream.assignments()[0].Payload, &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	sweep := destutil.ForRole(f.dest, destutil.RoleMaintenance)
+	if payload.RepoURL != destutil.BuildRepoURL(sweep) || !reflect.DeepEqual(payload.Env, destutil.BuildEnv(sweep)) {
+		t.Errorf("preview runs on %s, want the maintenance repository and credentials", payload.RepoURL)
+	}
+}
+
+// TestRetentionScope_ResetWhenRepositoryChanges: the repository scope was
+// confirmed for one repository. Pointing the destination, or its maintenance
+// credentials, at another one goes back to the policies scope, or the next
+// sweep would forget snapshots nobody previewed.
+func TestRetentionScope_ResetWhenRepositoryChanges(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"moved", map[string]any{"config": `{"url":"https://rest.example.com:8000/other"}`}, retention.ScopePolicies},
+		{"other maintenance repository", map[string]any{
+			"maintenance_credentials": `{"user":"maint","password":"p","url":"https://rest.example.com:8001/other"}`,
+		}, retention.ScopePolicies},
+		{"same repository", map[string]any{"name": "renamed", "config": `{"url":"https://rest.example.com:8000/repo"}`}, retention.ScopeRepository},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			f := newScopeFixture(t, e, true, false)
+			f.dest.Type = "rest"
+			f.dest.Config = `{"url":"https://rest.example.com:8000/repo"}`
+			f.dest.RetentionScope = retention.ScopeRepository
+			if err := e.deps.dests.Update(context.Background(), f.dest); err != nil {
+				t.Fatalf("update destination: %v", err)
+			}
+			assertStatus(t, e.patch(t, "/api/v1/destinations/"+f.dest.ID.String(), e.adminToken(t), tt.body), http.StatusOK)
+			got, err := e.deps.dests.GetByID(context.Background(), f.dest.ID)
+			if err != nil {
+				t.Fatalf("GetByID: %v", err)
+			}
+			if got.RetentionScope != tt.want {
+				t.Errorf("scope = %q, want %q", got.RetentionScope, tt.want)
+			}
+		})
+	}
 }

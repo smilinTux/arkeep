@@ -14,7 +14,7 @@ import (
 
 // TestPreviewRetentionScope_MaintenanceCredentialsAndKeepOptions checks that
 // the preview runs like the sweep it previews: with the maintenance
-// credentials (ADR 0030) and with the keep-within and keep-tag rules, which
+// credentials (ADR 0031) and with the keep-within and keep-tag rules, which
 // also count as keep rules on their own.
 func TestPreviewRetentionScope_MaintenanceCredentialsAndKeepOptions(t *testing.T) {
 	newFixture := func(t *testing.T, e *testEnv, optionsCapable bool) scopeFixture {
@@ -74,10 +74,10 @@ func TestPreviewRetentionScope_MaintenanceCredentialsAndKeepOptions(t *testing.T
 	})
 }
 
-// TestAPITokens_MaintenanceCredentialsTakeASession checks that setting or
-// removing a destination's maintenance credentials (ADR 0030) needs a
-// session, like its credentials (ADR 0032).
-func TestAPITokens_MaintenanceCredentialsTakeASession(t *testing.T) {
+// TestAPITokens_MaintenanceCredentialsKeepOnTokenUpdate checks that setting or
+// removing a destination's maintenance credentials (ADR 0031) needs a
+// session, like its credentials (ADR 0030).
+func TestAPITokens_MaintenanceCredentialsKeepOnTokenUpdate(t *testing.T) {
 	e := newTestEnv(t)
 	adminID := createDBUser(t, e.deps, "admin@test.local", "admin")
 	write := createAPIToken(t, e, adminID, "admin", map[string]any{"name": "ansible", "scope": "write"})
@@ -122,7 +122,7 @@ func TestAPITokens_MaintenanceCredentialsTakeASession(t *testing.T) {
 }
 
 // TestDestinationProbe_RoleCredentialsAndS3Options checks that a probe tests
-// the credentials of the role it names (ADR 0030) and carries the S3
+// the credentials of the role it names (ADR 0031) and carries the S3
 // provider options a job gets.
 func TestDestinationProbe_RoleCredentialsAndS3Options(t *testing.T) {
 	e := newTestEnv(t)
@@ -165,7 +165,7 @@ func TestDestinationProbe_RoleCredentialsAndS3Options(t *testing.T) {
 }
 
 // TestDestinationProbe_StaleFollowsTheRoleCredentials: with maintenance
-// credentials (ADR 0030) each role's probe fingerprints the credentials that
+// credentials (ADR 0031) each role's probe fingerprints the credentials that
 // role uses, so a change of the maintenance key marks only the maintenance
 // probe stale, and a change of the backup key only the backup probe.
 func TestDestinationProbe_StaleFollowsTheRoleCredentials(t *testing.T) {

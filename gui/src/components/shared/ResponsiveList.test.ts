@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { mountPage, settle } from '@/test/mount'
 import type { ListSort } from '@/composables/useListSort'
+import { useSelection } from '@/composables/useSelection'
 import type { ListColumn } from './listColumns'
 import ResponsiveList from './ResponsiveList.vue'
 
@@ -165,6 +166,33 @@ describe('ResponsiveList', () => {
       const empty = await render({ items: [] }, { empty: () => h('p', 'No jobs yet') })
       expect(empty.wrapper.text()).toContain('No jobs yet')
       expect(empty.wrapper.find('[data-testid="list-card"]').exists()).toBe(false)
+    })
+  })
+
+  describe('selection', () => {
+    it.each([['a table', () => {}], ['cards', onPhone]])('checks rows in %s without opening them', async (_, layout) => {
+      layout()
+      const selection = useSelection(ref(rows), (r) => r.status === 'Running')
+      const { wrapper, router } = await render({ selection, selectName: (r: Row) => r.name, to: (r: Row) => `/jobs/${r.id}` })
+      const path = router.currentRoute.value.path
+
+      // Only a row an action applies to has a checkbox.
+      const boxes = wrapper.findAll('[data-testid="select-row"]')
+      expect(boxes.map((b) => b.attributes('aria-label'))).toEqual(['Select Photo library'])
+      await boxes[0]!.trigger('click')
+      await settle()
+      expect(selection.selected.value.map((r) => r.id)).toEqual(['2'])
+      expect(router.currentRoute.value.path).toBe(path)
+
+      await wrapper.get('[data-testid="select-all"]').trigger('click')
+      await settle()
+      expect(selection.count.value).toBe(0)
+    })
+
+    it('draws no checkbox without a selection', async () => {
+      const { wrapper } = await render()
+      expect(wrapper.find('[data-testid="select-row"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="select-all"]').exists()).toBe(false)
     })
   })
 })

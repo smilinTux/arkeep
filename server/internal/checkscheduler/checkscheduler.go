@@ -469,7 +469,7 @@ func (s *CheckScheduler) start(ctx context.Context, job *db.Job, dest *db.Destin
 }
 
 func (s *CheckScheduler) dispatch(job *db.Job, dest *db.Destination, password string) error {
-	// A check runs on the maintenance agent with its credentials (ADR 0030):
+	// A check runs on the maintenance agent with its credentials (ADR 0031):
 	// restic replaces and removes its lock file while it runs, which
 	// backup credentials without delete rights cannot do, and a long check
 	// would then fail once the lock goes stale.

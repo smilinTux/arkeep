@@ -300,6 +300,21 @@ const en = {
     zoneSuffix: ' ({zone})',
     invalid: 'Not a valid cron expression',
   },
+  bulk: {
+    more: 'More',
+    actions: 'Bulk actions',
+    selected: '{n} selected',
+    clear: 'Clear selection',
+    selectAll: 'Select every row of this page',
+    selectRow: 'Select {name}',
+    enable: 'Enable',
+    disable: 'Disable',
+    succeeded: '{n} succeeded',
+    failed: '{n} failed',
+    failure: '{name}: {error}',
+    dismiss: 'Dismiss',
+    failedFallback: 'Failed',
+  },
   staleAlert: {
     auto: 'Automatic',
     custom: 'Custom',
@@ -1150,6 +1165,9 @@ const en = {
     duplicate: 'Duplicate',
 
     showing: 'Showing {from}–{to} of {total} policies',
+    bulkDeleteTitle: 'Delete {n} policy? | Delete {n} policies?',
+    bulkDeleteBody:
+      'Their stored repository passwords are erased and their scheduled runs removed. Their existing snapshots stay listed, and the backup data on the storage is not touched. This action cannot be undone.',
     deleteTitle: 'Delete policy?',
     deleteBody:
       '{name} will be deleted and its stored repository password erased. All scheduled runs for this policy will be removed. Its existing snapshots stay listed, and the backup data on the storage is not touched. This action cannot be undone.',
@@ -1276,7 +1294,6 @@ const en = {
     notScheduled: 'Not scheduled',
     repoSize: 'Repo Size',
     retentionSchedule: 'Retention Schedule',
-    inMaintenance: 'In maintenance',
     created: 'Created',
     retention: 'Retention',
     appendOnlyWarning:
@@ -1631,6 +1648,8 @@ const en = {
     },
     cronExpression: 'Cron Expression',
     destinations: 'Destinations',
+    localElsewhere:
+      'This local path was set up for {agent}. This policy\'s agent will write to the same path on its own machine, unless it is a network share mounted on both. To store backups on {agent}, use an SFTP or REST destination.',
     destinationsHelp: 'Select where to store backups. Use ↑↓ to set the priority order.',
     searchDestinations: 'Search destinations…',
     noMatchingDestinations: 'No destinations match your search.',
@@ -2032,6 +2051,9 @@ const en = {
     compare: 'Compare with previous',
     restore: 'Restore',
     showing: 'Showing {from}–{to} of {total} snapshots',
+    bulkDeleteTitle: 'Delete {n} snapshot? | Delete {n} snapshots?',
+    bulkDeleteBody:
+      "They will be removed from Arkeep's list. Their data stays in the repository, and the next snapshot sync adds them back as imported. To delete snapshots from the repository, use retention.",
     deleteTitle: 'Delete snapshot?',
     deleteBody:
       "Snapshot {id} will be removed from Arkeep's list. Its data stays in the repository, and the next snapshot sync adds it back as imported. To delete snapshots from the repository, use retention.",
@@ -2480,6 +2502,9 @@ const en = {
     clear: 'Clear dates',
   },
   jobs: {
+    bulkCancelTitle: 'Cancel {n} job? | Cancel {n} jobs?',
+    bulkCancelBody:
+      'Running jobs are stopped on their agent; pending and waiting jobs are cancelled before they start. A cancelled backup leaves no new snapshot.',
     clearDay: 'Show every day, not only {day}',
     // A partial job's tooltip and caption: some destinations failed.
     destinationsFailed: '{failed} of {total} destination failed | {failed} of {total} destinations failed',

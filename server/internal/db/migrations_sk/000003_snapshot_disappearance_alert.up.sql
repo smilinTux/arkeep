@@ -1,4 +1,4 @@
--- Migration: 000057_snapshot_disappearance_alert
+-- Migration: 000003_snapshot_disappearance_alert
 -- Alerts when snapshots disappear from a repository, or its size drops
 -- sharply, without Arkeep having removed them (see internal/vanished).
 --

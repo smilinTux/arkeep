@@ -9,7 +9,7 @@ import (
 )
 
 // TestPrunePayload_MaintenanceCredentials checks which credentials a prune
-// receives (ADR 0030): a prune deletes data, so it gets the maintenance
+// receives (ADR 0031): a prune deletes data, so it gets the maintenance
 // credentials when the destination has them, otherwise the destination's own.
 // It also runs on the maintenance agent.
 func TestPrunePayload_MaintenanceCredentials(t *testing.T) {

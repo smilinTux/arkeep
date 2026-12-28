@@ -17,7 +17,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 )
 
-// API tokens (ADR 0027, scopes in ADR 0032) are long-lived credentials a
+// API tokens (ADR 0027, scopes in ADR 0030) are long-lived credentials a
 // user creates for a program that uses the API on their behalf.
 const (
 	// APITokenPrefix starts every API token, so that it is recognised by the

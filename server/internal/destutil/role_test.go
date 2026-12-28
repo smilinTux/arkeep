@@ -57,7 +57,7 @@ func TestForRole_S3(t *testing.T) {
 
 // TestForRole_NoMaintenanceCredentials checks that without maintenance
 // credentials both roles get the destination as it is: the behaviour before
-// ADR 0030.
+// ADR 0031.
 func TestForRole_NoMaintenanceCredentials(t *testing.T) {
 	for _, dest := range []*db.Destination{
 		s3Dest(""),

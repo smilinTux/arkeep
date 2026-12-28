@@ -1,5 +1,5 @@
--- Migration: 000053_api_token_scopes
--- API token scopes (ADR 0032). api_tokens.scope (000048) now holds 'read',
+-- Migration: 000052_api_token_scopes
+-- API token scopes (ADR 0030). api_tokens.scope (000048) now holds 'read',
 -- 'operate' or 'write'; existing tokens keep 'read', so they stay read-only.
 --
 -- Every entry of the audit log written for a request made with an API token

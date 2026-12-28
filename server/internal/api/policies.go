@@ -613,6 +613,8 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	watch := policyStaleWatch(policy)
+
 	if req.Name != nil {
 		if *req.Name == "" {
 			ErrBadRequest(w, "name cannot be empty")
@@ -769,6 +771,10 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		if dests, ok = h.policyDestinations(w, r, req.Destinations); !ok {
 			return
 		}
+	}
+
+	if policyStaleWatch(policy) != watch {
+		policy.StaleWatchedFrom = new(time.Now().UTC())
 	}
 
 	if err := h.repo.UpdateWithDestinations(r.Context(), policy, dests); err != nil {
@@ -962,16 +968,16 @@ func validateCreatePolicy(req *createPolicyRequest) error {
 			return err
 		}
 	}
-	if req.StaleAfterHours != nil {
-		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
-			return errors.New("stale_after_hours: " + err.Error())
-		}
-	}
 	if err := validateRateLimit(req.LimitUploadKiB); err != nil {
 		return errors.New("limit_upload_kib: " + err.Error())
 	}
 	if err := validateRateLimit(req.LimitDownloadKiB); err != nil {
 		return errors.New("limit_download_kib: " + err.Error())
+	}
+	if req.StaleAfterHours != nil {
+		if err := validateStaleAfterHours(*req.StaleAfterHours); err != nil {
+			return errors.New("stale_after_hours: " + err.Error())
+		}
 	}
 	return nil
 }

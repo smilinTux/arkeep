@@ -589,7 +589,7 @@ func CheckRetentionOptions(ctx context.Context, agents repositories.AgentReposit
 
 func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID uuid.UUID, tags []string, sweep *retention.RepositorySweep, password string) error {
 	// forget --prune deletes: the sweep gets the maintenance credentials
-	// when the destination has them (ADR 0030).
+	// when the destination has them (ADR 0031).
 	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	options, err := destutil.RetentionOptions(dest)
 	if err != nil {

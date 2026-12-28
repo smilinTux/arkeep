@@ -107,7 +107,7 @@ they can delete, an attacker (ransomware, typically) who takes over any one of t
 hosts can delete every snapshot in the repository.
 
 An s3 or rest destination can therefore hold **maintenance credentials** next to its
-credentials ([ADR 0030](docs/adr/0030-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md)).
+credentials ([ADR 0031](docs/adr/0031-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md)).
 When they are set, only the destination's maintenance agent receives them, for
 retention sweeps, integrity checks and repairs. Backups, restores and browsing get the
 destination credentials, which can then be credentials that cannot delete. The GUI
@@ -208,7 +208,7 @@ is not the account owner.
 ### API tokens
 
 Users can create API tokens on their profile for programs that use the API, such as a
-Home Assistant integration or an Ansible playbook (ADR 0027, scopes in ADR 0032).
+Home Assistant integration or an Ansible playbook (ADR 0027, scopes in ADR 0030).
 
 - A token has a scope, chosen at creation:
   - `read` (the default, and the only scope a `user` can create) authenticates `GET`
@@ -264,6 +264,8 @@ The `/metrics` endpoint (Prometheus text format) is served on the same port as t
 However, the endpoint can reveal information about your deployment (number of agents, job frequency, error rates) that you may not want public.
 
 **Recommendation:** set `ARKEEP_METRICS_TOKEN` (or `--metrics-token`). `/metrics` then answers `401` unless the request carries `Authorization: Bearer <token>`; the token is compared in constant time. Configure the same token in your Prometheus scrape job (`authorization.credentials`).
+
+The per-policy and per-destination metrics (`arkeep_policy_*`, `arkeep_destination_*`) carry policy and destination names, so they are exposed only when a metrics token is set.
 
 You can also, or instead, restrict access at the reverse-proxy or firewall level so only your Prometheus scraper can reach it:
 

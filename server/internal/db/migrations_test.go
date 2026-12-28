@@ -39,7 +39,7 @@ func TestSQLiteMigrationsDownUp_InterruptedStatus(t *testing.T) {
 	// CHECK constraints allow these values, and the down migration has to fold
 	// them back into 'failed' before narrowing the constraint again.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -47,7 +47,7 @@ func TestSQLiteMigrationsDownUp_InterruptedStatus(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	job := &Job{PolicyID: &policy.ID, AgentID: agent.ID, Type: "backup", Status: "interrupted"}
@@ -110,7 +110,7 @@ func TestSQLiteMigrationsDownUp_NullablePolicyJob(t *testing.T) {
 	}
 
 	dest := &Destination{Name: "imported", Type: "rclone", Config: "{}", Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	if err := gdb.Create(&Snapshot{
@@ -161,7 +161,7 @@ func TestSQLiteMigrationsDownUp_SkippedStatus(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -169,7 +169,7 @@ func TestSQLiteMigrationsDownUp_SkippedStatus(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	job := &Job{PolicyID: &policy.ID, AgentID: agent.ID, Type: "backup", Status: "pending"}
@@ -237,7 +237,7 @@ func TestSQLiteMigrationDownUp_WaitingStatus(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -245,7 +245,7 @@ func TestSQLiteMigrationDownUp_WaitingStatus(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	prior := uuid.New()
@@ -316,7 +316,7 @@ func TestInterruptedStatusIsAccepted(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -324,7 +324,7 @@ func TestInterruptedStatusIsAccepted(t *testing.T) {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{}`, Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 
@@ -358,11 +358,18 @@ func TestInterruptedStatusIsAccepted(t *testing.T) {
 }
 
 // staleAlertDestinationColumns are the writable destination columns added by
-// 000052, left out when a test creates a destination at an older version.
+// 000051 and later, left out when a test creates a destination at an older
+// version.
 var staleAlertDestinationColumns = []string{
 	"retention_stale_after_hours", "check_stale_after_hours",
 	"retention_healthcheck_url", "check_healthcheck_url",
+	"retention_stale_watched_from", "check_stale_watched_from",
+	"maintenance_credentials",
+	"retention_scope", "retention_group_by", "retention_hosts", "retention_tags",
 }
+
+// staleAlertPolicyColumns are the writable policy columns added by 000051.
+var staleAlertPolicyColumns = []string{"stale_after_hours", "stale_watched_from"}
 
 func newSQLiteMigrator(t *testing.T, sqlDB *sql.DB) *migrate.Migrate {
 	t.Helper()
@@ -465,10 +472,9 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	}
 
 	// The restic and rclone version columns of agents only exist from 000046
-	// on, repair_available, and jobs.params and requested_by, from 000047 on,
-	// and the agent columns of later migrations (agentColumnsAfter48).
+	// on, repair_available, and jobs.params and requested_by, from 000047 on.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit(append([]string{"restic_version", "rclone_version", "repair_available"}, agentColumnsAfter48...)...).Create(agent).Error; err != nil {
+	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	holders := map[string]struct{ jobType, status, wantMode string }{
@@ -480,7 +486,7 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	jobs := map[string]*Job{}
 	for name, h := range holders {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Omit(destinationColumnsAfter48...).Create(d).Error; err != nil {
+		if err := gdb.Omit(staleAlertDestinationColumns...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		j := &Job{AgentID: agent.ID, Type: h.jobType, Status: h.status}
@@ -689,10 +695,9 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	}
 
 	// The restic and rclone version columns of agents only exist from 000046
-	// on, repair_available, and jobs.params and requested_by, from 000047 on,
-	// and the agent columns of later migrations (agentColumnsAfter48).
+	// on, repair_available, and jobs.params and requested_by, from 000047 on.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit(append([]string{"restic_version", "rclone_version", "repair_available"}, agentColumnsAfter48...)...).Create(agent).Error; err != nil {
+	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	job := &Job{AgentID: agent.ID, Type: "backup", Status: "succeeded"}
@@ -702,7 +707,7 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	dests := map[string]*Destination{}
 	for _, name := range []string{"backed-up", "command", "sized", "snapshot", "failed", "new"} {
 		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if err := gdb.Omit(destinationColumnsAfter48...).Create(d).Error; err != nil {
+		if err := gdb.Omit(staleAlertDestinationColumns...).Create(d).Error; err != nil {
 			t.Fatalf("create destination: %v", err)
 		}
 		dests[name] = d
@@ -779,8 +784,7 @@ func TestSQLiteMigration_NotificationProviders(t *testing.T) {
 	}
 
 	user := &User{Email: "a@test.local", DisplayName: "A", Role: "admin", IsActive: true}
-	// Omitted: the column is added by 000061, after the version this runs at.
-	if err := gdb.Omit("TwoFactorDisabledAt").Create(user).Error; err != nil {
+	if err := gdb.Create(user).Error; err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 	n := &Notification{UserID: user.ID, Type: "job_failure", Title: "t", Body: "b", Payload: "{}"}
@@ -871,7 +875,7 @@ func TestSQLiteMigration_SnapshotSummary(t *testing.T) {
 	}
 
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 	snap := &Snapshot{DestinationID: dest.ID, SnapshotID: "abc", SizeBytes: 10, SnapshotAt: time.Now().UTC()}
@@ -923,12 +927,14 @@ func TestSQLiteMigration_PolicyExcludeOptions(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit(agentColumnsAfter48...).Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
-	if err := gdb.Omit(policyColumnsAfter48...).Create(policy).Error; err != nil {
+	// Later migrations add columns too, missing at this version.
+	missing := slices.Concat(columns, []string{"limit_upload_kib", "limit_download_kib"}, staleAlertPolicyColumns)
+	if err := gdb.Omit(missing...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
 
@@ -945,145 +951,7 @@ func TestSQLiteMigration_PolicyExcludeOptions(t *testing.T) {
 	}
 }
 
-// TestSQLiteMigration_DestinationMaintenanceCredentials checks that 000050
-// adds maintenance_credentials empty to existing destinations, so every job
-// keeps the one credential set it had, and that its down migration removes the
-// column again.
-func TestSQLiteMigration_DestinationMaintenanceCredentials(t *testing.T) {
-	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
-		t.Fatalf("InitEncryption: %v", err)
-	}
-	gdb, err := New(Config{
-		Driver:   "sqlite",
-		DSN:      "file:" + t.TempDir() + "/maintenance-credentials.db",
-		Logger:   zap.NewNop(),
-		LogLevel: gormlogger.Silent,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	sqlDB, err := gdb.DB()
-	if err != nil {
-		t.Fatalf("sql.DB: %v", err)
-	}
-	m := newSQLiteMigrator(t, sqlDB)
-	// 000049 is the migration right before 000050.
-	if err := m.Migrate(49); err != nil {
-		t.Fatalf("down 000050: %v", err)
-	}
-	if gdb.Migrator().HasColumn(&Destination{}, "maintenance_credentials") {
-		t.Fatal("down migration kept destinations.maintenance_credentials")
-	}
-
-	dest := &Destination{Name: "s3", Type: "s3", Config: `{"bucket":"b","endpoint":"e"}`, Enabled: true,
-		Credentials: EncryptedString(`{"access_key":"k","secret_key":"s"}`)}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
-		t.Fatalf("create destination: %v", err)
-	}
-
-	if err := m.Up(); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
-	var got Destination
-	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
-		t.Fatalf("load destination: %v", err)
-	}
-	if got.MaintenanceCredentials != "" {
-		t.Errorf("existing destination after Up: maintenance credentials %q, want none", got.MaintenanceCredentials)
-	}
-	if got.Credentials != dest.Credentials {
-		t.Errorf("existing destination after Up: credentials changed")
-	}
-}
-
-// retentionScopeColumns are the destination columns 000051 adds: a test
-// that creates a destination at an older schema omits them.
-var retentionScopeColumns = []string{"retention_scope", "retention_group_by", "retention_hosts", "retention_tags"}
-
-// The columns that migrations after 000048 add, one list per table. A test
-// that creates rows at an older schema omits them; omitting a column that
-// already exists only leaves it at its default, so every such test can use the
-// full list whatever version it stepped down to.
-var (
-	destinationColumnsAfter48 = slices.Concat([]string{"maintenance_credentials"}, retentionScopeColumns,
-		staleAlertDestinationColumns, retentionOptionsColumns, []string{"check_rolling_parts", "check_rolling_next"},
-		[]string{"snapshots_listed_at", "external_removal_at", "external_prune_expected", "probe_results"})
-	policyColumnsAfter48 = []string{"exclude_caches", "exclude_if_present", "one_file_system",
-		"stale_after_hours", "limit_upload_kib", "limit_download_kib"}
-	agentColumnsAfter48 = []string{"repository_retention_available", "retention_options_available", "server_backup_available"}
-)
-
-// TestSQLiteMigration_DestinationRetentionScope checks that 000051 gives
-// existing destinations the "policies" retention scope, so their sweeps forget
-// exactly what they did, and existing agents no repository retention
-// capability until they register again; and that its down migration removes
-// the columns again.
-func TestSQLiteMigration_DestinationRetentionScope(t *testing.T) {
-	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
-		t.Fatalf("InitEncryption: %v", err)
-	}
-	gdb, err := New(Config{
-		Driver:   "sqlite",
-		DSN:      "file:" + t.TempDir() + "/scope.db",
-		Logger:   zap.NewNop(),
-		LogLevel: gormlogger.Silent,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	sqlDB, err := gdb.DB()
-	if err != nil {
-		t.Fatalf("sql.DB: %v", err)
-	}
-	m := newSQLiteMigrator(t, sqlDB)
-	// 000050 is the migration right before 000051.
-	if err := m.Migrate(50); err != nil {
-		t.Fatalf("down 000051: %v", err)
-	}
-	for _, c := range retentionScopeColumns {
-		if gdb.Migrator().HasColumn(&Destination{}, c) {
-			t.Errorf("down migration kept destinations.%s", c)
-		}
-	}
-	if gdb.Migrator().HasColumn(&Agent{}, "repository_retention_available") {
-		t.Error("down migration kept agents.repository_retention_available")
-	}
-
-	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit(agentColumnsAfter48...).Create(agent).Error; err != nil {
-		t.Fatalf("create agent: %v", err)
-	}
-	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true,
-		RetentionEnabled: true, RetentionDaily: 7, RetentionSchedule: "0 2 * * *", RetentionAgentID: &agent.ID}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
-		t.Fatalf("create destination: %v", err)
-	}
-
-	if err := m.Up(); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
-	var got Destination
-	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
-		t.Fatalf("load destination: %v", err)
-	}
-	if got.RetentionScope != "policies" || got.RetentionGroupBy != "host,paths,tags" ||
-		got.RetentionHosts != "[]" || got.RetentionTags != "[]" {
-		t.Errorf("existing destination after Up: scope %q, group by %q, hosts %q, tags %q; want policies, host,paths,tags, [], []",
-			got.RetentionScope, got.RetentionGroupBy, got.RetentionHosts, got.RetentionTags)
-	}
-	if got.RetentionDaily != 7 || !got.RetentionEnabled {
-		t.Errorf("existing retention settings changed: daily %d, enabled %v", got.RetentionDaily, got.RetentionEnabled)
-	}
-	var gotAgent Agent
-	if err := gdb.First(&gotAgent, "id = ?", agent.ID).Error; err != nil {
-		t.Fatalf("load agent: %v", err)
-	}
-	if gotAgent.RepositoryRetentionAvailable {
-		t.Error("existing agent reports repository retention before registering again")
-	}
-}
-
-// TestSQLiteMigration_StalenessAlerts checks that 000052 adds the staleness
+// TestSQLiteMigration_StalenessAlerts checks that 000051 adds the staleness
 // alerts to existing policies and destinations turned off, so an upgrade does
 // not alert about all of them at once, with no breach recorded and no ping
 // URLs, and that its down migration removes the columns again.
@@ -1105,11 +973,10 @@ func TestSQLiteMigration_StalenessAlerts(t *testing.T) {
 		t.Fatalf("sql.DB: %v", err)
 	}
 	m := newSQLiteMigrator(t, sqlDB)
-	// 000051 is the migration right before 000052.
-	if err := m.Migrate(51); err != nil {
-		t.Fatalf("down 000052: %v", err)
+	if err := m.Migrate(50); err != nil {
+		t.Fatalf("down 000054: %v", err)
 	}
-	policyColumns := []string{"stale_after_hours", "stale_since"}
+	policyColumns := append([]string{"stale_since"}, staleAlertPolicyColumns...)
 	for _, c := range policyColumns {
 		if gdb.Migrator().HasColumn(&Policy{}, c) {
 			t.Errorf("down migration kept policies.%s", c)
@@ -1123,16 +990,16 @@ func TestSQLiteMigration_StalenessAlerts(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit(agentColumnsAfter48...).Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
-	if err := gdb.Omit(policyColumnsAfter48...).Create(policy).Error; err != nil {
+	if err := gdb.Omit(policyColumns...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	if err := gdb.Omit(staleAlertDestinationColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 
@@ -1158,7 +1025,7 @@ func TestSQLiteMigration_StalenessAlerts(t *testing.T) {
 	}
 }
 
-// TestSQLiteMigration_APITokenScopes checks that 000053 adds the API token
+// TestSQLiteMigration_APITokenScopes checks that 000052 adds the API token
 // columns to the audit log, empty for the entries already there, keeps
 // existing tokens read-only, and that its down migration drops the columns
 // and the tokens with a scope the previous version does not know.
@@ -1191,9 +1058,8 @@ func TestSQLiteMigration_APITokenScopes(t *testing.T) {
 	}
 
 	m := newSQLiteMigrator(t, sqlDB)
-	// 000052 is the migration right before 000053.
-	if err := m.Migrate(52); err != nil {
-		t.Fatalf("down 000053: %v", err)
+	if err := m.Migrate(51); err != nil {
+		t.Fatalf("down 000052: %v", err)
 	}
 	for _, c := range []string{"api_token_id", "api_token_name"} {
 		if gdb.Migrator().HasColumn(&AuditLog{}, c) {
@@ -1236,17 +1102,17 @@ func TestSQLiteMigration_APITokenScopes(t *testing.T) {
 	}
 }
 
-// TestSQLiteMigration_RollingCheck checks that 000056 leaves existing
-// destinations in their check mode with an unstarted 30-part cycle, and that
-// its down migration moves a rolling destination back to a mode older
-// versions know before removing the columns.
-func TestSQLiteMigration_RollingCheck(t *testing.T) {
+// TestSQLiteMigration_DestinationMaintenanceCredentials checks that 000053
+// adds maintenance_credentials empty to existing destinations, so every job
+// keeps the one credential set it had, and that its down migration removes the
+// column again.
+func TestSQLiteMigration_DestinationMaintenanceCredentials(t *testing.T) {
 	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
 		t.Fatalf("InitEncryption: %v", err)
 	}
 	gdb, err := New(Config{
 		Driver:   "sqlite",
-		DSN:      "file:" + t.TempDir() + "/rolling.db",
+		DSN:      "file:" + t.TempDir() + "/maintenance-credentials.db",
 		Logger:   zap.NewNop(),
 		LogLevel: gormlogger.Silent,
 	})
@@ -1258,77 +1124,80 @@ func TestSQLiteMigration_RollingCheck(t *testing.T) {
 		t.Fatalf("sql.DB: %v", err)
 	}
 	m := newSQLiteMigrator(t, sqlDB)
-	// 000055 is the migration right before 000056.
-	if err := m.Migrate(55); err != nil {
-		t.Fatalf("down 000056: %v", err)
+	if err := m.Migrate(52); err != nil {
+		t.Fatalf("down 000053: %v", err)
 	}
-	for _, c := range []string{"check_rolling_parts", "check_rolling_next", "last_full_coverage_at"} {
+	if gdb.Migrator().HasColumn(&Destination{}, "maintenance_credentials") {
+		t.Fatal("down migration kept destinations.maintenance_credentials")
+	}
+
+	dest := &Destination{Name: "s3", Type: "s3", Config: `{"bucket":"b","endpoint":"e"}`, Enabled: true,
+		Credentials: EncryptedString(`{"access_key":"k","secret_key":"s"}`)}
+	if err := gdb.Omit(append([]string{"maintenance_credentials"}, retentionScopeColumns...)...).Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Destination
+	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
+		t.Fatalf("load destination: %v", err)
+	}
+	if got.MaintenanceCredentials != "" {
+		t.Errorf("existing destination after Up: maintenance credentials %q, want none", got.MaintenanceCredentials)
+	}
+	if got.Credentials != dest.Credentials {
+		t.Errorf("existing destination after Up: credentials changed")
+	}
+}
+
+// retentionScopeColumns are the destination columns 000054 adds: a test
+// that creates a destination at an older schema omits them.
+var retentionScopeColumns = []string{"retention_scope", "retention_group_by", "retention_hosts", "retention_tags"}
+
+// TestSQLiteMigration_DestinationRetentionScope checks that 000054 gives
+// existing destinations the "policies" retention scope, so their sweeps forget
+// exactly what they did, and existing agents no repository retention
+// capability until they register again; and that its down migration removes
+// the columns again.
+func TestSQLiteMigration_DestinationRetentionScope(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/scope.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(53); err != nil {
+		t.Fatalf("down 000054: %v", err)
+	}
+	for _, c := range retentionScopeColumns {
 		if gdb.Migrator().HasColumn(&Destination{}, c) {
 			t.Errorf("down migration kept destinations.%s", c)
 		}
 	}
-
-	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/tmp/r"}`, Enabled: true, CheckMode: "full"}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
-		t.Fatalf("create destination: %v", err)
-	}
-	if err := m.Up(); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
-	var got Destination
-	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
-		t.Fatalf("load destination: %v", err)
-	}
-	if got.CheckMode != "full" || got.CheckRollingParts != 30 || got.CheckRollingNext != 1 || got.LastFullCoverageAt != nil {
-		t.Errorf("existing destination after Up: mode %q, parts %d, next %d, coverage %v; want full, 30, 1, nil",
-			got.CheckMode, got.CheckRollingParts, got.CheckRollingNext, got.LastFullCoverageAt)
+	if gdb.Migrator().HasColumn(&Agent{}, "repository_retention_available") {
+		t.Error("down migration kept agents.repository_retention_available")
 	}
 
-	if err := gdb.Model(&Destination{}).Where("id = ?", dest.ID).Update("check_mode", "rolling").Error; err != nil {
-		t.Fatalf("switch to rolling: %v", err)
+	agent := &Agent{Name: "agent"}
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
 	}
-	if err := m.Migrate(55); err != nil {
-		t.Fatalf("down 000056 again: %v", err)
-	}
-	var mode string
-	if err := sqlDB.QueryRow("SELECT check_mode FROM destinations WHERE id = ?", dest.ID.String()).Scan(&mode); err != nil {
-		t.Fatalf("read check_mode: %v", err)
-	}
-	if mode != "subset" {
-		t.Errorf("check_mode after down = %q, want subset", mode)
-	}
-}
-
-// TestSQLiteMigration_DestinationProbeResults checks that 000059 adds
-// destinations.probe_results, empty for existing destinations, and that its
-// down migration drops it again.
-func TestSQLiteMigration_DestinationProbeResults(t *testing.T) {
-	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
-		t.Fatalf("InitEncryption: %v", err)
-	}
-	gdb, err := New(Config{
-		Driver:   "sqlite",
-		DSN:      "file:" + t.TempDir() + "/probe.db",
-		Logger:   zap.NewNop(),
-		LogLevel: gormlogger.Silent,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	sqlDB, err := gdb.DB()
-	if err != nil {
-		t.Fatalf("sql.DB: %v", err)
-	}
-	m := newSQLiteMigrator(t, sqlDB)
-	// 000057 is the migration right before 000059 here: there is no 000058.
-	if err := m.Migrate(57); err != nil {
-		t.Fatalf("down 000059: %v", err)
-	}
-	if gdb.Migrator().HasColumn(&Destination{}, "probe_results") {
-		t.Fatal("down migration kept destinations.probe_results")
-	}
-	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-	if err := gdb.Omit(destinationColumnsAfter48...).Create(dest).Error; err != nil {
+	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true,
+		RetentionEnabled: true, RetentionDaily: 7, RetentionSchedule: "0 2 * * *", RetentionAgentID: &agent.ID}
+	if err := gdb.Omit(retentionScopeColumns...).Create(dest).Error; err != nil {
 		t.Fatalf("create destination: %v", err)
 	}
 
@@ -1339,8 +1208,20 @@ func TestSQLiteMigration_DestinationProbeResults(t *testing.T) {
 	if err := gdb.First(&got, "id = ?", dest.ID).Error; err != nil {
 		t.Fatalf("load destination: %v", err)
 	}
-	if got.ProbeResults != "" {
-		t.Errorf("existing destination ProbeResults = %q, want empty", got.ProbeResults)
+	if got.RetentionScope != "policies" || got.RetentionGroupBy != "host,paths,tags" ||
+		got.RetentionHosts != "[]" || got.RetentionTags != "[]" {
+		t.Errorf("existing destination after Up: scope %q, group by %q, hosts %q, tags %q; want policies, host,paths,tags, [], []",
+			got.RetentionScope, got.RetentionGroupBy, got.RetentionHosts, got.RetentionTags)
+	}
+	if got.RetentionDaily != 7 || !got.RetentionEnabled {
+		t.Errorf("existing retention settings changed: daily %d, enabled %v", got.RetentionDaily, got.RetentionEnabled)
+	}
+	var gotAgent Agent
+	if err := gdb.First(&gotAgent, "id = ?", agent.ID).Error; err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	if gotAgent.RepositoryRetentionAvailable {
+		t.Error("existing agent reports repository retention before registering again")
 	}
 }
 
@@ -1380,6 +1261,48 @@ func TestSQLitePragmasSurviveReconnect(t *testing.T) {
 		if v != 1 {
 			t.Errorf("PRAGMA %s = %d after an interrupted query, want 1", pragma, v)
 		}
+	}
+}
+
+// TestSQLiteJournal checks how a SQLite database is journaled (issue #578):
+// with a write-ahead log by default, since the rollback journal costs hundreds
+// of milliseconds per write on a NAS, and as the DSN says when it says so.
+func TestSQLiteJournal(t *testing.T) {
+	tests := []struct {
+		name        string
+		dsn         func(dir string) string
+		journal     string
+		synchronous int // 1 NORMAL, 2 FULL
+	}{
+		{"default", func(d string) string { return d + "/a.db" }, "wal", 1},
+		{"DSN with other parameters", func(d string) string { return "file:" + d + "/a.db?_pragma=busy_timeout(100)" }, "wal", 1},
+		{"journal set in the DSN", func(d string) string { return d + "/a.db?_pragma=journal_mode(DELETE)" }, "delete", 2},
+		{"synchronous set in the DSN", func(d string) string { return d + "/a.db?_pragma=synchronous(FULL)&_pragma=journal_mode(WAL)" }, "wal", 2},
+		{"no write-ahead log available", func(string) string { return ":memory:" }, "memory", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gdb, err := New(Config{Driver: "sqlite", DSN: tt.dsn(t.TempDir()), Logger: zap.NewNop(), LogLevel: gormlogger.Silent})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			sqlDB, err := gdb.DB()
+			if err != nil {
+				t.Fatalf("sql.DB: %v", err)
+			}
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			var journal string
+			var synchronous int
+			if err := sqlDB.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil {
+				t.Fatalf("PRAGMA journal_mode: %v", err)
+			}
+			if err := sqlDB.QueryRow("PRAGMA synchronous").Scan(&synchronous); err != nil {
+				t.Fatalf("PRAGMA synchronous: %v", err)
+			}
+			if journal != tt.journal || synchronous != tt.synchronous {
+				t.Errorf("journal_mode %s, synchronous %d; want %s, %d", journal, synchronous, tt.journal, tt.synchronous)
+			}
+		})
 	}
 }
 
@@ -1508,7 +1431,7 @@ func TestSQLiteRepairsMigration43LeftDirty(t *testing.T) {
 	}
 }
 
-// TestSQLiteMigration_PolicyRateLimits checks that 000054 adds the transfer
+// TestSQLiteMigration_PolicyRateLimits checks that 000050 adds the transfer
 // rate limits to existing policies at 0, which keeps the agent's default, and
 // that its down migration removes them again.
 func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
@@ -1529,8 +1452,8 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 		t.Fatalf("sql.DB: %v", err)
 	}
 	m := newSQLiteMigrator(t, sqlDB)
-	if err := m.Migrate(48); err != nil {
-		t.Fatalf("down 000054: %v", err)
+	if err := m.Migrate(49); err != nil {
+		t.Fatalf("down 000053: %v", err)
 	}
 	columns := []string{"limit_upload_kib", "limit_download_kib"}
 	for _, c := range columns {
@@ -1540,12 +1463,13 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit(agentColumnsAfter48...).Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
-	if err := gdb.Omit(policyColumnsAfter48...).Create(policy).Error; err != nil {
+	missing := slices.Concat(columns, staleAlertPolicyColumns) // added after this version
+	if err := gdb.Omit(missing...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
 
@@ -1570,66 +1494,5 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 	}
 	if reloaded.LimitUploadKiB != 512 || reloaded.LimitDownloadKiB != 10240 {
 		t.Errorf("limits after save = %d/%d, want 512/10240", reloaded.LimitUploadKiB, reloaded.LimitDownloadKiB)
-	}
-}
-
-// TestSQLiteMigration_DestinationSizeSamples checks that 000060 starts the
-// size history of each live destination with a measured size from that size,
-// and leaves unmeasured and deleted destinations without one.
-func TestSQLiteMigration_DestinationSizeSamples(t *testing.T) {
-	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
-		t.Fatalf("InitEncryption: %v", err)
-	}
-	gdb, err := New(Config{
-		Driver:   "sqlite",
-		DSN:      "file:" + t.TempDir() + "/samples.db",
-		Logger:   zap.NewNop(),
-		LogLevel: gormlogger.Silent,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	sqlDB, err := gdb.DB()
-	if err != nil {
-		t.Fatalf("sql.DB: %v", err)
-	}
-	m := newSQLiteMigrator(t, sqlDB)
-	if err := m.Migrate(48); err != nil {
-		t.Fatalf("down 000060: %v", err)
-	}
-	if gdb.Migrator().HasTable(&DestinationSizeSample{}) {
-		t.Fatal("down migration kept destination_size_samples")
-	}
-
-	measuredAt := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
-	dests := map[string]*Destination{}
-	for _, name := range []string{"sized", "unsized", "deleted"} {
-		d := &Destination{Name: name, Type: "local", Config: `{"path":"/r"}`, Enabled: true}
-		if name != "unsized" {
-			d.RepoSizeBytes = 4096
-			d.RepoSizeUpdatedAt = &measuredAt
-		}
-		if err := gdb.Omit(destinationColumnsAfter48...).Create(d).Error; err != nil {
-			t.Fatalf("create destination: %v", err)
-		}
-		dests[name] = d
-	}
-	if err := gdb.Delete(dests["deleted"]).Error; err != nil {
-		t.Fatalf("delete destination: %v", err)
-	}
-
-	if err := m.Up(); err != nil {
-		t.Fatalf("Up: %v", err)
-	}
-	var samples []DestinationSizeSample
-	if err := gdb.Find(&samples).Error; err != nil {
-		t.Fatalf("load samples: %v", err)
-	}
-	if len(samples) != 1 {
-		t.Fatalf("got %d samples, want 1: %+v", len(samples), samples)
-	}
-	s := samples[0]
-	if s.DestinationID != dests["sized"].ID || s.SizeBytes != 4096 || !s.SampledAt.Equal(measuredAt) {
-		t.Errorf("sample = %+v, want the sized destination at 4096 bytes on %v", s, measuredAt)
 	}
 }

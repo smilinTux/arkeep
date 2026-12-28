@@ -14,7 +14,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 )
 
-// API token scopes (ADR 0032). Authenticate decides what scope a request
+// API token scopes (ADR 0030). Authenticate decides what scope a request
 // made with an API token needs from its method and its route, so a route
 // added without a thought for tokens is safe by default:
 //
@@ -120,7 +120,8 @@ func auditAPITokenWrites(repo repositories.AuditRepository, logger *zap.Logger) 
 }
 
 // refuseTokenCredentialChange refuses, with 403 api_token_forbidden, a request
-// made with an API token that sets a destination's credentials (ADR 0032).
+// made with an API token that sets a destination's credentials (ADR 0030), its
+// maintenance credentials included (ADR 0031).
 // Like accounts, credentials take a session only: a token that could set them
 // could point the backups at storage someone else controls, or plant
 // credentials that outlive its own revocation. A token may still change the

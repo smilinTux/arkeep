@@ -24,7 +24,7 @@ const (
 	apiTokenMaxExpiryDays = 3650
 )
 
-// APITokenHandler manages API tokens (ADR 0027, scopes in ADR 0032): every
+// APITokenHandler manages API tokens (ADR 0027, scopes in ADR 0030): every
 // user manages their own, and admins can list and revoke everyone's. All its routes require a
 // session (RequireSession): an API token cannot manage tokens.
 type APITokenHandler struct {

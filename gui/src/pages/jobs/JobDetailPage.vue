@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -35,7 +35,8 @@ import { destinationFailureSummary, isPartial, jobBadge, destinationNames, withD
 import { createRateMeter, progressFromEvent } from '@/lib/jobProgress'
 import { describeMessage } from '@/lib/errors'
 import ErrorDetails from '@/components/shared/ErrorDetails.vue'
-import { formatDateTime, formatElapsed, formatBytes } from '@/lib/format'
+import { formatDateTime, formatBytes } from '@/lib/format'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import JobProgressPanel from '@/components/jobs/JobProgressPanel.vue'
 import JobLogTail from '@/components/jobs/JobLogTail.vue'
@@ -113,10 +114,6 @@ const lastEvent = ref<ResticProgressEvent | CheckProgressEvent | null>(null)
 const rate = ref<number | null>(null)
 const rateMeter = createRateMeter()
 const cancelling = ref(false)
-
-// A clock for the elapsed time of a running job, ticking every second.
-const now = shallowRef(Date.now())
-useIntervalFn(() => { now.value = Date.now() }, 1_000)
 
 // Terminal job states. Once the job reaches one of these, an in-flight fetch
 // started while it was still running must not revert it back to a live state.
@@ -415,7 +412,7 @@ const checkCounts = computed(() => {
                 <Skeleton v-if="loading" class="h-5 w-1/2" />
                 <div v-else class="flex items-center gap-2 text-sm font-medium font-mono">
                     <CalendarClock class="w-4 h-4 text-muted-foreground shrink-0" />
-                    <span>{{ formatElapsed(job?.started_at, job?.ended_at, now) }}</span>
+                    <LiveDuration :started-at="job?.started_at" :ended-at="job?.ended_at" :live="isRunning" />
                 </div>
             </div>
 
@@ -475,7 +472,7 @@ const checkCounts = computed(() => {
                     <StatusBadge v-bind="jobBadge(dest.status)" />
                 </template>
                 <template #added="{ item: dest }">{{ formatBytes(dest.size_bytes) }}</template>
-                <template #duration="{ item: dest }">{{ formatElapsed(dest.started_at, dest.ended_at) }}</template>
+                <template #duration="{ item: dest }"><LiveDuration :started-at="dest.started_at" :ended-at="dest.ended_at" :live="isRunning" /></template>
                 <template #detail="{ item: dest }">
                     <div class="flex flex-col gap-1 px-3 py-2 text-xs">
                         <template v-if="describeMessage(dest.error).kind">
@@ -505,7 +502,7 @@ const checkCounts = computed(() => {
                     <StatusBadge v-bind="jobBadge(cmd.status)" />
                 </template>
                 <template #added="{ item: cmd }">{{ formatBytes(cmd.size_bytes) }}</template>
-                <template #duration="{ item: cmd }">{{ formatElapsed(cmd.started_at, cmd.ended_at) }}</template>
+                <template #duration="{ item: cmd }"><LiveDuration :started-at="cmd.started_at" :ended-at="cmd.ended_at" :live="isRunning" /></template>
             </ResponsiveList>
         </div>
 
@@ -532,7 +529,7 @@ const checkCounts = computed(() => {
                                 <StatusBadge v-bind="jobBadge(tag.status)" />
                             </TableCell>
                             <TableCell class="text-sm font-mono text-muted-foreground">
-                                {{ formatElapsed(tag.started_at, tag.ended_at) }}
+                                <LiveDuration :started-at="tag.started_at" :ended-at="tag.ended_at" :live="isRunning" />
                             </TableCell>
                         </TableRow>
                     </TableBody>

@@ -12,10 +12,9 @@ import StatusDot from '@/components/shared/StatusDot.vue'
 import JobProgressBar from '@/components/jobs/JobProgressBar.vue'
 import { useJobProgress } from '@/composables/useJobProgress'
 import { useLiveRefresh } from '@/composables/useLiveRefresh'
-import { useNow } from '@/composables/useNow'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 import { requestOrder } from '@/lib/requestOrder'
 import { jobTypeLabel } from '@/lib/jobUtils'
-import { formatElapsed } from '@/lib/format'
 import { api } from '@/services/api'
 import type { ApiResponse, Job } from '@/types'
 
@@ -24,7 +23,6 @@ const SHOWN = 5
 
 const { t } = useI18n()
 const { progressOf } = useJobProgress()
-const now = useNow()
 
 const jobs = ref<Job[]>([])
 const total = ref(0)
@@ -69,7 +67,7 @@ useLiveRefresh('jobs', fetchRunning)
                         <div class="flex min-w-0 items-baseline justify-between gap-3">
                             <span class="truncate text-sm font-medium">{{ job.policy_name || jobTypeLabel(job.type) }}</span>
                             <span class="shrink-0 text-xs text-muted-foreground tabular-nums">
-                                {{ formatElapsed(job.started_at, null, now) }}
+                                <LiveDuration :started-at="job.started_at" :ended-at="null" />
                             </span>
                         </div>
                         <span class="truncate text-xs text-muted-foreground">

@@ -9,7 +9,7 @@ import (
 )
 
 // TestRetentionSweep_MaintenanceCredentials checks which credentials a retention sweep receives
-// (ADR 0030): the maintenance credentials when the destination has them,
+// (ADR 0031): the maintenance credentials when the destination has them,
 // otherwise the destination's credentials, exactly as before.
 func TestRetentionSweep_MaintenanceCredentials(t *testing.T) {
 	const (

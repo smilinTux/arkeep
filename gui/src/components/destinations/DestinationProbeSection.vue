@@ -22,7 +22,7 @@ import { isStale, orderedRoles, probeRows, probeStatusClass, probeWarnings } fro
 const { t } = useI18n()
 
 // has_maintenance_credentials comes from the destination maintenance
-// credentials feature (ADR 0030). Where the API does not send it, there is
+// credentials feature (ADR 0031). Where the API does not send it, there is
 // one set of credentials and no role to choose.
 const props = defineProps<{ destination: Destination & { has_maintenance_credentials?: boolean } }>()
 const emit = defineEmits<{ changed: [] }>()

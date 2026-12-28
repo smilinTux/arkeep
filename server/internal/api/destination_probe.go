@@ -30,7 +30,7 @@ const (
 )
 
 // probeTarget returns the destination as a job of role gets it
-// (destutil.ForRole, ADR 0030): the maintenance role probes the maintenance
+// (destutil.ForRole, ADR 0031): the maintenance role probes the maintenance
 // credentials when the destination has them, its own credentials otherwise.
 func probeTarget(dest *db.Destination, role string) *db.Destination {
 	if role == probeRoleMaintenance {

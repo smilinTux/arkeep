@@ -1,4 +1,4 @@
--- Migration: 000061_server_self_backup
+-- Migration: 000006_server_self_backup
 -- Built-in server self-backup and recovery kit (ADR 0033).
 --
 -- Whether the agent reported AgentCapabilities.server_backup at its last

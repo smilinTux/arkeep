@@ -77,7 +77,7 @@ type RouterConfig struct {
 	Challenges    repositories.TwoFactorChallengeRepository
 	RecoveryCodes repositories.RecoveryCodeRepository
 
-	// APITokens holds the API tokens (ADR 0027, scopes in ADR 0032), and
+	// APITokens holds the API tokens (ADR 0027, scopes in ADR 0030), and
 	// APITokenValidator authenticates requests made with one. When
 	// APITokenValidator is nil, API tokens are refused.
 	APITokens         repositories.APITokenRepository
@@ -312,7 +312,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 		// the agents and where their data goes. Objects have no owner, so a
 		// write open to "user" would be a write on every agent.
 		//
-		// API tokens (ADR 0032) reach these routes as far as their scope
+		// API tokens (ADR 0030) reach these routes as far as their scope
 		// allows (requiredAPITokenScope): read for GET, operate for the
 		// routes in apiTokenOperateRoutes, write for everything else. The
 		// routes that manage accounts and credentials take a session only
@@ -424,7 +424,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				r.With(RequireSession).Get("/api-tokens", apiTokenHandler.ListAll)
 				r.With(RequireSession).Delete("/api-tokens/{id}", apiTokenHandler.Revoke)
 
-				// Accounts and credentials, from a session only (ADR 0032):
+				// Accounts and credentials, from a session only (ADR 0030):
 				// users and their passwords, OIDC providers, and SMTP, which
 				// carries password reset links. A token, whatever its scope,
 				// can neither create an account nor take one over.

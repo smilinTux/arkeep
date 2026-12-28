@@ -11,13 +11,13 @@ import { ArrowRight, CalendarClock, RefreshCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import SectionCard from '@/components/shared/SectionCard.vue'
 import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
-import { useNow } from '@/composables/useNow'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
 import { jobTypeLabel } from '@/lib/jobUtils'
-import { EMPTY_VALUE, formatElapsed } from '@/lib/format'
+import { EMPTY_VALUE } from '@/lib/format'
 import type { Job } from '@/types'
 
 const props = withDefaults(defineProps<{
@@ -34,8 +34,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ refresh: [] }>()
 
 const { t } = useI18n()
-// Ticks the duration of running jobs.
-const now = useNow()
 
 // On a phone: the job type leads, the status sits in the corner, then when
 // it started and how long it took.
@@ -71,7 +69,7 @@ function jobName(job: Job): string {
                 <template #for="{ item: job }">{{ job.policy_name || job.agent_name || EMPTY_VALUE }}</template>
                 <template #started="{ item: job }"><TimeAgo :value="job.started_at || job.created_at" /></template>
                 <template #duration="{ item: job }">
-                    {{ job.started_at ? formatElapsed(job.started_at, job.ended_at, now) : EMPTY_VALUE }}
+                    <LiveDuration :started-at="job.started_at" :ended-at="job.ended_at" :live="job.status === 'running'" />
                 </template>
                 <template #empty>
                     <EmptyState :icon="CalendarClock" :title="t('jobsCard.empty')"

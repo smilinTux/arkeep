@@ -100,7 +100,7 @@ export interface TwoFactorRecoveryCodesResponse {
 }
 
 /**
- * What an API token may do (ADR 0032): read makes GET requests with the user
+ * What an API token may do (ADR 0030): read makes GET requests with the user
  * role's rights; operate also runs policies, retention sweeps, checks and
  * snapshot syncs and cancels jobs; write also changes the configuration. Only
  * admins hold operate and write.
@@ -180,7 +180,7 @@ export interface Destination {
   // Never the password itself — credentials are write-only.
   has_repo_password: boolean
   // has_maintenance_credentials: true when this destination has a separate
-  // maintenance credential set (ADR 0030): only its maintenance agent then
+  // maintenance credential set (ADR 0031): only its maintenance agent then
   // receives credentials meant to delete. Never the credentials themselves.
   has_maintenance_credentials: boolean
 

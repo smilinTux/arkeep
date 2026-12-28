@@ -2251,18 +2251,22 @@ func killAndWait(cmd *exec.Cmd) {
 	_ = cmd.Wait()
 }
 
-// rcloneProgramOption returns the value of restic's "-o" flag that points the
-// rclone backend at the binary bin. Two parsers read it, so it is quoted twice:
-//   - restic reads "-o" as a string slice flag, which parses its value as CSV;
-//     a field holding a double quote must itself be quoted, inner quotes doubled.
-//   - restic then splits the rclone.program value like a shell command line
-//     (internal/backend/shell_split.go): outside quotes a backslash or a space
-//     separates arguments, so an unquoted Windows path such as
-//     C:\ProgramData\Arkeep\rclone.exe runs "C:", and a path with a space
-//     breaks on every platform. Inside double quotes neither splits.
+// rcloneProgramOption returns the value of restic's "-o" flag that sets
+// rclone.program to bin. restic parses it twice, so it is encoded twice:
+//   - the option value is split like a shell command line, where whitespace
+//     and backslashes outside quotes are separators: an unquoted
+//     C:\ProgramData\Arkeep\bin\rclone.exe becomes the program "C:". The path
+//     is therefore quoted, with single quotes if it contains a double quote.
+//   - the flag itself is a comma-separated list read as CSV, which rejects a
+//     quote inside an unquoted field. The whole option is therefore one quoted
+//     CSV field, with the quotes in it doubled.
 func rcloneProgramOption(bin string) string {
-	value := `rclone.program="` + bin + `"`
-	return `"` + strings.ReplaceAll(value, `"`, `""`) + `"`
+	quote := `"`
+	if strings.Contains(bin, `"`) {
+		quote = "'"
+	}
+	option := "rclone.program=" + quote + bin + quote
+	return `"` + strings.ReplaceAll(option, `"`, `""`) + `"`
 }
 
 // buildCmd constructs the exec.Cmd for a restic invocation.

@@ -101,7 +101,7 @@ type APIToken struct {
 	// Hint is the start of the raw token ("ark_" and a few characters), kept
 	// so a user can tell their tokens apart. It is not enough to guess one.
 	Hint string `gorm:"not null"`
-	// Scope is "read", "operate" or "write" (ADR 0032): what the token may
+	// Scope is "read", "operate" or "write" (ADR 0030): what the token may
 	// do, capped at each request by its owner's role.
 	Scope      string `gorm:"not null;default:'read'"`
 	ExpiresAt  *time.Time
@@ -261,7 +261,7 @@ type Destination struct {
 	Config      string          `gorm:"type:text;default:'{}'"` // JSON, not sensitive
 	Enabled     bool            `gorm:"not null;default:true"`
 	// MaintenanceCredentials is an optional second credential set (JSON,
-	// encrypted), the one allowed to delete from the repository (ADR 0030).
+	// encrypted), the one allowed to delete from the repository (ADR 0031).
 	// When it is set, only the jobs of the maintenance agent (RetentionAgentID:
 	// retention sweeps, integrity checks, repairs) receive it, and backups
 	// keep Credentials, which can then be credentials without delete rights.
@@ -383,10 +383,12 @@ type Destination struct {
 	// check) has not succeeded for this many hours. StaleOff turns it off and
 	// StaleAuto derives the limit from RetentionSchedule (CheckSchedule).
 	// *StaleSince are written only by DestinationRepository.SetStaleSince.
-	RetentionStaleAfterHours int        `gorm:"not null"`
-	RetentionStaleSince      *time.Time `gorm:"->"`
-	CheckStaleAfterHours     int        `gorm:"not null"`
-	CheckStaleSince          *time.Time `gorm:"->"`
+	RetentionStaleAfterHours  int        `gorm:"not null"`
+	RetentionStaleSince       *time.Time `gorm:"->"`
+	RetentionStaleWatchedFrom *time.Time // see Policy.StaleWatchedFrom
+	CheckStaleAfterHours      int        `gorm:"not null"`
+	CheckStaleSince           *time.Time `gorm:"->"`
+	CheckStaleWatchedFrom     *time.Time // see Policy.StaleWatchedFrom
 	// Optional Healthchecks.io ping URLs: retention and check jobs ping them
 	// on start, success and failure (see internal/healthcheck), as backups
 	// ping Policy.HealthcheckURL. Empty disables the pings.
@@ -520,8 +522,12 @@ type Policy struct {
 	// there is none. Read-only for GORM so that Save on a stale copy can never
 	// set or clear it: it is written only by PolicyRepository.SetStaleSince.
 	StaleSince *time.Time `gorm:"->"`
-	LastRunAt  *time.Time
-	NextRunAt  *time.Time
+	// StaleWatchedFrom is when the alert last (re)started counting: set when
+	// the policy is enabled, or its schedule or limit changes, so that the time
+	// before is not held against it. Nil counts from CreatedAt.
+	StaleWatchedFrom *time.Time
+	LastRunAt        *time.Time
+	NextRunAt        *time.Time
 }
 
 // Special values of the staleness alert limits (Policy.StaleAfterHours,
@@ -819,7 +825,7 @@ type AuditLog struct {
 	Details      string    `gorm:"type:text;not null;default:'{}'"` // JSON
 	IPAddress    string    `gorm:"not null;default:''"`
 	// APITokenID and APITokenName identify the API token the request was
-	// made with (ADR 0032); nil and '' for a session. The name is the one the
+	// made with (ADR 0030); nil and '' for a session. The name is the one the
 	// token had then, kept after the token is revoked.
 	APITokenID   *uuid.UUID `gorm:"type:text;index"`
 	APITokenName string     `gorm:"not null;default:''"`

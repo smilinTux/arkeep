@@ -15,7 +15,7 @@ import (
 )
 
 // scopedTokenAuthenticator accepts any API token and hands it the admin role
-// and the given scope (ADR 0032), so the router's own scope check runs on
+// and the given scope (ADR 0030), so the router's own scope check runs on
 // it. The self-backup and recovery kit routes must refuse every scope, write
 // included, which lets an admin token through every other route.
 type scopedTokenAuthenticator struct{ scope string }

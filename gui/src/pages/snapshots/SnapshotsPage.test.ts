@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { mountPage } from '@/test/mount'
+import { createPinia, setActivePinia } from 'pinia'
+import { mountPage, settle } from '@/test/mount'
+import { useAuthStore } from '@/stores/auth'
+import type { User } from '@/types'
 import SnapshotsPage from './SnapshotsPage.vue'
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }))
@@ -146,5 +149,29 @@ describe('SnapshotsPage', () => {
         await wrapper.findAll('button').find((b) => b.text() === 'Clear filters')!.trigger('click')
         await flushPromises()
         expect(sent('/api/v1/snapshots/groups').get('hostname')).toBeNull()
+    })
+
+    it('removes the checked snapshots from the list after confirming', async () => {
+        api.mockImplementation(() => Promise.resolve({ data: { items: [snapshot('s1'), snapshot('s2'), snapshot('s3')], total: 3 } }))
+        const pinia = createPinia()
+        setActivePinia(pinia)
+        useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role: 'admin' } as User
+        const { wrapper } = await mountPage(SnapshotsPage, { path: '/snapshots?view=list', pinia, stubs: STUBS })
+
+        const boxes = wrapper.findAll('[data-testid="select-row"]')
+        await boxes[0]!.trigger('click')
+        await boxes[2]!.trigger('click')
+        await settle()
+        await wrapper.get('[data-testid="bulk-delete"]').trigger('click')
+        await settle()
+        // The dialog says the data stays in the repository.
+        expect(wrapper.text()).toContain('Delete 2 snapshots?')
+        expect(wrapper.text()).toContain('Their data stays in the repository')
+
+        await wrapper.get('[data-testid="confirm-bulk-delete"]').trigger('click')
+        await settle()
+        expect(api).toHaveBeenCalledWith('/api/v1/snapshots/s1', { method: 'DELETE' })
+        expect(api).toHaveBeenCalledWith('/api/v1/snapshots/s3', { method: 'DELETE' })
+        expect(api).not.toHaveBeenCalledWith('/api/v1/snapshots/s2', expect.anything())
     })
 })

@@ -8,10 +8,10 @@
 import { RouterLink } from 'vue-router'
 import { Skeleton } from '@/components/ui/skeleton'
 import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
-import { useNow } from '@/composables/useNow'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { jobTypeLabel } from '@/lib/jobUtils'
-import { formatDateTime, formatElapsed } from '@/lib/format'
+import { formatDateTime } from '@/lib/format'
 import type { Job } from '@/types'
 
 withDefaults(defineProps<{
@@ -27,9 +27,6 @@ withDefaults(defineProps<{
     /** A short note on a run, e.g. how much data a check read; '' for none. */
     detail?: (job: Job) => string
 }>(), { loading: false, showType: true, showTarget: true, rows: 3, detail: undefined })
-
-// Ticks the duration of running jobs.
-const now = useNow()
 </script>
 
 <template>
@@ -55,7 +52,7 @@ const now = useNow()
                 </span>
                 <span class="flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground tabular-nums">
                     <span v-if="job.started_at" class="hidden sm:inline">
-                        {{ formatElapsed(job.started_at, job.ended_at, now) }}
+                        <LiveDuration :started-at="job.started_at" :ended-at="job.ended_at" :live="job.status === 'running'" />
                     </span>
                     <TimeAgo :value="job.started_at || job.created_at" />
                 </span>

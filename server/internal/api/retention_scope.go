@@ -208,7 +208,7 @@ func (h *DestinationHandler) loadRetentionDestination(w http.ResponseWriter, r *
 // with the requested repository-wide settings and the destination's saved
 // keep rules (counts, keep-within and keep-tag), and returns what would be
 // kept and removed. Nothing is changed. Like the sweep it previews, it uses
-// the destination's maintenance credentials when it has them (ADR 0030).
+// the destination's maintenance credentials when it has them (ADR 0031).
 func (h *DestinationHandler) PreviewRetentionScope(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(w, r, "id")
 	if !ok {
@@ -253,8 +253,7 @@ func (h *DestinationHandler) PreviewRetentionScope(w http.ResponseWriter, r *htt
 	}
 	options, _ := destutil.RetentionOptions(dest) // checked by loadRetentionDestination
 
-	// The sweep forgets with the maintenance credentials: so does its
-	// preview, which also proves they can read the repository.
+	// The same repository and credentials as the sweep itself (ADR 0031).
 	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	payload := forgetPreviewPayload{
 		Type:         dest.Type,

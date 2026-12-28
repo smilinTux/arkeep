@@ -12,11 +12,22 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { BriefcaseBusiness, CalendarDays, FilterX, X } from '@lucide/vue'
+import { BriefcaseBusiness, CalendarDays, FilterX, X, XCircle } from '@lucide/vue'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { useAuthStore } from '@/stores/auth'
 import { AsyncCombobox } from '@/components/ui/async-combobox'
 import DateRangeFilter from '@/components/shared/DateRangeFilter.vue'
 import { dayRangeFromQuery, dayRangeToInstants, type DayRange } from '@/lib/dateRange'
-import { formatCount } from '@/lib/format'
+import { formatCount, formatDateTime } from '@/lib/format'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -24,14 +35,17 @@ import { requestOrder } from '@/lib/requestOrder'
 import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Job, JobStatus, JobType } from '@/types'
 import { destinationFailureSummary, isPartial, jobTypeLabel } from '@/lib/jobUtils'
-import { formatElapsed } from '@/lib/format'
 import { formatCalendarDate } from '@/lib/calendar'
 import JobRunStatus from '@/components/jobs/JobRunStatus.vue'
+import LiveDuration from '@/components/shared/LiveDuration.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
-import { useNow } from '@/composables/useNow'
+import BulkActionBar from '@/components/shared/BulkActionBar.vue'
+import BulkSummary from '@/components/shared/BulkSummary.vue'
+import { useSelection } from '@/composables/useSelection'
+import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -56,8 +70,6 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 
 const pageSize = 50
-// Ticks the duration of running jobs.
-const now = useNow()
 
 // Initialise filters and page from the URL query string so that state is
 // preserved when the user navigates back from a job detail page, and a
@@ -288,6 +300,34 @@ async function goToPage(p: number) {
     await fetchJobs()
 }
 
+// ---------------------------------------------------------------------------
+// Bulk cancel (admins): only jobs that have not ended can be checked
+// ---------------------------------------------------------------------------
+
+const authStore = useAuthStore()
+const CANCELLABLE: JobStatus[] = ['pending', 'waiting', 'running']
+const selection = useSelection(jobs, (job) => CANCELLABLE.includes(job.status))
+const { count: selectedCount, keep, clear: clearSelection, selected } = selection
+const bulkBusy = ref(false)
+const bulkSummary = ref<BulkSummaryData | null>(null)
+const bulkCancelOpen = ref(false)
+
+async function confirmBulkCancel() {
+    bulkCancelOpen.value = false
+    bulkBusy.value = true
+    bulkSummary.value = null
+    try {
+        const result = await runBulk(selected.value,
+            (job) => api(`/api/v1/jobs/${job.id}/cancel`, { method: 'POST' }), t('bulk.failedFallback'))
+        bulkSummary.value = summarize(t('jobDetail.cancelJob'), result,
+            (job) => `${job.policy_name || jobTypeLabel(job.type)} (${formatDateTime(job.created_at)})`)
+        keep(result.failed.map((f) => f.item))
+        await fetchJobs({ quiet: true })
+    } finally {
+        bulkBusy.value = false
+    }
+}
+
 function loadLabels() {
     void loadLabel('agent', agentIdFilter.value)
     void loadLabel('policy', policyIdFilter.value)
@@ -379,8 +419,18 @@ useLiveRefresh('jobs', fetchJobs)
             </div>
         </section>
 
+        <!-- Bulk cancel of the checked jobs -->
+        <BulkSummary v-if="bulkSummary" :summary="bulkSummary" @dismiss="bulkSummary = null" />
+        <BulkActionBar :count="selectedCount" :busy="bulkBusy" @clear="clearSelection">
+            <Button size="sm" variant="destructive" :disabled="bulkBusy" data-testid="bulk-cancel" @click="bulkCancelOpen = true">
+                <XCircle class="w-4 h-4" />
+                {{ t('jobDetail.cancelJob') }}
+            </Button>
+        </BulkActionBar>
+
         <ResponsiveList :items="jobs" :columns="columns" :loading="loading" :label="t('jobs.title')"
-            :to="(job) => `/jobs/${job.id}`" :row-label="(job) => t('jobs.viewJob', { name: job.policy_name })">
+            :to="(job) => `/jobs/${job.id}`" :row-label="(job) => t('jobs.viewJob', { name: job.policy_name })"
+            :selection="authStore.isAdmin ? selection : undefined" :select-name="(job) => job.policy_name || jobTypeLabel(job.type)">
             <!-- A maintenance job has no policy: its card is titled by its type -->
             <template #policy="{ item: job, card }">{{ job.policy_name || (card ? jobTypeLabel(job.type) : '') }}</template>
             <template #type="{ item: job, card }">
@@ -398,7 +448,7 @@ useLiveRefresh('jobs', fetchJobs)
                 <TimeAgo :value="job.started_at" />
             </template>
             <template #duration="{ item: job }">
-                {{ formatElapsed(job.started_at, job.ended_at, now) }}
+                <LiveDuration :started-at="job.started_at" :ended-at="job.ended_at" :live="job.status === 'running'" />
             </template>
             <template #empty>
                 <EmptyState :icon="BriefcaseBusiness" :title="hasFilters ? t('jobFilters.noMatch') : t('jobs.empty')"
@@ -432,4 +482,20 @@ useLiveRefresh('jobs', fetchJobs)
         </div>
 
     </div>
+
+    <!-- Bulk cancel confirmation -->
+    <AlertDialog :open="bulkCancelOpen" @update:open="bulkCancelOpen = $event">
+        <AlertDialogContent>
+            <AlertDialogHeader>
+                <AlertDialogTitle>{{ t('jobs.bulkCancelTitle', selectedCount, { named: { n: selectedCount } }) }}</AlertDialogTitle>
+                <AlertDialogDescription>{{ t('jobs.bulkCancelBody') }}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+                <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" data-testid="confirm-bulk-cancel" @click="confirmBulkCancel">
+                    {{ t('jobDetail.cancelJob') }}
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
 </template>

@@ -339,3 +339,63 @@ func TestRunOnce_RecordFailureSendsNothing(t *testing.T) {
 		t.Errorf("sent %v while the breach could not be recorded", got)
 	}
 }
+
+// TestRunOnce_CountsFromWhenWatched: the time before an alert was turned on,
+// a policy re-enabled or a schedule changed is not held against the subject.
+func TestRunOnce_CountsFromWhenWatched(t *testing.T) {
+	ctx := context.Background()
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	watchedFrom := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	// Enabled again after months: its last backup is old.
+	policy := db.Policy{Name: "resumed", Schedule: "0 2 * * *", Enabled: true, StaleAfterHours: db.StaleAuto, StaleWatchedFrom: &watchedFrom}
+	policy.ID, policy.CreatedAt = uuid.New(), created
+	// An old destination whose check has just been turned on, never run.
+	dest := db.Destination{Name: "nas", Enabled: true, CheckEnabled: true, CheckSchedule: "0 2 * * *",
+		CheckStaleAfterHours: db.StaleAuto, CheckStaleWatchedFrom: &watchedFrom}
+	dest.ID, dest.CreatedAt = uuid.New(), created
+	store := &fakeStore{
+		policies:     []db.Policy{policy},
+		destinations: []db.Destination{dest},
+		lastBackups:  map[uuid.UUID]repositories.LastRun{policy.ID: {EndedAt: created.Add(time.Hour)}},
+	}
+	notif := &fakeNotifier{}
+	svc := newTestService(store, notif)
+
+	svc.RunOnce(ctx, watchedFrom.Add(47*time.Hour))
+	if got := notif.take(); len(got) != 0 {
+		t.Fatalf("within the limit since it is watched: sent %v", got)
+	}
+	svc.RunOnce(ctx, watchedFrom.Add(49*time.Hour))
+	if got := notif.take(); len(got) != 2 || got[0].resolved || got[1].resolved {
+		t.Fatalf("past the limit since it is watched: sent %v, want two breaches", got)
+	}
+}
+
+// TestRunOnce_LimitChangeIsNoRecovery: a breach that ends because the limit
+// or the schedule changed, not because of a success, is cleared silently.
+func TestRunOnce_LimitChangeIsNoRecovery(t *testing.T) {
+	ctx := context.Background()
+	created := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	policy := db.Policy{Name: "p", Schedule: "0 2 * * *", Enabled: true, StaleAfterHours: 24}
+	policy.ID, policy.CreatedAt = uuid.New(), created
+	store := &fakeStore{
+		policies:    []db.Policy{policy},
+		lastBackups: map[uuid.UUID]repositories.LastRun{policy.ID: {EndedAt: created}},
+	}
+	notif := &fakeNotifier{}
+	svc := newTestService(store, notif)
+
+	svc.RunOnce(ctx, created.Add(25*time.Hour))
+	if got := notif.take(); len(got) != 1 {
+		t.Fatalf("breach: sent %v, want one", got)
+	}
+	store.policies[0].StaleAfterHours = 100
+	svc.RunOnce(ctx, created.Add(26*time.Hour))
+	if got := notif.take(); len(got) != 0 {
+		t.Errorf("limit raised: sent %v, want nothing", got)
+	}
+	if store.policies[0].StaleSince != nil {
+		t.Error("the breach was not cleared")
+	}
+}

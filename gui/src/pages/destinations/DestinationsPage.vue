@@ -25,6 +25,12 @@ import {
   Globe,
   Network,
   Cloud,
+  Power,
+  PowerOff,
+  Wrench,
+  Play,
+  ShieldCheck,
+  ChevronDown,
 } from '@lucide/vue'
 import { EMPTY_VALUE, formatBytes, formatDateTime } from '@/lib/format'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
@@ -41,7 +47,12 @@ import ImportSnapshotsDialog from '@/components/destinations/ImportSnapshotsDial
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import BulkActionBar from '@/components/shared/BulkActionBar.vue'
+import BulkSummary from '@/components/shared/BulkSummary.vue'
+import { useSelection } from '@/composables/useSelection'
+import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
 import { toast } from '@/composables/useToast'
+import MaintenanceBadge from '@/components/destinations/MaintenanceBadge.vue'
 import DestinationDeleteDialog from '@/components/destinations/DestinationDeleteDialog.vue'
 
 interface DestinationListResponse {
@@ -216,6 +227,45 @@ async function onDeleted() {
 }
 
 // ---------------------------------------------------------------------------
+// Bulk actions (admins) on the checked destinations
+// ---------------------------------------------------------------------------
+
+const selection = useSelection(destinations)
+const { count: selectedCount, keep, clear: clearSelection, selected } = selection
+const bulkBusy = ref(false)
+const bulkSummary = ref<BulkSummaryData | null>(null)
+
+// bulk runs one action on every checked destination, then shows what it did
+// and leaves checked the destinations it failed on.
+async function bulk(action: string, run: (dest: Destination) => Promise<unknown>) {
+  bulkBusy.value = true
+  bulkSummary.value = null
+  try {
+    const result = await runBulk(selected.value, run, t('bulk.failedFallback'))
+    bulkSummary.value = summarize(action, result, (d) => d.name)
+    keep(result.failed.map((f) => f.item))
+    await fetchDestinations({ quiet: true })
+  } finally {
+    bulkBusy.value = false
+  }
+}
+
+function bulkSetEnabled(enabled: boolean) {
+  return bulk(enabled ? t('bulk.enable') : t('bulk.disable'), (d) =>
+    api(`/api/v1/destinations/${d.id}`, { method: 'PATCH', body: { enabled } }))
+}
+
+function bulkSetMaintenance(enabled: boolean) {
+  return bulk(enabled ? t('repair.maintenance.start') : t('repair.maintenance.end'), (d) =>
+    api(`/api/v1/destinations/${d.id}/maintenance`, { method: 'PUT', body: { enabled } }))
+}
+
+function bulkTrigger(kind: 'retention' | 'check') {
+  return bulk(kind === 'retention' ? t('destinationDetail.runRetentionNow') : t('destinationDetail.runCheckNow'), (d) =>
+    api(`/api/v1/destinations/${d.id}/trigger-${kind}`, { method: 'POST' }))
+}
+
+// ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
 
@@ -252,9 +302,51 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
       </AlertDescription>
     </Alert>
 
+    <!-- Bulk actions on the checked destinations -->
+    <BulkSummary v-if="bulkSummary" :summary="bulkSummary" @dismiss="bulkSummary = null" />
+    <BulkActionBar :count="selectedCount" :busy="bulkBusy" @clear="clearSelection">
+      <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-enable" @click="bulkSetEnabled(true)">
+        <Power class="w-4 h-4" />
+        {{ t('bulk.enable') }}
+      </Button>
+      <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-disable" @click="bulkSetEnabled(false)">
+        <PowerOff class="w-4 h-4" />
+        {{ t('bulk.disable') }}
+      </Button>
+      <!-- Less frequent actions: maintenance mode, retention and checks. -->
+      <DropdownMenu>
+        <DropdownMenuTrigger as-child>
+          <Button size="sm" variant="outline" :disabled="bulkBusy" data-testid="bulk-more">
+            {{ t('bulk.more') }}
+            <ChevronDown class="w-4 h-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start">
+          <DropdownMenuItem data-testid="bulk-maintenance-start" @click="bulkSetMaintenance(true)">
+            <Wrench class="w-4 h-4" />
+            {{ t('repair.maintenance.start') }}
+          </DropdownMenuItem>
+          <DropdownMenuItem data-testid="bulk-maintenance-end" @click="bulkSetMaintenance(false)">
+            <Wrench class="w-4 h-4" />
+            {{ t('repair.maintenance.end') }}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem data-testid="bulk-retention" @click="bulkTrigger('retention')">
+            <Play class="w-4 h-4" />
+            {{ t('destinationDetail.runRetentionNow') }}
+          </DropdownMenuItem>
+          <DropdownMenuItem data-testid="bulk-check" @click="bulkTrigger('check')">
+            <ShieldCheck class="w-4 h-4" />
+            {{ t('destinationDetail.runCheckNow') }}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </BulkActionBar>
+
     <ResponsiveList :items="destinations" :columns="columns" :loading="loading" :sort="listSort"
       :label="t('destinations.title')" :to="(dest) => `/destinations/${dest.id}`"
-      :row-label="(dest) => t('destinations.viewDestination', { name: dest.name })">
+      :row-label="(dest) => t('destinations.viewDestination', { name: dest.name })"
+      :selection="authStore.isAdmin ? selection : undefined" :select-name="(dest) => dest.name">
       <template #name="{ item: dest }">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           {{ dest.name }}
@@ -285,6 +377,7 @@ useLiveRefresh(['destinations', 'policies', 'jobs'], fetchDestinations)
       <template #status="{ item: dest }">
         <div class="flex items-center gap-2">
           <StatusBadge v-if="!dest.enabled" status="idle" :label="t('common.disabled')" />
+          <MaintenanceBadge v-if="dest.maintenance" :maintenance="dest.maintenance" />
           <!-- Destination locks: the jobs holding the repository; links
                to the oldest one (issues #290, #319). -->
           <RouterLink v-if="dest.locks.length" :to="{ name: 'job-detail', params: { id: dest.locks[0].job_id } }"

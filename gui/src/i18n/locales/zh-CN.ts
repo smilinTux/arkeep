@@ -293,6 +293,21 @@ const zhCN: MessageSchema = {
     zoneSuffix: '（{zone}）',
     invalid: '不是有效的 cron 表达式',
   },
+  bulk: {
+    more: '更多',
+    actions: '批量操作',
+    selected: '已选择 {n} 项',
+    clear: '清除选择',
+    selectAll: '选择本页所有行',
+    selectRow: '选择 {name}',
+    enable: '启用',
+    disable: '禁用',
+    succeeded: '{n} 项成功',
+    failed: '{n} 项失败',
+    failure: '{name}：{error}',
+    dismiss: '关闭',
+    failedFallback: '失败',
+  },
   staleAlert: {
     auto: '自动',
     custom: '自定义',
@@ -1125,6 +1140,8 @@ const zhCN: MessageSchema = {
     enableToRun: '启用策略后才能运行备份。',
     duplicate: '复制',
     showing: '显示第 {from}–{to} 个，共 {total} 个策略',
+    bulkDeleteTitle: '删除 {n} 个策略？',
+    bulkDeleteBody: '将清除它们保存的仓库密码并移除计划运行。已有快照仍会列出，存储上的备份数据不受影响。此操作无法撤销。',
     deleteTitle: '删除策略？',
     deleteBody:
       '{name} 将被删除，其保存的仓库密码也会被清除。此策略的所有计划运行都会被移除。现有快照仍会保留，存储上的备份数据不会被改动。此操作无法撤销。',
@@ -1251,7 +1268,6 @@ const zhCN: MessageSchema = {
     notScheduled: '未计划',
     repoSize: '仓库大小',
     retentionSchedule: '保留计划',
-    inMaintenance: '维护中',
     created: '创建时间',
     retention: '保留规则',
     appendOnlyWarning:
@@ -1600,6 +1616,8 @@ const zhCN: MessageSchema = {
     },
     cronExpression: 'Cron 表达式',
     destinations: '目标存储',
+    localElsewhere:
+      '此本地路径是为 {agent} 设置的。除非它是两台机器都挂载的网络共享，否则此策略的代理会写入其自身机器上的相同路径。要将备份存储到 {agent}，请使用 SFTP 或 REST 目标存储。',
     destinationsHelp: '选择备份的存储位置。使用 ↑↓ 调整优先级顺序。',
     searchDestinations: '搜索目标存储…',
     noMatchingDestinations: '没有匹配的目标存储。',
@@ -1984,6 +2002,8 @@ const zhCN: MessageSchema = {
     compare: '与上一个快照比较',
     restore: '恢复',
     showing: '显示第 {from}–{to} 个，共 {total} 个快照',
+    bulkDeleteTitle: '删除 {n} 个快照？',
+    bulkDeleteBody: '它们将从 Arkeep 的列表中移除。其数据仍保留在仓库中，下次快照同步会将其作为导入快照重新添加。要从仓库中删除快照，请使用保留策略。',
     deleteTitle: '删除快照？',
     deleteBody:
       '快照 {id} 将从 Arkeep 列表中移除。其数据仍保留在仓库中，下一次快照同步会将其作为已导入快照重新加入。如需从仓库中删除快照，请使用保留规则。',
@@ -2426,6 +2446,8 @@ const zhCN: MessageSchema = {
     clear: '清除日期',
   },
   jobs: {
+    bulkCancelTitle: '取消 {n} 个任务？',
+    bulkCancelBody: '运行中的任务会在其代理上停止；等待中的任务会在开始前被取消。被取消的备份不会生成新快照。',
     clearDay: '显示所有日期，而不只是 {day}',
     destinationsFailed: '{total} 个目标存储中有 {failed} 个失败',
     title: '任务',

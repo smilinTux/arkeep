@@ -5,6 +5,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
@@ -107,7 +108,15 @@ func New(cfg Config) (*gorm.DB, error) {
 		// Open the connection manually via database/sql using the modernc driver
 		// (registered as "sqlite"), then hand the existing *sql.DB to GORM so it
 		// does not try to open a second connection with go-sqlite3.
-		sqlDB, err = sql.Open("sqlite", withSQLitePragmas(cfg.DSN))
+		dsn := withSQLitePragmas(cfg.DSN)
+		if walDSN := withSQLiteWAL(dsn); walDSN != dsn {
+			if err := probeSQLiteWAL(walDSN); err != nil {
+				cfg.Logger.Warn("SQLite write-ahead log not available for this database, using the slower rollback journal", zap.Error(err))
+			} else {
+				dsn = walDSN
+			}
+		}
+		sqlDB, err = sql.Open("sqlite", dsn)
 		if err != nil {
 			return nil, fmt.Errorf("db: failed to open sqlite: %w", err)
 		}
@@ -158,13 +167,85 @@ func New(cfg Config) (*gorm.DB, error) {
 //     it ON DELETE CASCADE is ignored and deletes leave orphan rows.
 //   - secure_delete: overwrite freed content with zeros, so a value removed by
 //     an UPDATE or DELETE, such as the credentials wiped when a destination is
-//     deleted (issue #289), does not stay readable in the database file.
+//     deleted (issue #289), does not stay readable in the database file. See
+//     EmptyWAL for the write-ahead log.
 func withSQLitePragmas(dsn string) string {
 	sep := "?"
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
 	return dsn + sep + "_pragma=foreign_keys(1)&_pragma=secure_delete(1)"
+}
+
+// withSQLiteWAL adds to dsn the write-ahead log and the synchronous mode SQLite
+// recommends with it, unless dsn sets either itself. The default rollback
+// journal syncs the disk several times per write, which took hundreds of
+// milliseconds on a NAS and made the claim of a backup's destinations time out
+// (issue #578).
+//
+// With synchronous=NORMAL a power cut can lose the last writes, never corrupt
+// the database; a crash of the server alone loses nothing.
+func withSQLiteWAL(dsn string) string {
+	if _, params, _ := strings.Cut(strings.ToLower(dsn), "?"); strings.Contains(params, "journal_mode") || strings.Contains(params, "synchronous") {
+		return dsn
+	}
+	return dsn + "&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+}
+
+// walCleanInterval is how often CleanWAL empties the write-ahead log.
+const walCleanInterval = 5 * time.Minute
+
+// EmptyWAL moves the write-ahead log of a SQLite database into the database
+// file and empties it. secure_delete does not reach the log: until then it
+// still holds the values an UPDATE or DELETE removed, such as the credentials
+// of a deleted destination (issue #289). It does nothing on PostgreSQL and on
+// a SQLite database without a write-ahead log.
+func EmptyWAL(ctx context.Context, database *gorm.DB) error {
+	if database.Name() != "sqlite" {
+		return nil
+	}
+	if err := database.WithContext(ctx).Exec("PRAGMA wal_checkpoint(TRUNCATE)").Error; err != nil {
+		return fmt.Errorf("db: failed to empty the write-ahead log: %w", err)
+	}
+	return nil
+}
+
+// CleanWAL runs EmptyWAL every walCleanInterval until ctx is cancelled, so that
+// a replaced secret does not stay in the log until the server stops.
+func CleanWAL(ctx context.Context, database *gorm.DB, logger *zap.Logger) {
+	if database.Name() != "sqlite" {
+		return
+	}
+	ticker := time.NewTicker(walCleanInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := EmptyWAL(ctx, database); err != nil && ctx.Err() == nil {
+				logger.Warn("write-ahead log not emptied, retrying later", zap.Error(err))
+			}
+		}
+	}
+}
+
+// probeSQLiteWAL reports why the database at dsn cannot use a write-ahead log:
+// it needs shared memory, which some network file systems do not provide.
+func probeSQLiteWAL(dsn string) error {
+	probe, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = probe.Close() }()
+	var mode string
+	if err := probe.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		return err
+	}
+	if mode != "wal" {
+		return fmt.Errorf("journal mode is %q", mode)
+	}
+	return nil
 }
 
 // runMigrations applies all pending up-migrations from the embedded SQL files.
@@ -202,6 +283,10 @@ func runMigrations(sqlDB *sql.DB, driver string, log *zap.Logger) error {
 		}
 	}
 
+	if err := bridgeLinearForkDatabase(sqlDB, driver, log); err != nil {
+		return fmt.Errorf("failed to convert a database of an earlier fork release: %w", err)
+	}
+
 	if driver == "sqlite" {
 		if err := repairSQLiteMigration43(m, sqlDB, log); err != nil {
 			return fmt.Errorf("failed to repair migration 43: %w", err)
@@ -211,42 +296,11 @@ func runMigrations(sqlDB *sql.DB, driver string, log *zap.Logger) error {
 	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
 		return fmt.Errorf("failed to apply migrations: %w", err)
 	}
-	if err := requireMigration61Columns(m, sqlDB, driver); err != nil {
+	if err := runForkMigrations(sqlDB, driver); err != nil {
 		return err
 	}
 
 	log.Info("database migrations applied successfully")
-	return nil
-}
-
-// requireMigration61Columns refuses a database recorded at version 61 or
-// later that lacks users.two_factor_disabled_at. Pre-release builds of the
-// server self-backup ran an earlier 000061 without that column; migrate
-// trusts the recorded version and never adds it, and the server would only
-// fail later, on the first login or two-factor change, with a bare SQL error.
-//
-// Retire this guard, or move its check, when a later migration drops or
-// renames users.two_factor_disabled_at: from then on a database past that
-// migration lacks the column by design and would be refused here.
-func requireMigration61Columns(m *migrate.Migrate, sqlDB *sql.DB, driver string) error {
-	version, _, err := m.Version()
-	if err != nil || version < 61 {
-		return nil
-	}
-	q := `SELECT count(*) FROM pragma_table_info('users') WHERE name = 'two_factor_disabled_at'`
-	if driver == "postgres" {
-		q = `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'two_factor_disabled_at'`
-	}
-	var n int
-	if err := sqlDB.QueryRow(q).Scan(&n); err != nil {
-		return fmt.Errorf("check the schema of migration 61: %w", err)
-	}
-	if n == 0 {
-		return fmt.Errorf("the database is at migration %d but has no column users.two_factor_disabled_at: "+
-			"a pre-release build of the server self-backup ran an earlier migration 61 on it. "+
-			"Restore a backup taken before that build, or, with the server stopped, add the column by hand: "+
-			"ALTER TABLE users ADD COLUMN two_factor_disabled_at TIMESTAMP NULL", version)
-	}
 	return nil
 }
 

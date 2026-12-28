@@ -10,12 +10,12 @@ import (
 )
 
 // Secrets of the maintenance credential set, which a backup must never carry
-// (ADR 0030). Each one is searched for in the raw payload bytes, so no field,
+// (ADR 0031). Each one is searched for in the raw payload bytes, so no field,
 // present or future, can carry it unnoticed.
 var maintenanceSecrets = []string{"MAINTENANCEKEY", "maintenance-secret", "maintenance-user", "maintenance-pass", "maintenance.example.com"}
 
 // TestBackupPayload_NeverCarriesMaintenanceCredentials is the core guarantee of
-// ADR 0030: whatever the destination type and whoever the maintenance agent
+// ADR 0031: whatever the destination type and whoever the maintenance agent
 // is, a backup job's payload holds the backup credentials and nothing of the
 // maintenance credentials.
 func TestBackupPayload_NeverCarriesMaintenanceCredentials(t *testing.T) {

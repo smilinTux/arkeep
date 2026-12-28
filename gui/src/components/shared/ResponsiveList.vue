@@ -29,6 +29,8 @@ import {
 } from '@/components/ui/table'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
 import type { ListSort } from '@/composables/useListSort'
+import type { ListSelection } from '@/composables/useSelection'
+import { Checkbox } from '@/components/ui/checkbox'
 import type { ListColumn } from './listColumns'
 
 const props = withDefaults(defineProps<{
@@ -49,6 +51,10 @@ const props = withDefaults(defineProps<{
     expanded?: (item: T) => boolean
     /** Sort state of a server-sorted list (useListSort). */
     sort?: ListSort
+    /** Row checkboxes for bulk actions (useSelection); none when undefined. */
+    selection?: ListSelection<T>
+    /** Name of a row in its checkbox's label; its rowLabel or id otherwise. */
+    selectName?: (item: T) => string
     /** Accessible name of the list. */
     label?: string
     /** No border of its own, for a list inside a card or a bordered box. */
@@ -62,6 +68,8 @@ const props = withDefaults(defineProps<{
     rowLabel: undefined,
     expanded: undefined,
     sort: undefined,
+    selection: undefined,
+    selectName: undefined,
     label: undefined,
     flush: false,
 })
@@ -100,12 +108,16 @@ const FROM: Record<NonNullable<ListColumn['from']>, string> = {
     xl: 'hidden @4xl:table-cell',
 }
 
-const tableColumnCount = computed(() => props.columns.length + (hasActions.value ? 1 : 0))
+const tableColumnCount = computed(() => props.columns.length + (hasActions.value ? 1 : 0) + (props.selection ? 1 : 0))
 const titleColumn = computed(() => props.columns.find((c) => c.mobile === 'title') ?? props.columns[0])
 const statusColumns = computed(() => props.columns.filter((c) => c.mobile === 'status'))
 const metaColumns = computed(() =>
     props.columns.filter((c) => c !== titleColumn.value && (c.mobile ?? 'meta') === 'meta'),
 )
+
+function selectLabel(item: T): string {
+    return t('bulk.selectRow', { name: props.selectName?.(item) ?? props.rowLabel?.(item) ?? item.id })
+}
 
 function interactive(item: T): boolean {
     return !!(props.to || props.select) && (props.selectable?.(item) ?? true)
@@ -178,6 +190,12 @@ const sortValue = computed({
                 </NativeSelect>
             </label>
 
+            <label v-if="selection?.any.value" class="flex items-center gap-2 px-4 text-sm text-muted-foreground">
+                <Checkbox :model-value="selection.allState.value" :disabled="loading" data-testid="select-all"
+                    @update:model-value="selection.toggleAll()" />
+                {{ t('bulk.selectAll') }}
+            </label>
+
             <div :class="{ 'rounded-md border': !flush }">
                 <ul v-if="loading" class="divide-y" :aria-label="label" aria-busy="true">
                     <li v-for="n in skeletonRows" :key="n" class="flex flex-col gap-2 px-4 py-3">
@@ -194,6 +212,9 @@ const sortValue = computed({
                     <li v-for="item in items" :key="item.id" data-testid="list-card"
                         class="relative flex items-start gap-2 px-4 py-3 transition-colors"
                         :class="{ 'hover:bg-muted/50 has-[[data-row-link]:focus-visible]:bg-muted/50': interactive(item) }">
+                        <Checkbox v-if="selection?.selectable(item)" class="relative z-10 mt-1 mr-1"
+                            :model-value="selection.isSelected(item)" :aria-label="selectLabel(item)" data-testid="select-row"
+                            @update:model-value="selection.toggle(item, $event === true)" />
                         <div class="flex min-w-0 flex-1 flex-col gap-1">
                             <div class="flex items-start justify-between gap-2">
                                 <div class="min-w-0 break-words font-medium" :class="titleColumn?.class">
@@ -236,6 +257,11 @@ const sortValue = computed({
             <Table>
                 <TableHeader>
                     <TableRow>
+                        <TableHead v-if="selection" class="w-10">
+                            <Checkbox :model-value="selection.allState.value" :disabled="loading || !selection.any.value"
+                                :aria-label="t('bulk.selectAll')" data-testid="select-all"
+                                @update:model-value="selection.toggleAll()" />
+                        </TableHead>
                         <template v-for="c in columns" :key="c.key">
                             <SortableTableHead v-if="sort && c.sort" :label="c.label ?? ''"
                                 :class="cn(c.from && FROM[c.from], c.headClass)"
@@ -254,6 +280,7 @@ const sortValue = computed({
                 <TableBody>
                     <template v-if="loading">
                         <TableRow v-for="n in skeletonRows" :key="n">
+                            <TableCell v-if="selection" />
                             <TableCell v-for="c in columns" :key="c.key" :class="c.from && FROM[c.from]">
                                 <Skeleton class="h-4 w-full" />
                             </TableCell>
@@ -276,6 +303,12 @@ const sortValue = computed({
                                 :aria-expanded="interactive(item) && select && expanded ? expanded(item) : undefined"
                                 @click="choose(item)"
                                 @keyup.enter.self="choose(item)">
+                                <!-- Checking a row does not open it -->
+                                <TableCell v-if="selection" @click.stop @keyup.enter.stop>
+                                    <Checkbox v-if="selection.selectable(item)" :model-value="selection.isSelected(item)"
+                                        :aria-label="selectLabel(item)" data-testid="select-row"
+                                        @update:model-value="selection.toggle(item, $event === true)" />
+                                </TableCell>
                                 <TableCell v-for="c in columns" :key="c.key" :class="cn(c.from && FROM[c.from], c.class)">
                                     <slot v-if="$slots[c.key]" :name="c.key" :item="item" :card="false" />
                                     <template v-else>{{ field(item, c.key) }}</template>

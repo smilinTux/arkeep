@@ -31,6 +31,10 @@ import EmptyState from '@/components/shared/EmptyState.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import BulkActionBar from '@/components/shared/BulkActionBar.vue'
+import BulkSummary from '@/components/shared/BulkSummary.vue'
+import { useSelection } from '@/composables/useSelection'
+import { runBulk, summarize, type BulkSummaryData } from '@/lib/bulk'
 import type { PageAction } from '@/components/shared/pageActions'
 import { toast } from '@/composables/useToast'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -354,6 +358,33 @@ async function confirmDelete() {
 }
 
 // ---------------------------------------------------------------------------
+// Bulk delete (admins): removes the checked snapshots from Arkeep's list
+// ---------------------------------------------------------------------------
+
+const selection = useSelection(snapshots)
+const { count: selectedCount, keep, clear: clearSelection, selected } = selection
+const bulkBusy = ref(false)
+const bulkSummary = ref<BulkSummaryData | null>(null)
+const bulkDeleteOpen = ref(false)
+
+async function confirmBulkDelete() {
+    bulkDeleteOpen.value = false
+    bulkBusy.value = true
+    bulkSummary.value = null
+    try {
+        const result = await runBulk(selected.value,
+            (s) => api(`/api/v1/snapshots/${s.id}`, { method: 'DELETE' }), t('snapshots.deleteFailed'))
+        bulkSummary.value = summarize(t('common.delete'), result, (s) => abbreviate(s.restic_snapshot_id))
+        keep(result.failed.map((f) => f.item))
+        await fetchSnapshots({ quiet: true })
+        // A page emptied by deletions shows the previous one.
+        if (snapshots.value.length === 0 && page.value > 1) await goToPage(page.value - 1)
+    } finally {
+        bulkBusy.value = false
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Sync
 // ---------------------------------------------------------------------------
 
@@ -502,6 +533,15 @@ useLiveRefresh('snapshots', refresh)
             </div>
         </div>
 
+        <!-- Bulk delete of the checked snapshots -->
+        <BulkSummary v-if="view === 'list' && bulkSummary" :summary="bulkSummary" @dismiss="bulkSummary = null" />
+        <BulkActionBar v-if="view === 'list'" :count="selectedCount" :busy="bulkBusy" @clear="clearSelection">
+            <Button size="sm" variant="destructive" :disabled="bulkBusy" data-testid="bulk-delete" @click="bulkDeleteOpen = true">
+                <Trash2 class="w-4 h-4" />
+                {{ t('common.delete') }}
+            </Button>
+        </BulkActionBar>
+
         <!-- Grouped by policy and host -->
         <div v-if="view === 'grouped'" class="flex flex-col gap-4" data-testid="snapshot-groups">
             <template v-if="loading">
@@ -570,7 +610,8 @@ useLiveRefresh('snapshots', refresh)
         </div>
 
         <!-- One row per snapshot: a table, or cards on a phone -->
-        <ResponsiveList v-else :items="snapshots" :columns="columns" :loading="loading" :label="t('snapshots.title')">
+        <ResponsiveList v-else :items="snapshots" :columns="columns" :loading="loading" :label="t('snapshots.title')"
+            :selection="authStore.isAdmin ? selection : undefined" :select-name="(s) => abbreviate(s.restic_snapshot_id)">
             <template #policy="{ item: snapshot }">
                 <div class="font-medium">{{ snapshot.policy_name || t('snapshotGroups.noPolicy') }}</div>
                 <div v-if="snapshot.hostname || snapshot.agent_name" class="text-xs font-normal text-muted-foreground">{{ snapshot.hostname || snapshot.agent_name }}</div>
@@ -679,6 +720,22 @@ useLiveRefresh('snapshots', refresh)
 
     <!-- Restore sheet -->
     <RestoreSheet :open="restoreSheetOpen" :snapshot="restoreSnapshot" @update:open="restoreSheetOpen = $event" />
+
+    <!-- Bulk delete confirmation -->
+    <AlertDialog :open="bulkDeleteOpen" @update:open="bulkDeleteOpen = $event">
+        <AlertDialogContent>
+            <AlertDialogHeader>
+                <AlertDialogTitle>{{ t('snapshots.bulkDeleteTitle', selectedCount, { named: { n: selectedCount } }) }}</AlertDialogTitle>
+                <AlertDialogDescription>{{ t('snapshots.bulkDeleteBody') }}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+                <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" data-testid="confirm-bulk-delete" @click="confirmBulkDelete">
+                    {{ t('common.delete') }}
+                </AlertDialogAction>
+            </AlertDialogFooter>
+        </AlertDialogContent>
+    </AlertDialog>
 
     <!-- Delete confirmation dialog -->
     <AlertDialog :open="deleteDialogOpen" @update:open="deleteDialogOpen = $event">

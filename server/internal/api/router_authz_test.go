@@ -105,7 +105,7 @@ var publicRoutes = []string{
 }
 
 // operateRoutes are the requests other than GET that an operate token may
-// make (ADR 0032). The list is kept apart from apiTokenOperateRoutes on
+// make (ADR 0030). The list is kept apart from apiTokenOperateRoutes on
 // purpose: a route added there changes this test too.
 var operateRoutes = []string{
 	"POST /api/v1/policies/{id}/trigger",
@@ -117,7 +117,7 @@ var operateRoutes = []string{
 }
 
 // sessionOnly reports whether a route manages accounts or credentials, and
-// so refuses every API token, whatever its scope (ADR 0032), or is one of the
+// so refuses every API token, whatever its scope (ADR 0030), or is one of the
 // server self-backup and recovery kit routes, which refuse them too, GET
 // included (ADR 0033).
 func sessionOnly(method, pattern string) bool {
@@ -182,7 +182,7 @@ func tokenRefusal(t *testing.T, resp *http.Response) string {
 }
 
 // TestRouter_APITokenScopes walks every route of the API and checks what each
-// scope of API token may do on it (ADR 0032): a read token makes no request
+// scope of API token may do on it (ADR 0030): a read token makes no request
 // other than GET, an operate token only the requests that start or stop
 // work, a write token everything but the routes that manage accounts and
 // credentials, which refuse every token. A new route is covered as soon as it

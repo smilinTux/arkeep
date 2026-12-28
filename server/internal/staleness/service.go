@@ -13,8 +13,11 @@
 // successful run brings the subject back within its limit. The start of the
 // breach is stored (stale_since), so a restart of the server neither repeats
 // nor loses it. When the subject stops being watched (policy or destination
-// disabled, retention or check turned off, limit turned off) a recorded
-// breach is cleared without a notification: nothing recovered.
+// disabled, retention or check turned off, limit turned off), or its limit or
+// schedule changes, a recorded breach is cleared without a notification:
+// nothing recovered. The count then restarts from that change
+// (stale_watched_from), so that turning an alert on, or a policy back on, does
+// not report the time before it.
 package staleness
 
 import (
@@ -188,7 +191,7 @@ func (s *Service) sweepPolicies(ctx context.Context, now time.Time) {
 			id:         p.ID,
 			name:       p.Name,
 			limit:      limit,
-			since:      p.CreatedAt,
+			since:      watchedSince(p.CreatedAt, p.StaleWatchedFrom),
 			last:       lastSuccess(last, p.ID),
 			staleSince: p.StaleSince,
 			set: func(ctx context.Context, since *time.Time) (bool, error) {
@@ -231,17 +234,26 @@ func (s *Service) sweepDestinations(ctx context.Context, now time.Time) {
 		}
 
 		for _, w := range []watch{
-			{kind: db.StaleKindRetention, limit: retentionLimit, last: lastSuccess(lastRetention, d.ID), staleSince: d.RetentionStaleSince},
-			{kind: db.StaleKindCheck, limit: checkLimit, last: lastSuccess(lastCheck, d.ID), staleSince: d.CheckStaleSince},
+			{kind: db.StaleKindRetention, limit: retentionLimit, since: watchedSince(d.CreatedAt, d.RetentionStaleWatchedFrom), last: lastSuccess(lastRetention, d.ID), staleSince: d.RetentionStaleSince},
+			{kind: db.StaleKindCheck, limit: checkLimit, since: watchedSince(d.CreatedAt, d.CheckStaleWatchedFrom), last: lastSuccess(lastCheck, d.ID), staleSince: d.CheckStaleSince},
 		} {
 			kind := w.kind
-			w.id, w.name, w.since = d.ID, d.Name, d.CreatedAt
+			w.id, w.name = d.ID, d.Name
 			w.set = func(ctx context.Context, since *time.Time) (bool, error) {
 				return s.destinations.SetStaleSince(ctx, d.ID, kind, since)
 			}
 			s.check(ctx, now, w)
 		}
 	}
+}
+
+// watchedSince returns when a subject created at created started to be expected
+// to succeed: watchedFrom once its alert has been restarted.
+func watchedSince(created time.Time, watchedFrom *time.Time) time.Time {
+	if watchedFrom != nil {
+		return *watchedFrom
+	}
+	return created
 }
 
 // lastSuccess returns the end of id's last successful run, nil if none.
@@ -262,7 +274,7 @@ type watch struct {
 	// limit is the staleness limit, 0 when the subject is not watched.
 	limit time.Duration
 	// since is when the subject started to be expected to succeed: the
-	// reference while it has never succeeded.
+	// reference while it has not succeeded after it.
 	since time.Time
 	// last is the end of the last successful run, nil if none.
 	last *time.Time
@@ -308,7 +320,7 @@ func decide(limit time.Duration, reference, now time.Time, recorded bool) transi
 // races another (or a write that fails) never notifies twice.
 func (s *Service) check(ctx context.Context, now time.Time, w watch) {
 	reference := w.since
-	if w.last != nil {
+	if w.last != nil && w.last.After(reference) {
 		reference = *w.last
 	}
 	fields := []zap.Field{
@@ -329,10 +341,13 @@ func (s *Service) check(ctx context.Context, now time.Time, w watch) {
 		s.logger.Error("failed to record the staleness state", append(fields, zap.Error(err))...)
 		return
 	}
-	if !changed || w.limit <= 0 {
-		if changed {
-			s.logger.Info("no longer watched, staleness breach cleared", fields...)
-		}
+	if !changed {
+		return
+	}
+	// Only a success after the breach is a recovery. Otherwise the subject is
+	// no longer watched, or its limit or schedule changed.
+	if since == nil && (w.limit <= 0 || w.last == nil || !w.last.After(*w.staleSince)) {
+		s.logger.Info("staleness breach cleared without a new success", fields...)
 		return
 	}
 

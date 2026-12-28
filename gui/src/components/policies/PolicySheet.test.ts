@@ -112,9 +112,43 @@ describe('PolicySheet', () => {
       schedule: '0 2 * * *',
       repo_password: 'long-enough',
       destinations: [{ destination_id: 'd1', priority: 1 }],
-      stale_after_hours: -1,
     })
     expect(JSON.parse(body!.sources as string)).toEqual([{ type: 'directory', path: '/var/lib/data', label: '' }])
+  })
+
+  describe('local destination of another machine', () => {
+    async function openWith(dest: Record<string, unknown>) {
+      vi.mocked(api).mockImplementation(async (url: string) => url.startsWith('/api/v1/destinations?')
+        ? { data: { items: [{ id: 'd1', name: 'Dest 1', type: 'local', enabled: true, ...dest }], total: 1 } }
+        : { data: {} })
+      const wrapper = await openCreate()
+      await wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('Dest 1'))!.trigger('click')
+      return wrapper
+    }
+    const warning = '[data-testid="local-elsewhere"]'
+
+    it('warns once the policy agent is not the one that maintains it', async () => {
+      const wrapper = await openWith({ retention_agent_id: 'nas', retention_agent_name: 'nas-01' })
+      expect(wrapper.find(warning).exists()).toBe(false)
+
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'laptop')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(warning).text()).toContain('nas-01')
+
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'nas')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(warning).exists()).toBe(false)
+    })
+
+    it.each([
+      ['a remote destination', { type: 'sftp', retention_agent_id: 'nas', retention_agent_name: 'nas-01' }],
+      ['a local one without a maintenance agent', { retention_agent_id: '', retention_agent_name: '' }],
+    ])('does not warn for %s', async (_, dest) => {
+      const wrapper = await openWith(dest)
+      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'laptop')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(warning).exists()).toBe(false)
+    })
   })
 
   describe('exclude options', () => {
@@ -336,9 +370,8 @@ describe('PolicySheet', () => {
       const policy = {
         id: 'p1', name: 'Laptop', agent_id: 'a1', agent_name: 'laptop', schedule: '0 2 * * *',
         sources: '[{"type":"directory","path":"/home"}]', hook_pre_backup: '', hook_post_backup: '',
-        exclude_patterns: '[]', enabled: true, resume_interrupted: true,
+        exclude_patterns: '[]', exclude_caches: false, exclude_if_present: '[]', one_file_system: false, enabled: true, resume_interrupted: true,
         notify_on_success: 'inherit', notify_on_failure: 'inherit', healthcheck_url: '',
-        exclude_caches: false, exclude_if_present: '[]', one_file_system: false,
         limit_upload_kib: 1536, limit_download_kib: 10240,
         stale_after_hours: -1, stale_limit_hours: 48, stale_since: null,
         destinations: [], last_run_at: null, next_run_at: null, created_at: '', updated_at: '',

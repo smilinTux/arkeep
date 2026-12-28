@@ -1,11 +1,10 @@
-# 0032. Scoped API tokens: read, operate and write
+# 0030. Scoped API tokens: read, operate and write
 
-- **Status:** Proposed
-- **Date:** 2026-12-03
+- **Status:** Accepted
+- **Date:** 2026-12-28
 - **Deciders:** Arkeep maintainers
 
-Supersedes [0027](0027-read-only-api-tokens-for-programs-that-read-the-api.md)
-once accepted.
+Supersedes [0027](0027-read-only-api-tokens-for-programs-that-read-the-api.md).
 
 ## Context
 
@@ -48,8 +47,7 @@ Instead:
     role whatever the owner's role.
   - **`operate`**: also the requests that start or stop work on what is
     already configured: run a policy, run a destination's retention sweep or
-    check, sync a destination's snapshots, cancel a job, and preview a
-    repository-wide retention scope (a dry run, ADR 0031). It changes no
+    check, sync a destination's snapshots, cancel a job. It changes no
     configuration. Its requests carry the owner's role.
   - **`write`**: also every other request the owner's role allows, except the
     routes below that take a session only. Its requests carry the owner's
@@ -75,15 +73,14 @@ Instead:
   redirect a reset link, and so outlive its own revocation.
 - **A destination's credentials take a session only too.** A `write` token
   may create and update destinations, but a create or update that carries
-  credentials (non-blank values in `credentials` or `maintenance_credentials`,
-  or `remove_maintenance_credentials`, ADR 0030) is refused with 403
+  credentials (non-blank values in `credentials`) is refused with 403
   `api_token_forbidden`. Blank credentials keep the stored ones, so a token
   can still rename a destination, change its schedules or turn it off. A token
   that could set credentials could send the backups to storage someone else
   controls, or plant credentials that outlive the token.
 - **Every change made with a token is in the audit log.** An entry written
   while serving a token's request records the token (`api_token_id`, and
-  `api_token_name` as it was then, migration 000053). A request other than
+  `api_token_name` as it was then, migration 000052). A request other than
   `GET` that succeeds without its handler writing an entry (cancelling a job,
   marking notifications as read) gets an `api_token.request` entry with its
   method, route, path and status. A request the token's scope refuses changes
@@ -118,7 +115,7 @@ Instead:
   and a new public route must be listed in the test. Moving a route to
   `operate` is a one-line change to `apiTokenOperateRoutes`, reviewed with the
   test.
-- Rolling back migration 000053 deletes the tokens whose scope is not `read`:
+- Rolling back migration 000052 deletes the tokens whose scope is not `read`:
   earlier versions refuse them anyway.
 - To change a token's scope, create a new token and revoke the old one.
 
@@ -159,7 +156,7 @@ Instead:
   `apiTokenOperateRoutes`, `auditAPITokenWrites`),
   `server/internal/api/middleware.go` (`Authenticate`, `RequireSession`),
   `server/internal/api/router.go`,
-  `server/internal/db/migrations/000053_api_token_scopes.up.sql`.
+  `server/internal/db/migrations/000052_api_token_scopes.up.sql`.
 - `server/internal/api/router_authz_test.go` (`TestRouter_APITokenScopes`).
 - `gui/src/components/users/ApiTokensSection.vue`,
   `gui/src/pages/settings/ApiTokensPage.vue`,

@@ -14,7 +14,7 @@ import (
 	proto "github.com/arkeep-io/arkeep/shared/proto"
 )
 
-// Maintenance credentials (ADR 0030) used by the tests below. Their secrets
+// Maintenance credentials (ADR 0031) used by the tests below. Their secrets
 // must never appear in an API response or in a job payload other than the
 // maintenance agent's.
 const (
@@ -263,7 +263,7 @@ func TestDestinationHandler_MaintenanceCredentials_Delete(t *testing.T) {
 }
 
 // TestSnapshotHandler_RestoreNeverCarriesMaintenanceCredentials: a restore
-// can run on any agent, so it gets the backup credentials only (ADR 0030).
+// can run on any agent, so it gets the backup credentials only (ADR 0031).
 func TestSnapshotHandler_RestoreNeverCarriesMaintenanceCredentials(t *testing.T) {
 	e := newTestEnv(t)
 	job := createDBJob(t, e.deps)
@@ -297,4 +297,66 @@ func TestSnapshotHandler_RestoreNeverCarriesMaintenanceCredentials(t *testing.T)
 	if restores != 1 {
 		t.Fatalf("restores sent = %d, want 1", restores)
 	}
+}
+
+// TestAPITokens_MaintenanceCredentialsTakeASession: like a destination's
+// credentials (ADR 0030), its maintenance credentials are neither set nor
+// removed with an API token.
+func TestAPITokens_MaintenanceCredentialsTakeASession(t *testing.T) {
+	e := newTestEnv(t)
+	adminID := createDBUser(t, e.deps, "admin@test.local", "admin")
+	token := createDBAPITokenWithScope(t, e.deps, adminID, "write")
+	const maintenance = `{"user":"admin","password":"p","url":"https://elsewhere.example.net/repo"}`
+	config := `{"url":"https://rest.example.com/repo"}`
+
+	assertErrorCode(t, e.post(t, "/api/v1/destinations", token, map[string]any{
+		"name": "rest", "type": "rest", "config": config, "maintenance_credentials": maintenance,
+	}), http.StatusForbidden, "api_token_forbidden")
+
+	dest := createDBDestination(t, e.deps, "rest", "rest")
+	path := "/api/v1/destinations/" + dest.ID.String()
+	for _, body := range []map[string]any{
+		{"maintenance_credentials": maintenance},
+		{"remove_maintenance_credentials": true},
+	} {
+		assertErrorCode(t, e.patch(t, path, token, body), http.StatusForbidden, "api_token_forbidden")
+	}
+	// Blank ones keep the stored credentials and change nothing.
+	resp := e.patch(t, path, token, map[string]any{"name": "renamed", "maintenance_credentials": ""})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+}
+
+// TestDestination_MovedRepositoryNeedsMaintenanceURLAgain: maintenance
+// credentials with their own URL name one repository. When the destination
+// moves to another one they must be entered again, or retention would keep
+// deleting from the old repository while backups go to the new one.
+func TestDestination_MovedRepositoryNeedsMaintenanceURLAgain(t *testing.T) {
+	e := newTestEnv(t)
+	admin := e.adminToken(t)
+	resp := e.post(t, "/api/v1/destinations", admin, map[string]any{
+		"name": "rest", "type": "rest",
+		"config":                  `{"url":"https://rest.example.com:8000/old"}`,
+		"maintenance_credentials": `{"user":"admin","password":"p","url":"https://rest.example.com:8001/old"}`,
+	})
+	assertStatus(t, resp, http.StatusCreated)
+	var created struct {
+		ID string `json:"id"`
+	}
+	decodeData(t, resp, &created)
+	path := "/api/v1/destinations/" + created.ID
+	moved := `{"url":"https://rest.example.com:8000/new"}`
+
+	resp = e.patch(t, path, admin, map[string]any{"config": moved})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusBadRequest)
+	resp = e.patch(t, path, admin, map[string]any{"name": "renamed", "config": `{"url":"https://rest.example.com:8000/old"}`})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
+	resp = e.patch(t, path, admin, map[string]any{
+		"config":                  moved,
+		"maintenance_credentials": `{"user":"admin","password":"p","url":"https://rest.example.com:8001/new"}`,
+	})
+	_ = resp.Body.Close()
+	assertStatus(t, resp, http.StatusOK)
 }

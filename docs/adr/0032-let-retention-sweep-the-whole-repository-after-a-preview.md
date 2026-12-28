@@ -1,7 +1,7 @@
-# 0031. Let retention sweep the whole repository, opt in and after a preview
+# 0032. Let retention sweep the whole repository, opt in and after a preview
 
-- **Status:** Proposed
-- **Date:** 2026-12-03
+- **Status:** Accepted
+- **Date:** 2026-12-28
 - **Deciders:** Arkeep maintainers
 
 ## Context
@@ -74,6 +74,12 @@ undone. An imported snapshot cannot be imported again once forgotten.
   the agent loses the capability anyway (a downgrade), the sweep is refused
   with an error that names the agent, rather than run without the
   repository-wide pass and reported as a success.
+- The confirmation is for one repository. When the destination, or its
+  maintenance credentials
+  ([0031](0031-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md)),
+  point to another one, the scope goes back to `policies` and has to be
+  previewed and confirmed again. The preview runs with the maintenance
+  credentials, on the repository the sweep prunes.
 - The scope is refused on append-only destinations and on destinations
   without keep rules, as retention is.
 

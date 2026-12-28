@@ -17,7 +17,8 @@
 //     when the agent reconnects (called from the gRPC server on StreamJobs open)
 //  5. If a destination is busy with another backup or retention sweep, the
 //     job waits in status "waiting" and the destination queue (package
-//     destqueue) dispatches it once all its destinations are free
+//     destqueue) dispatches it once all its destinations are free. So does a
+//     job whose destinations could not be claimed because of a database error
 package scheduler
 
 import (
@@ -117,6 +118,10 @@ var ErrJobAlreadyQueued = errors.New("a backup for this policy is already queued
 // errAllDestinationsDisabled is the error of a backup whose destinations are
 // all disabled: it fails rather than running hooks and backing up to nothing.
 const errAllDestinationsDisabled = "all destinations disabled: backup not run"
+
+// errClaimFailed is returned by startBackup when the database failed, or ran out
+// of time, before the job's destinations were claimed. Nothing was sent.
+var errClaimFailed = errors.New("failed to claim destinations")
 
 // Scheduler wraps gocron and coordinates job creation and dispatch.
 // The zero value is not usable — create instances with New.
@@ -691,16 +696,27 @@ func (s *Scheduler) refreshNextRun(ctx context.Context, policy *db.Policy) {
 // pending job re-sent to an agent that just reconnected. When one of its
 // destinations is busy, or an older queued job is waiting for one, the job is
 // queued instead and started by the destination queue once all of them are
-// free (issue #285).
+// free (issue #285). A job whose destinations could not be claimed because of a
+// database error is queued too: left pending, it would only be retried when its
+// agent reconnects (issue #578).
 func (s *Scheduler) dispatch(job *db.Job, policy *db.Policy, policyDests []repositories.PolicyDestinationWithName) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	err := s.startBackup(ctx, job, policy, policyDests, s.queue.AdmitNew(job.ID, job.Type))
-	if errors.Is(err, destqueue.ErrNotAdmitted) {
-		return s.queue.Enqueue(ctx, job.ID)
+	if errors.Is(err, errClaimFailed) {
+		s.logger.Warn("destinations not claimed, queueing the job",
+			zap.String("job_id", job.ID.String()),
+			zap.Error(err),
+		)
+	} else if !errors.Is(err, destqueue.ErrNotAdmitted) {
+		return err
 	}
-	return err
+
+	// Not ctx: on a slow database the claim may have used up its time.
+	queueCtx, cancelQueue := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelQueue()
+	return s.queue.Enqueue(queueCtx, job.ID)
 }
 
 // StartQueued implements destqueue.Starter for backups: it rebuilds a queued
@@ -750,7 +766,7 @@ func (s *Scheduler) StartQueued(ctx context.Context, job *db.Job, admit destqueu
 // admit claims the busy gate of every destination the job runs against
 // (issue #130), all at once or none (issue #285). When it refuses, nothing is
 // sent and destqueue.ErrNotAdmitted is returned: the caller queues the job, or
-// leaves it queued.
+// leaves it queued. errClaimFailed asks for the same.
 func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Policy, policyDests []repositories.PolicyDestinationWithName, admit destqueue.AdmitFunc) error {
 	destPayloads := make([]destinationPayload, 0, len(policyDests))
 	destIDs := make([]uuid.UUID, 0, len(policyDests))
@@ -782,7 +798,7 @@ func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Pol
 
 		destIDs = append(destIDs, pd.DestinationID)
 		// A backup only ever gets the backup credentials, never the
-		// maintenance ones that can delete (ADR 0030).
+		// maintenance ones that can delete (ADR 0031).
 		backupDest := destutil.ForRole(dest, destutil.RoleBackup)
 		destPayloads = append(destPayloads, destinationPayload{
 			DestinationID: dest.ID.String(),
@@ -794,6 +810,11 @@ func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Pol
 			Priority:      pd.Priority,
 			RepoMustExist: dest.RepoInitializedAt != nil,
 		})
+	}
+
+	// Out of time: a destination that did not load is not an unavailable one.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", errClaimFailed, err)
 	}
 
 	// No destination could be loaded: sending the job would run the hooks, back
@@ -827,7 +848,7 @@ func (s *Scheduler) startBackup(ctx context.Context, job *db.Job, policy *db.Pol
 
 	admitted, err := admit(ctx, destIDs)
 	if err != nil {
-		return fmt.Errorf("failed to claim destinations: %w", err)
+		return fmt.Errorf("%w: %w", errClaimFailed, err)
 	}
 	if !admitted {
 		return destqueue.ErrNotAdmitted

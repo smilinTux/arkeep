@@ -1,7 +1,7 @@
-# 0030. Keep delete rights on the maintenance agent with separate credentials
+# 0031. Keep delete rights on the maintenance agent with separate credentials
 
-- **Status:** Proposed
-- **Date:** 2026-12-03
+- **Status:** Accepted
+- **Date:** 2026-12-28
 - **Deciders:** Arkeep maintainers
 
 ## Context
@@ -72,6 +72,11 @@ allows deletes under `locks/` only does not have this problem; rest-server's
   as the backup credentials (same S3 access key; same rest user on the same
   URL), in either order of saving, so the split cannot be configured to do
   nothing.
+- When the destination moves to another repository, maintenance credentials with
+  their own `url` must be entered again: they name the old repository, and
+  retention would go on deleting there.
+- Setting or removing them takes a session, like a destination's credentials
+  ([0030](0030-scoped-api-tokens-read-operate-and-write.md)).
 - `AppendOnly` keeps its meaning: nothing ever deletes from that repository,
   so retention stays off whatever credentials are stored.
 - **Rule for new features:** any job that deletes from a repository (forget,
