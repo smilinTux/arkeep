@@ -115,3 +115,66 @@ describe('AppLayout page view', () => {
     expect(wrapper.find('.list').text()).toBe(`${first} 2`)
   })
 })
+
+describe('AppLayout page view', () => {
+  // A detail page that, like the real ones, reads its id once at setup.
+  const DetailPage = defineComponent({
+    setup() {
+      const id = useRoute().params.id as string
+      return () => h('p', { class: 'detail' }, `object ${id}`)
+    },
+  })
+  const ListPage = defineComponent({
+    setup() {
+      const created = ++listCreated
+      return () => h('p', { class: 'list' }, `list ${created} ${String(useRoute().query.page ?? '')}`)
+    },
+  })
+  let listCreated = 0
+
+  async function mountWithRouter() {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role: 'admin' } as User
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{
+        path: '/',
+        component: AppLayout,
+        children: [
+          { path: 'policies', children: [
+            { path: '', name: 'policies', component: ListPage },
+            { path: ':id', name: 'policy-detail', component: DetailPage },
+          ] },
+        ],
+      }],
+    })
+    await router.push('/policies/a')
+    await router.isReady()
+    const wrapper = mount({ render: () => h(RouterView) }, {
+      global: { plugins: [router, i18n, pinia], stubs: { AppSidebar: true, NotificationBell: true } },
+    })
+    await flushPromises()
+    return { wrapper, router }
+  }
+
+  it('shows the new object when only the id of the route changes', async () => {
+    const { wrapper, router } = await mountWithRouter()
+    expect(wrapper.find('.detail').text()).toBe('object a')
+
+    await router.push('/policies/b')
+    await flushPromises()
+    expect(wrapper.find('.detail').text()).toBe('object b')
+  })
+
+  it('keeps the page when only the query changes', async () => {
+    const { wrapper, router } = await mountWithRouter()
+    await router.push('/policies')
+    await flushPromises()
+    const first = wrapper.find('.list').text()
+
+    await router.push('/policies?page=2')
+    await flushPromises()
+    expect(wrapper.find('.list').text()).toBe(`${first} 2`)
+  })
+})
