@@ -94,3 +94,22 @@ func TestPrune(t *testing.T) {
 		t.Error("invalid max unused accepted")
 	}
 }
+
+func TestOptions_Pinned(t *testing.T) {
+	id := strings.Repeat("0f", 32)
+	o := Options{Pinned: []string{id}}
+	if err := o.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+	if !o.IsPinned(id) || o.IsPinned(strings.Repeat("0e", 32)) || (Options{}).IsPinned(id) {
+		t.Error("IsPinned must hold for the pinned snapshot only")
+	}
+	if !o.IsZero() || o.HasWithin() {
+		t.Error("a pin is not a keep rule")
+	}
+	for _, bad := range []string{"", "latest", "--prune", "0f0f0f", strings.ToUpper(id)} {
+		if err := (Options{Pinned: []string{bad}}).Validate(); err == nil {
+			t.Errorf("Validate accepted the pinned ID %q", bad)
+		}
+	}
+}

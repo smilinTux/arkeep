@@ -180,6 +180,12 @@ message AgentCapabilities {
   // the FetchServerBackup stream. The server runs its self-backup only on an
   // agent that reports it.
   bool server_backup = 7;
+  // snapshot_pins is true when the agent never forgets the snapshots named in
+  // the "pinned" field of a JOB_TYPE_FORGET or JOB_TYPE_FORGET_PREVIEW
+  // payload's retention. The server refuses to pin a snapshot, and to sweep a
+  // destination that has one, on a maintenance agent that does not report it:
+  // an older agent would ignore the field and forget the snapshot.
+  bool snapshot_pins = 8;
 }
 
 // RegisterResponse contains the identity the server assigns to this agent.

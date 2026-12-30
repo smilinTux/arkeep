@@ -9,6 +9,7 @@ import {
     SheetTitle,
 } from '@/components/ui/sheet'
 import { formatBytes, formatCount, formatDateTime, formatElapsed } from '@/lib/format'
+import SnapshotPin from '@/components/snapshots/SnapshotPin.vue'
 import UnusualNote from '@/components/snapshots/UnusualNote.vue'
 import type { Snapshot } from '@/types'
 
@@ -25,8 +26,8 @@ const { t } = useI18n()
 
 const emit = defineEmits<{
     'update:open': [value: boolean]
-    /** An admin marked the unusual snapshot as reviewed. */
-    reviewed: [snapshot: Snapshot]
+    /** An admin reviewed the unusual snapshot, or pinned or unpinned it. */
+    changed: [snapshot: Snapshot]
 }>()
 
 // ---------------------------------------------------------------------------
@@ -108,7 +109,8 @@ const sections = computed<Section[]>(() => {
             </SheetHeader>
 
             <div class="flex flex-col gap-6 px-4 pb-6 flex-1 overflow-y-auto">
-                <UnusualNote v-if="snapshot?.unusual" :snapshot="snapshot" @reviewed="emit('reviewed', $event)" />
+                <UnusualNote v-if="snapshot?.unusual" :snapshot="snapshot" @reviewed="emit('changed', $event)" />
+                <SnapshotPin v-if="snapshot" :snapshot="snapshot" @changed="emit('changed', $event)" />
 
                 <p v-if="snapshot && !snapshot.summary" data-testid="no-summary"
                     class="text-sm text-muted-foreground">

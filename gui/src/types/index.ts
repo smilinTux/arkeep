@@ -836,6 +836,9 @@ export interface Snapshot {
   // unusual says why the snapshot looks very different from the usual ones of
   // its policy; null when it does not. accepted_at is when an admin reviewed it.
   unusual?: (UnusualFinding & { accepted_at: string | null }) | null
+  // pin says who pinned the snapshot, when and why; null when it is not
+  // pinned. Retention never forgets a pinned snapshot.
+  pin?: { at: string; by: string; note: string } | null
 }
 
 // UnusualFinding is what makes a snapshot unusual (server/internal/unusual).

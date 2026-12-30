@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import SectionCard from '@/components/shared/SectionCard.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PinBadge from '@/components/snapshots/PinBadge.vue'
 import SnapshotDetailsSheet from '@/components/snapshots/SnapshotDetailsSheet.vue'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -163,6 +164,7 @@ useLiveRefresh('snapshots', fetchSnapshots)
                                 <span class="truncate text-sm font-medium">{{ scope === 'destination' ? (s.policy_name || s.hostname) : s.destination_name }}</span>
                                 <Badge v-if="s.is_imported" variant="outline">{{ t('snapshotBrowse.imported') }}</Badge>
                                 <Badge v-if="s.unusual && !s.unusual.accepted_at" variant="warning">{{ t('unusual.badge') }}</Badge>
+                                <PinBadge :snapshot="s" />
                             </div>
                         </TableCell>
                         <TableCell class="hidden md:table-cell text-sm text-muted-foreground">{{ s.hostname || s.agent_name }}</TableCell>
@@ -203,6 +205,6 @@ useLiveRefresh('snapshots', fetchSnapshots)
     </SectionCard>
 
     <SnapshotDetailsSheet :open="detailsOpen" :snapshot="selected" @update:open="detailsOpen = $event"
-        @reviewed="(s) => { selected = s; fetchSnapshots({ quiet: true }) }" />
+        @changed="(s) => { selected = s; fetchSnapshots({ quiet: true }) }" />
     <RestoreSheet v-if="authStore.isAdmin" :open="restoreOpen" :snapshot="selected" @update:open="restoreOpen = $event" />
 </template>

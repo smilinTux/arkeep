@@ -289,6 +289,9 @@ type DestinationRepository interface {
 	// destination: they have an unusual snapshot there that no admin has
 	// reviewed yet (see internal/unusual).
 	ListUnusualPolicyIDs(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
+	// ListPinnedSnapshotIDs returns the restic IDs of the snapshots on the
+	// destination that retention must never forget.
+	ListPinnedSnapshotIDs(ctx context.Context, id uuid.UUID) ([]string, error)
 	// SetExternalPruneExpected sets whether the repository is pruned outside
 	// Arkeep on purpose, which turns the external removal alerts off.
 	SetExternalPruneExpected(ctx context.Context, id uuid.UUID, expected bool) error
@@ -608,6 +611,8 @@ type SnapshotRepository interface {
 	ListUsual(ctx context.Context, s *db.Snapshot, limit int) ([]db.Snapshot, error)
 	HasOpenUnusual(ctx context.Context, policyID uuid.UUID, sources string) (bool, error)
 	AcceptUnusual(ctx context.Context, s *db.Snapshot, at time.Time) (int64, error)
+	// SetPin pins a snapshot, or unpins it with a nil at.
+	SetPin(ctx context.Context, id uuid.UUID, at *time.Time, by, note string) error
 }
 
 // SnapshotFilter restricts the snapshots listed. Zero values mean "no filter"
@@ -617,6 +622,7 @@ type SnapshotFilter struct {
 	NoPolicy      bool       // snapshots of no policy (imported from an existing repository)
 	DestinationID *uuid.UUID // snapshots stored in this destination
 	Hostname      *string    // snapshots of this host (restic's hostname, else the policy agent's)
+	Pinned        bool       // pinned snapshots only
 }
 
 // SnapshotGroup is the snapshots of one policy on one host.

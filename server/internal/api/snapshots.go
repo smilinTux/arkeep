@@ -29,6 +29,8 @@ import (
 type SnapshotHandler struct {
 	repo      repositories.SnapshotRepository
 	dests     repositories.DestinationRepository
+	agents    repositories.AgentRepository
+	users     repositories.UserRepository
 	policies  repositories.PolicyRepository
 	jobs      repositories.JobRepository
 	agentMgr  *agentmanager.Manager
@@ -42,6 +44,8 @@ type SnapshotHandler struct {
 func NewSnapshotHandler(
 	repo repositories.SnapshotRepository,
 	dests repositories.DestinationRepository,
+	agents repositories.AgentRepository,
+	users repositories.UserRepository,
 	policies repositories.PolicyRepository,
 	jobs repositories.JobRepository,
 	agentMgr *agentmanager.Manager,
@@ -51,6 +55,8 @@ func NewSnapshotHandler(
 	return &SnapshotHandler{
 		repo:      repo,
 		dests:     dests,
+		agents:    agents,
+		users:     users,
 		policies:  policies,
 		jobs:      jobs,
 		agentMgr:  agentMgr,
@@ -99,6 +105,9 @@ type snapshotResponse struct {
 	// Unusual says why the snapshot looks very different from the usual ones
 	// of its policy; null when it does not.
 	Unusual *unusualResponse `json:"unusual"`
+	// Pin says who pinned the snapshot, when and why; null when it is not
+	// pinned. Retention never forgets a pinned snapshot.
+	Pin *pinResponse `json:"pin"`
 }
 
 // snapshotSummaryResponse is the restic summary of a snapshot. The size it
@@ -375,6 +384,7 @@ func snapshotWithNamesToResponse(s repositories.SnapshotWithNames) snapshotRespo
 		Paths:                snapshotPaths(s.Sources),
 		Summary:              newSnapshotSummaryResponse(&s.Snapshot),
 		Unusual:              newUnusualResponse(&s.Snapshot),
+		Pin:                  newPinResponse(&s.Snapshot),
 	}
 }
 
@@ -427,6 +437,13 @@ func parseSnapshotFilter(r *http.Request) (repositories.SnapshotFilter, string) 
 	if q.Has("hostname") {
 		host := q.Get("hostname")
 		filter.Hostname = &host
+	}
+	switch v := q.Get("pinned"); v {
+	case "", "false":
+	case "true":
+		filter.Pinned = true
+	default:
+		return filter, "invalid pinned: must be true or false"
 	}
 	return filter, ""
 }
@@ -546,6 +563,12 @@ func (h *SnapshotHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The pin is part of the record: without it, the next sweep could forget
+	// the snapshot.
+	if snap, err := h.repo.GetByID(r.Context(), id); err == nil && snap.PinnedAt != nil {
+		ErrConflict(w, "the snapshot is pinned: unpin it first")
+		return
+	}
 	if err := h.repo.Delete(r.Context(), id); err != nil {
 		if errors.Is(err, repositories.ErrNotFound) {
 			ErrNotFound(w)

@@ -239,6 +239,11 @@ type Agent struct {
 	// AgentCapabilities.server_backup: it runs the server's self-backup
 	// (ADR 0033). Agents older than the self-backup leave it false.
 	ServerBackupAvailable bool `gorm:"not null;default:false"`
+	// SnapshotPinsAvailable is true when the agent reported
+	// AgentCapabilities.snapshot_pins: its sweeps never forget a pinned
+	// snapshot. The server refuses to pin one, and to sweep a destination
+	// that has one, on a maintenance agent without it.
+	SnapshotPinsAvailable bool `gorm:"not null;default:false"`
 	// CertFingerprint is the hex SHA-256 of the mTLS client certificate the
 	// agent is bound to; nil until its first registration with one. Read-only
 	// for GORM so that Save on a stale copy can never undo a binding: it is
@@ -707,6 +712,12 @@ type Snapshot struct {
 	// does. UnusualAcceptedAt is when an admin reviewed it.
 	Unusual           string `gorm:"type:text;not null;default:''"`
 	UnusualAcceptedAt *time.Time
+	// PinnedAt is when the snapshot was pinned, nil when it is not: retention
+	// never forgets a pinned snapshot. PinnedBy is the display name of who
+	// pinned it, PinNote why.
+	PinnedAt *time.Time
+	PinnedBy string `gorm:"type:text;not null;default:''"`
+	PinNote  string `gorm:"type:text;not null;default:''"`
 }
 
 // DestinationSizeSample is one point in the history of a destination's

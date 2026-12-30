@@ -24,8 +24,8 @@ var (
 		"snapshots_listed_at", "external_removal_at", "external_prune_expected",
 		"probe_results",
 	}, retentionOptionsColumns...)
-	forkSnapshotColumns = []string{"unusual", "unusual_accepted_at"}
-	forkAgentColumns    = []string{"retention_options_available", "server_backup_available"}
+	forkSnapshotColumns = []string{"unusual", "unusual_accepted_at", "pinned_at", "pinned_by", "pin_note"}
+	forkAgentColumns    = []string{"retention_options_available", "server_backup_available", "snapshot_pins_available"}
 )
 
 func newForkSQLiteMigrator(t *testing.T, sqlDB *sql.DB) *migrate.Migrate {
@@ -58,6 +58,10 @@ var linearForkStatements = []string{
 	"ALTER TABLE destinations DROP COLUMN check_stale_watched_from",
 	"ALTER TABLE snapshots DROP COLUMN unusual",
 	"ALTER TABLE snapshots DROP COLUMN unusual_accepted_at",
+	"ALTER TABLE snapshots DROP COLUMN pinned_at",
+	"ALTER TABLE snapshots DROP COLUMN pinned_by",
+	"ALTER TABLE snapshots DROP COLUMN pin_note",
+	"ALTER TABLE agents DROP COLUMN snapshot_pins_available",
 	"DROP TABLE schema_migrations_sk",
 	"UPDATE schema_migrations SET version = 61",
 	`INSERT INTO destinations (id, name, type, config, enabled, retention_within, created_at, updated_at)

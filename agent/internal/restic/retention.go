@@ -32,7 +32,7 @@ func (w *Wrapper) ForgetRepository(ctx context.Context, dest Destination, policy
 	if err != nil {
 		return err
 	}
-	return w.run(ctx, dest, args)
+	return w.runForget(ctx, dest, args, policy)
 }
 
 // ForgetPreview returns what ForgetRepository would keep and remove now,
@@ -47,7 +47,9 @@ func (w *Wrapper) ForgetPreview(ctx context.Context, dest Destination, policy Re
 	if err != nil {
 		return nil, err
 	}
-	return parseForgetGroups(out)
+	groups, err := parseForgetGroups(out)
+	keepPinned(groups, policy.Options)
+	return groups, err
 }
 
 // buildRepositoryForgetArgs assembles the restic forget arguments of the

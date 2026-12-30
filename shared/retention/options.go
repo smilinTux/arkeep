@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // Options are the keep rules of a destination beyond the keep-last/hourly/
@@ -29,6 +30,10 @@ type Options struct {
 	// KeepTags keeps every snapshot that carries one of these tags
 	// (--keep-tag, once per tag), whatever the other rules say.
 	KeepTags []string `json:"keep_tags,omitempty"`
+	// Pinned are the restic IDs of the snapshots someone pinned: they are
+	// never forgotten, whatever the rules say. It is not a rule of its own:
+	// the server fills it in for each sweep and preview.
+	Pinned []string `json:"pinned,omitempty"`
 }
 
 // maxKeepTags caps the tags of KeepTags.
@@ -38,6 +43,9 @@ var (
 	// A restic duration, as restic prints it: years, months, days and hours,
 	// each optional, in this order, e.g. "1y6m", "30d", "48h".
 	durationRe = regexp.MustCompile(`^(?:([0-9]{1,5})y)?(?:([0-9]{1,5})m)?(?:([0-9]{1,5})d)?(?:([0-9]{1,5})h)?$`)
+	// A full snapshot ID, or the short form restic prints. Same rule as
+	// shared/repair.
+	snapshotIDRe = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
 	// Tags such as "policy:<id>" or "keep". No comma: restic reads "a,b" in
 	// one --keep-tag as "a and b". Same rule as shared/repair.
 	keepTagRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+=-]{0,254}$`)
@@ -45,6 +53,16 @@ var (
 	// repository size, or a size in bytes with an optional k/m/g/t suffix.
 	maxUnusedRe = regexp.MustCompile(`^(?:unlimited|(?:100|[0-9]{1,2})%|[0-9]{1,15}[kKmMgGtT]?)$`)
 )
+
+// IsPinned reports whether the snapshot with this full restic ID is pinned.
+func (o Options) IsPinned(id string) bool {
+	for _, p := range o.Pinned {
+		if strings.HasPrefix(id, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // IsZero reports whether o adds no keep rule.
 func (o Options) IsZero() bool {
@@ -79,7 +97,8 @@ func (o Options) durations() []namedDuration {
 	}
 }
 
-// Validate checks every duration and tag, which come from the user.
+// Validate checks every duration and tag, which come from the user, and the
+// IDs of the pinned snapshots.
 func (o Options) Validate() error {
 	for _, d := range o.durations() {
 		if d.value == "" {
@@ -101,6 +120,11 @@ func (o Options) Validate() error {
 			return fmt.Errorf("duplicate retention keep tag %q", tag)
 		}
 		seen[tag] = true
+	}
+	for _, id := range o.Pinned {
+		if !snapshotIDRe.MatchString(id) {
+			return fmt.Errorf("invalid ID of a pinned snapshot %q", id)
+		}
 	}
 	return nil
 }

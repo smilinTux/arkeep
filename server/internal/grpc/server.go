@@ -410,6 +410,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			existing.RepositoryRetentionAvailable = req.Capabilities != nil && req.Capabilities.RepositoryRetention
 			existing.RetentionOptionsAvailable = req.Capabilities != nil && req.Capabilities.RetentionOptions
 			existing.ServerBackupAvailable = req.Capabilities != nil && req.Capabilities.ServerBackup
+			existing.SnapshotPinsAvailable = req.Capabilities != nil && req.Capabilities.SnapshotPins
 
 			if err := s.agentRepo.Update(ctx, existing); err != nil {
 				logger.Error("register: failed to update agent record", zap.Error(err))
@@ -455,6 +456,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 		RepositoryRetentionAvailable: req.Capabilities != nil && req.Capabilities.RepositoryRetention,
 		RetentionOptionsAvailable:    req.Capabilities != nil && req.Capabilities.RetentionOptions,
 		ServerBackupAvailable:        req.Capabilities != nil && req.Capabilities.ServerBackup,
+		SnapshotPinsAvailable:        req.Capabilities != nil && req.Capabilities.SnapshotPins,
 	}
 
 	if err := s.agentRepo.Create(ctx, agent); err != nil {

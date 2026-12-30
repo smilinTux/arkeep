@@ -118,3 +118,64 @@ func TestForget_SeparatePrune(t *testing.T) {
 		t.Errorf("check after prune: %v", err)
 	}
 }
+
+// TestForget_Pinned: a sweep by policy and one of the whole repository, with
+// and without a prune of their own, spare the pinned snapshot, which stays
+// restorable, and remove exactly the others the rules remove. The preview says
+// the same.
+func TestForget_Pinned(t *testing.T) {
+	ctx := context.Background()
+	repository := retention.RepositorySweep{GroupBy: "host,paths"}
+	for name, forget := range map[string]func(*restic.Wrapper, restic.Destination, restic.RetentionPolicy) error{
+		"policy": func(w *restic.Wrapper, d restic.Destination, p restic.RetentionPolicy) error {
+			return w.Forget(ctx, d, p, []string{"policy:abc"})
+		},
+		"repository": func(w *restic.Wrapper, d restic.Destination, p restic.RetentionPolicy) error {
+			return w.ForgetRepository(ctx, d, p, repository)
+		},
+	} {
+		for _, separate := range []bool{false, true} {
+			w, dest := taggedRepo(t)
+			before, err := w.Snapshots(ctx, dest)
+			if err != nil || len(before) != 4 {
+				t.Fatalf("snapshots = %d (%v)", len(before), err)
+			}
+			pinned := before[0].ID
+			policy := restic.RetentionPolicy{Last: 1, Options: retention.Options{Pinned: []string{pinned}}, Prune: retention.Prune{Separate: separate}}
+
+			groups, err := w.ForgetPreview(ctx, dest, policy, repository)
+			if err != nil || len(groups) != 1 || len(groups[0].Keep) != 2 || len(groups[0].Remove) != 2 {
+				t.Fatalf("preview = %+v (%v), want 2 kept and 2 removed", groups, err)
+			}
+
+			if err := forget(w, dest, policy); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			// By policy the snapshots with and without the tag "keep" are two
+			// groups, each keeping its latest.
+			want := map[string]bool{pinned: true, before[3].ID: true}
+			if name == "policy" {
+				want[before[1].ID] = true
+			}
+			after, err := w.Snapshots(ctx, dest)
+			if err != nil || len(after) != len(want) {
+				t.Fatalf("%s, separate prune %v: %d snapshots left (%v), want %d", name, separate, len(after), err, len(want))
+			}
+			for _, s := range after {
+				if !want[s.ID] {
+					t.Errorf("%s: snapshot %s was kept", name, s.ID)
+				}
+			}
+			// Nothing is left to remove: the next sweep changes nothing.
+			if err := forget(w, dest, policy); err != nil {
+				t.Fatalf("%s, second sweep: %v", name, err)
+			}
+			if got := snapshotCount(t, w, dest); got != len(want) {
+				t.Errorf("%s: %d snapshots after a second sweep, want %d", name, got, len(want))
+			}
+			if _, err := w.Check(ctx, dest, restic.CheckOptions{Mode: restic.CheckModeFull}, nil); err != nil {
+				t.Errorf("check: %v", err)
+			}
+		}
+	}
+}

@@ -555,6 +555,8 @@ func (m *Manager) register(ctx context.Context, client proto.AgentServiceClient)
 		// a retention sweep and runs prune jobs.
 		RetentionOptions: true,
 		ServerBackup:     true,
+		// The agent never forgets the snapshots a sweep names as pinned.
+		SnapshotPins: true,
 	}
 
 	resp, err := client.Register(ctx, &proto.RegisterRequest{

@@ -419,7 +419,13 @@ type AgentCapabilities struct {
 	// server_backup is true when the agent handles JOB_TYPE_SERVER_BACKUP and
 	// the FetchServerBackup stream. The server runs its self-backup only on an
 	// agent that reports it.
-	ServerBackup  bool `protobuf:"varint,7,opt,name=server_backup,json=serverBackup,proto3" json:"server_backup,omitempty"`
+	ServerBackup bool `protobuf:"varint,7,opt,name=server_backup,json=serverBackup,proto3" json:"server_backup,omitempty"`
+	// snapshot_pins is true when the agent never forgets the snapshots named in
+	// the "pinned" field of a JOB_TYPE_FORGET or JOB_TYPE_FORGET_PREVIEW
+	// payload's retention. The server refuses to pin a snapshot, and to sweep a
+	// destination that has one, on a maintenance agent that does not report it:
+	// an older agent would ignore the field and forget the snapshot.
+	SnapshotPins  bool `protobuf:"varint,8,opt,name=snapshot_pins,json=snapshotPins,proto3" json:"snapshot_pins,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -485,6 +491,13 @@ func (x *AgentCapabilities) GetRetentionOptions() bool {
 func (x *AgentCapabilities) GetServerBackup() bool {
 	if x != nil {
 		return x.ServerBackup
+	}
+	return false
+}
+
+func (x *AgentCapabilities) GetSnapshotPins() bool {
+	if x != nil {
+		return x.SnapshotPins
 	}
 	return false
 }
@@ -2902,13 +2915,14 @@ const file_agent_proto_rawDesc = "" +
 	"\fcapabilities\x18\x05 \x01(\v2\x18.agent.AgentCapabilitiesR\fcapabilities\x12\x19\n" +
 	"\bagent_id\x18\x06 \x01(\tR\aagentId\x12%\n" +
 	"\x0erestic_version\x18\a \x01(\tR\rresticVersion\x12%\n" +
-	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"\xe4\x01\n" +
+	"\x0erclone_version\x18\b \x01(\tR\rrcloneVersion\"\x89\x02\n" +
 	"\x11AgentCapabilities\x12\x16\n" +
 	"\x06docker\x18\x01 \x01(\bR\x06docker\x12\x16\n" +
 	"\x06repair\x18\x04 \x01(\bR\x06repair\x121\n" +
 	"\x14repository_retention\x18\x05 \x01(\bR\x13repositoryRetention\x12+\n" +
 	"\x11retention_options\x18\x06 \x01(\bR\x10retentionOptions\x12#\n" +
-	"\rserver_backup\x18\a \x01(\bR\fserverBackupJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
+	"\rserver_backup\x18\a \x01(\bR\fserverBackup\x12#\n" +
+	"\rsnapshot_pins\x18\b \x01(\bR\fsnapshotPinsJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x06resticR\x06rclone\"L\n" +
 	"\x10RegisterResponse\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x1d\n" +
 	"\n" +

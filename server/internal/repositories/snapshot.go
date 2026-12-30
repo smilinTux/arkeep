@@ -335,6 +335,9 @@ func applySnapshotFilter(q *gorm.DB, filter SnapshotFilter) *gorm.DB {
 	if filter.Hostname != nil {
 		q = q.Where(snapshotHostExpr+" = ?", *filter.Hostname)
 	}
+	if filter.Pinned {
+		q = q.Where("snapshots.pinned_at IS NOT NULL")
+	}
 	return q
 }
 

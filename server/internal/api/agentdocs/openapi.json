@@ -1660,6 +1660,14 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "pinned",
+            "in": "query",
+            "description": "`true` lists the pinned snapshots only.",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "security": [
@@ -1731,9 +1739,12 @@
           },
           "404": {
             "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
           }
         },
-        "description": "Needs an admin's write API token, or an admin session. Removes Arkeep's record only; the data stays in the repository.",
+        "description": "Needs an admin's write API token, or an admin session. Removes Arkeep's record only; the data stays in the repository. Refused with 409 while the snapshot is pinned.",
         "parameters": [
           {
             "name": "id",
@@ -2583,6 +2594,131 @@
             "$ref": "#/components/responses/E404"
           }
         }
+      }
+    },
+    "/api/v1/snapshots/{id}/pin": {
+      "put": {
+        "summary": "Pin a snapshot",
+        "operationId": "pinSnapshot",
+        "description": "Needs an admin's write API token, or an admin session. Retention never forgets a pinned snapshot. On one that is pinned already only the note changes. Refused with 409 while a retention sweep of the destination runs or waits, when its maintenance agent is too old to spare pinned snapshots, and when the destination was deleted.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Why it is kept."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Snapshot"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Unpin a snapshot",
+        "operationId": "unpinSnapshot",
+        "description": "Needs an admin's write API token, or an admin session. The keep rules apply to the snapshot again, so the next retention sweep may forget it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Snapshot"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/api/v1/settings/self-backup": {
@@ -4729,6 +4865,26 @@
                 ],
                 "format": "date-time",
                 "description": "When an admin reviewed it."
+              }
+            }
+          },
+          "pin": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Who pinned the snapshot, when and why; null when it is not pinned. Retention never forgets a pinned snapshot.",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "type": "string",
+                "description": "Display name of who pinned it."
+              },
+              "note": {
+                "type": "string"
               }
             }
           }

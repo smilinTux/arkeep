@@ -25,7 +25,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Camera, GitCompareArrows, Info, Layers, List, MoreHorizontal, RefreshCcw, RotateCcw, SearchX, Trash2, X } from '@lucide/vue'
+import { Camera, GitCompareArrows, Info, Layers, List, MoreHorizontal, Pin, RefreshCcw, RotateCcw, SearchX, Trash2, X } from '@lucide/vue'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import EmptyState from '@/components/shared/EmptyState.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
@@ -43,6 +43,7 @@ import { api, apiErrorMessage } from '@/services/api'
 import type { ApiResponse, Destination, PaginatedResponse, Snapshot, SyncDestinationResponse } from '@/types'
 import { summariseSync } from '@/lib/syncSummary'
 import RestoreSheet from '@/components/snapshots/RestoreSheet.vue'
+import PinBadge from '@/components/snapshots/PinBadge.vue'
 import SnapshotDetailsSheet from '@/components/snapshots/SnapshotDetailsSheet.vue'
 import SnapshotGroupRow from '@/components/snapshots/SnapshotGroupRow.vue'
 import { EMPTY_VALUE, formatBytes, formatCount } from '@/lib/format'
@@ -117,7 +118,8 @@ const totalPages = computed(() => Math.ceil(total.value / pageSize))
 const policyFilter = ref((route.query.policy_id as string) || '')
 const destinationFilter = ref((route.query.destination_id as string) || '')
 const hostFilter = ref((route.query.hostname as string) || '')
-const hasFilters = computed(() => !!(policyFilter.value || destinationFilter.value || hostFilter.value))
+const pinnedOnly = ref(route.query.pinned === 'true')
+const hasFilters = computed(() => !!(policyFilter.value || destinationFilter.value || hostFilter.value || pinnedOnly.value))
 
 // Names of the policy and destination picked in the URL, so their pickers
 // show a name rather than an empty field.
@@ -163,6 +165,7 @@ function filterParams(): URLSearchParams {
     if (policyFilter.value) params.set('policy_id', policyFilter.value)
     if (destinationFilter.value) params.set('destination_id', destinationFilter.value)
     if (hostFilter.value) params.set('hostname', hostFilter.value)
+    if (pinnedOnly.value) params.set('pinned', 'true')
     return params
 }
 
@@ -184,11 +187,12 @@ function readQuery(q: LocationQuery) {
     policyFilter.value = (q.policy_id as string) || ''
     destinationFilter.value = (q.destination_id as string) || ''
     hostFilter.value = (q.hostname as string) || ''
+    pinnedOnly.value = q.pinned === 'true'
     page.value = Number(q.page) || 1
 }
 
 function stateKey(): string {
-    return JSON.stringify([view.value, policyFilter.value, destinationFilter.value, hostFilter.value])
+    return JSON.stringify([view.value, policyFilter.value, destinationFilter.value, hostFilter.value, pinnedOnly.value])
 }
 
 async function loadLabel(kind: 'policy' | 'destination', id: string) {
@@ -278,7 +282,7 @@ async function goToPage(p: number) {
 // filtered list while this page is open (the same route, so the page is not
 // mounted again) sets the view, filters and page it carries.
 let pageFromLink: number | null = null
-watch([view, policyFilter, destinationFilter, hostFilter], () => {
+watch([view, policyFilter, destinationFilter, hostFilter, pinnedOnly], () => {
     page.value = pageFromLink ?? 1
     pageFromLink = null
     void refresh()
@@ -308,6 +312,7 @@ function clearFilters() {
     policyFilter.value = ''
     destinationFilter.value = ''
     hostFilter.value = ''
+    pinnedOnly.value = false
 }
 
 // ---------------------------------------------------------------------------
@@ -485,6 +490,12 @@ useLiveRefresh('snapshots', refresh)
                         class="w-full sm:w-48"
                         @update:model-value="onDestinationPicked"
                     />
+                    <Button variant="outline" :aria-pressed="pinnedOnly" data-testid="filter-pinned"
+                        :class="cn('col-span-2 justify-self-start', pinnedOnly && 'border-primary bg-primary/10 dark:bg-primary/20')"
+                        @click="pinnedOnly = !pinnedOnly">
+                        <Pin class="size-4" aria-hidden="true" />
+                        {{ t('pin.filter') }}
+                    </Button>
                 </div>
                 <span v-if="!loading && (view === 'list' || groups.length > 0)" class="text-sm text-muted-foreground" data-testid="snapshots-summary">
                     <template v-if="view === 'list'">{{ t('snapshots.count', total, { named: { n: formatCount(total) } }) }}</template>
@@ -600,7 +611,7 @@ useLiveRefresh('snapshots', refresh)
                     </header>
                     <ul class="divide-y">
                         <li v-for="g in p.hosts" :key="g.hostname">
-                            <SnapshotGroupRow :group="g" :timeline-from="timelineFrom" :destination-id="destinationFilter || undefined"
+                            <SnapshotGroupRow :group="g" :timeline-from="timelineFrom" :destination-id="destinationFilter || undefined" :pinned-only="pinnedOnly"
                                 :is-admin="authStore.isAdmin" :refresh-key="refreshKey"
                                 @details="openDetailsSheet" @restore="openRestoreSheet" @delete="openDeleteDialog" />
                         </li>
@@ -624,6 +635,7 @@ useLiveRefresh('snapshots', refresh)
                         {{ t('snapshots.deleted') }}
                     </Badge>
                     <Badge v-if="snapshot.unusual && !snapshot.unusual.accepted_at" variant="warning">{{ t('unusual.badge') }}</Badge>
+                    <PinBadge :snapshot="snapshot" />
                 </div>
             </template>
             <template #snapshotId="{ item: snapshot }">
@@ -668,6 +680,10 @@ useLiveRefresh('snapshots', refresh)
                                 @click="router.push({ name: 'snapshot-compare', params: { id: snapshot.id } })">
                                 <GitCompareArrows class="w-4 h-4 mr-2" />
                                 {{ t('snapshots.compare') }}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem v-if="!snapshot.destination_deleted && !snapshot.pin" @click="openDetailsSheet(snapshot)">
+                                <Pin class="w-4 h-4 mr-2" />
+                                {{ t('pin.pin') }}
                             </DropdownMenuItem>
                             <DropdownMenuItem @click="openRestoreSheet(snapshot)">
                                 <RotateCcw class="w-4 h-4 mr-2" />
@@ -718,7 +734,7 @@ useLiveRefresh('snapshots', refresh)
 
     <!-- Details sheet -->
     <SnapshotDetailsSheet :open="detailsSheetOpen" :snapshot="detailsSnapshot" @update:open="detailsSheetOpen = $event"
-        @reviewed="(s) => { detailsSnapshot = s; refresh({ quiet: true }) }" />
+        @changed="(s) => { detailsSnapshot = s; refresh({ quiet: true }) }" />
 
     <!-- Restore sheet -->
     <RestoreSheet :open="restoreSheetOpen" :snapshot="restoreSnapshot" @update:open="restoreSheetOpen = $event" />

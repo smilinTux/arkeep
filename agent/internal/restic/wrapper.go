@@ -754,7 +754,7 @@ func (w *Wrapper) Forget(ctx context.Context, dest Destination, policy Retention
 	if err != nil {
 		return err
 	}
-	return w.run(ctx, dest, args)
+	return w.runForget(ctx, dest, args, policy)
 }
 
 // buildForgetArgs assembles the restic forget arguments for a retention policy

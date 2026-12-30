@@ -1077,6 +1077,10 @@ func (e *Executor) executeRetention(ctx context.Context, job JobAssignment, sink
 		keep.Prune = *payload.Prune
 	}
 
+	if n := len(keep.Options.Pinned); n > 0 {
+		log("info", fmt.Sprintf("%d pinned snapshot(s) of this destination are kept whatever the keep rules say", n))
+	}
+
 	sweepFailed := false
 	for _, tag := range payload.Tags {
 		if ctx.Err() != nil {

@@ -199,7 +199,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	policyHandler := NewPolicyHandler(cfg.Policies, cfg.Agents, cfg.Jobs, cfg.Destinations, cfg.Scheduler, cfg.Pinger, cfg.Audit, cfg.Logger)
 	jobHandler := NewJobHandler(cfg.Jobs, cfg.AgentManager, cfg.Hub, cfg.Pinger, cfg.Queue, cfg.Logger)
 	jobHandler.progress = cfg.Progress
-	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
+	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Agents, cfg.Users, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
 	userHandler := NewUserHandler(cfg.Users, cfg.RefreshTokens, cfg.APITokens, cfg.PasswordChanges, cfg.Audit, cfg.Logger)
 	userHandler.forget = append(userHandler.forget, totpSteps.Forget)
 	notificationHandler := NewNotificationHandler(cfg.Notifications, cfg.Logger)
@@ -412,6 +412,8 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RequireRole("admin")).Get("/snapshots/{id}/diff", snapshotHandler.Diff)
 			r.With(RequireRole("admin")).Post("/snapshots/{id}/download", snapshotHandler.CreateDownload)
 			r.With(RequireRole("admin")).Post("/snapshots/{id}/unusual/accept", snapshotHandler.AcceptUnusual)
+			r.With(RequireRole("admin")).Put("/snapshots/{id}/pin", snapshotHandler.Pin)
+			r.With(RequireRole("admin")).Delete("/snapshots/{id}/pin", snapshotHandler.Unpin)
 
 			// Notifications
 			r.Get("/notifications", notificationHandler.List)

@@ -364,3 +364,7 @@ func (r *snapshotRepository) AcceptUnusual(ctx context.Context, s *db.Snapshot, 
 	}
 	return n, r.after(s.ID, err)
 }
+
+func (r *snapshotRepository) SetPin(ctx context.Context, id uuid.UUID, at *time.Time, by, note string) error {
+	return r.after(id, r.SnapshotRepository.SetPin(ctx, id, at, by, note))
+}

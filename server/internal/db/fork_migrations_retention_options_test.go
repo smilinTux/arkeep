@@ -40,7 +40,7 @@ func TestSQLiteMigration_DestinationRetentionOptions(t *testing.T) {
 	}
 	m := newForkSQLiteMigrator(t, sqlDB)
 	// upstream is the migration right before sk 000001.
-	if err := m.Steps(-7); err != nil {
+	if err := m.Steps(-8); err != nil {
 		t.Fatalf("down sk 000001: %v", err)
 	}
 	for _, c := range retentionOptionsColumns {

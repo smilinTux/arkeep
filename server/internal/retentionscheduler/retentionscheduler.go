@@ -400,6 +400,9 @@ func (s *RetentionScheduler) runJob(ctx context.Context, dest *db.Destination) (
 	if err := CheckRetentionOptions(ctx, s.agents, dest, agentID); err != nil {
 		return nil, fmt.Errorf("destination %s: %w", dest.ID, err)
 	}
+	if _, err := PinnedSnapshots(ctx, s.dests, s.agents, dest.ID, agentID); err != nil {
+		return nil, fmt.Errorf("destination %s: %w", dest.ID, err)
+	}
 
 	// Checked before anything is persisted: an offline agent means this tick
 	// is simply skipped and retried on the next scheduled run — no pending
@@ -499,6 +502,11 @@ func (s *RetentionScheduler) StartQueued(ctx context.Context, job *db.Job, admit
 	if err := CheckRetentionOptions(ctx, s.agents, dest, job.AgentID); err != nil {
 		return s.failQueued(ctx, job.ID, err.Error())
 	}
+	if _, err := PinnedSnapshots(ctx, s.dests, s.agents, dest.ID, job.AgentID); errors.Is(err, ErrPinsUnsupported) {
+		return s.failQueued(ctx, job.ID, err.Error())
+	} else if err != nil {
+		return err
+	}
 
 	return s.start(ctx, job, dest, tags, sweep, password, admit)
 }
@@ -560,7 +568,7 @@ func (s *RetentionScheduler) start(ctx context.Context, job *db.Job, dest *db.De
 		}
 	}
 
-	if err := s.dispatch(job, dest, job.AgentID, tags, sweep, password); err != nil {
+	if err := s.dispatch(ctx, job, dest, job.AgentID, tags, sweep, password); err != nil {
 		if relErr := s.dests.ReleaseBusy(ctx, dest.ID, job.ID); relErr != nil {
 			s.logger.Error("failed to release destination busy gate after dispatch failure",
 				zap.String("destination_id", dest.ID.String()),
@@ -621,12 +629,18 @@ func CheckRetentionOptions(ctx context.Context, agents repositories.AgentReposit
 	return nil
 }
 
-func (s *RetentionScheduler) dispatch(job *db.Job, dest *db.Destination, agentID uuid.UUID, tags []string, sweep *retention.RepositorySweep, password string) error {
+func (s *RetentionScheduler) dispatch(ctx context.Context, job *db.Job, dest *db.Destination, agentID uuid.UUID, tags []string, sweep *retention.RepositorySweep, password string) error {
 	// forget --prune deletes: the sweep gets the maintenance credentials
 	// when the destination has them (ADR 0031).
 	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)
 	options, err := destutil.RetentionOptions(dest)
 	if err != nil {
+		return err
+	}
+	// Read as late as possible, with the job already recorded: whoever pins a
+	// snapshot looks for an active sweep afterwards, so that one either has
+	// the pin here or is found there.
+	if options.Pinned, err = PinnedSnapshots(ctx, s.dests, s.agents, dest.ID, agentID); err != nil {
 		return err
 	}
 	var prune *retention.Prune

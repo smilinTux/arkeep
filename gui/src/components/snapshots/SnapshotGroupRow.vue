@@ -8,7 +8,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight, ChevronRight, GitCompareArrows, Info, MoreHorizontal, RotateCcw, Server, Trash2 } from '@lucide/vue'
+import { ArrowRight, ChevronRight, GitCompareArrows, Info, MoreHorizontal, Pin, RotateCcw, Server, Trash2 } from '@lucide/vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
     DropdownMenu,
@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
+import PinBadge from '@/components/snapshots/PinBadge.vue'
 import SnapshotTimeline from '@/components/snapshots/SnapshotTimeline.vue'
 import { requestOrder } from '@/lib/requestOrder'
 import { formatBytes, formatCount, formatDateTime } from '@/lib/format'
@@ -36,6 +37,8 @@ const props = defineProps<{
     timelineFrom: Date
     /** The destination filter of the page, if any. */
     destinationId?: string
+    /** Only the pinned snapshots, as the page counts them. */
+    pinnedOnly?: boolean
     isAdmin: boolean
     /** Changes when the page reloads, so an open group reloads too. */
     refreshKey: number
@@ -58,6 +61,7 @@ const beginRequest = requestOrder()
 const listQuery = computed(() => {
     const query = groupListQuery(props.group)
     if (props.destinationId) query.destination_id = props.destinationId
+    if (props.pinnedOnly) query.pinned = 'true'
     return query
 })
 
@@ -71,6 +75,7 @@ async function load() {
             offset: '0',
         })
         if (props.destinationId) params.set('destination_id', props.destinationId)
+        if (props.pinnedOnly) params.set('pinned', 'true')
         const res = await api<ApiResponse<{ items: Snapshot[]; total: number }>>(`/api/v1/snapshots?${params}`)
         if (!request.show()) return
         snapshots.value = res.data.items
@@ -140,6 +145,7 @@ watch(() => [props.refreshKey, props.group.count, props.group.last_at], () => {
                         <span class="min-w-0 text-sm">
                             <TimeAgo :value="s.created_at" />
                             <Badge v-if="s.unusual && !s.unusual.accepted_at" variant="warning" class="ml-2">{{ t('unusual.badge') }}</Badge>
+                            <PinBadge :snapshot="s" class="ml-2" />
                             <span class="block truncate text-xs text-muted-foreground md:hidden">
                                 {{ s.destination_name }}
                                 <span aria-hidden="true">&middot;</span>
@@ -182,6 +188,10 @@ watch(() => [props.refreshKey, props.group.count, props.group.last_at], () => {
                                             <GitCompareArrows class="mr-2 size-4" />
                                             {{ t('snapshots.compare') }}
                                         </RouterLink>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem v-if="!s.destination_deleted && !s.pin" @click="emit('details', s)">
+                                        <Pin class="mr-2 size-4" />
+                                        {{ t('pin.pin') }}
                                     </DropdownMenuItem>
                                     <DropdownMenuItem @click="emit('restore', s)">
                                         <RotateCcw class="mr-2 size-4" />

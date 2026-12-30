@@ -252,6 +252,16 @@ func (h *DestinationHandler) PreviewRetentionScope(w http.ResponseWriter, r *htt
 		return
 	}
 	options, _ := destutil.RetentionOptions(dest) // checked by loadRetentionDestination
+	options.Pinned, err = retentionscheduler.PinnedSnapshots(ctx, h.repo, h.agentRepo, dest.ID, agent.ID)
+	if errors.Is(err, retentionscheduler.ErrPinsUnsupported) {
+		ErrConflict(w, err.Error())
+		return
+	}
+	if err != nil {
+		h.logger.Error("failed to load the pinned snapshots", zap.String("id", id.String()), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
 
 	// The same repository and credentials as the sweep itself (ADR 0031).
 	maintDest := destutil.ForRole(dest, destutil.RoleMaintenance)

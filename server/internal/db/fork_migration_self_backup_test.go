@@ -67,7 +67,7 @@ func checkSelfBackupMigration(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("ServerBackupAvailable").Create(agent).Error; err != nil {
+	if err := gdb.Omit("ServerBackupAvailable", "SnapshotPinsAvailable").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	dest := &Destination{Name: "d", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
