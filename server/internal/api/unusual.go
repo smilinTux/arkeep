@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -64,4 +65,20 @@ func (h *SnapshotHandler) AcceptUnusual(w http.ResponseWriter, r *http.Request) 
 		snap.UnusualAcceptedAt = &now
 	}
 	Ok(w, snapshotWithNamesToResponse(*snap))
+}
+
+// defaultDiffBase is the snapshot target is compared with unless another is
+// asked for: the one before it. The one before an unusual snapshot is often
+// just as unusual, so that is compared with the last usual one.
+func (h *SnapshotHandler) defaultDiffBase(ctx context.Context, target *db.Snapshot) (*db.Snapshot, error) {
+	if target.Unusual != "" {
+		usual, err := h.repo.ListUsual(ctx, target, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(usual) > 0 {
+			return &usual[0], nil
+		}
+	}
+	return h.repo.PreviousInSeries(ctx, target)
 }

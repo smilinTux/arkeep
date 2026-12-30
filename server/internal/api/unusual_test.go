@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -72,5 +73,25 @@ func TestSnapshotHandler_AcceptUnusual(t *testing.T) {
 	if verdict, u := health(); verdict == "warning" || u != nil {
 		t.Errorf("health after the review = %q, %+v", verdict, u)
 	}
+	// Two unusual snapshots in a row: the second is compared with the last
+	// usual one, not with the first.
+	end := time.Now().UTC()
+	var made []*db.Snapshot
+	for i, odd := range []string{"", s.Unusual, s.Unusual} {
+		n := &db.Snapshot{PolicyID: &policy.ID, DestinationID: d.ID, SnapshotID: fmt.Sprintf("run%d", i), Sources: `["/data"]`,
+			SnapshotAt: s.SnapshotAt.Add(time.Duration(i+1) * time.Hour), Unusual: odd, SnapshotSummary: db.SnapshotSummary{BackupEnd: &end}}
+		if err := e.deps.snaps.Create(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, n)
+	}
+	h := &SnapshotHandler{repo: e.deps.snaps}
+	if base, err := h.defaultDiffBase(ctx, made[2]); err != nil || base.ID != made[0].ID {
+		t.Errorf("base of the second unusual snapshot = %+v (%v), want the usual one", base, err)
+	}
+	if base, err := h.defaultDiffBase(ctx, made[0]); err != nil || base.ID != s.ID {
+		t.Errorf("base of a usual snapshot = %+v (%v), want the one before it", base, err)
+	}
+
 	assertStatus(t, e.post(t, "/api/v1/snapshots/00000000-0000-0000-0000-000000000001/unusual/accept", e.adminToken(t), nil), http.StatusNotFound)
 }

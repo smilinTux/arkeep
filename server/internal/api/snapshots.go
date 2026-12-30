@@ -981,8 +981,8 @@ func (h *SnapshotHandler) FileVersions(w http.ResponseWriter, r *http.Request) {
 // Diff handles GET /api/v1/snapshots/{id}/diff[?base=<id>][&agent_id=<id>].
 // It returns what changed from the base snapshot to this one: by default the
 // snapshot taken just before it in its series (its policy on its
-// destination), or any other snapshot of the same destination. The agent
-// answers with restic diff, plus the sizes of the listed files.
+// destination, or the last usual one for an unusual snapshot), or any other
+// snapshot of the same destination. The agent answers with restic diff, plus the sizes of the listed files.
 func (h *SnapshotHandler) Diff(w http.ResponseWriter, r *http.Request) {
 	snapshotID, ok := parseUUID(w, r, "id")
 	if !ok {
@@ -1025,7 +1025,7 @@ func (h *SnapshotHandler) Diff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		base, err = h.repo.PreviousInSeries(r.Context(), target)
+		base, err = h.defaultDiffBase(r.Context(), target)
 		if errors.Is(err, repositories.ErrNotFound) {
 			ErrUnprocessable(w, "this is the first snapshot of its policy on this destination: there is no earlier snapshot to compare it with")
 			return
