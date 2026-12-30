@@ -86,8 +86,13 @@ func TestSnapshotHandler_AcceptUnusual(t *testing.T) {
 		made = append(made, n)
 	}
 	h := &SnapshotHandler{repo: e.deps.snaps}
-	if base, err := h.defaultDiffBase(ctx, made[2]); err != nil || base.ID != made[0].ID {
-		t.Errorf("base of the second unusual snapshot = %+v (%v), want the usual one", base, err)
+	for _, state := range []string{"open", "reviewed"} {
+		if base, err := h.defaultDiffBase(ctx, made[2]); err != nil || base.ID != made[0].ID {
+			t.Errorf("%s: base of the second unusual snapshot = %+v (%v), want the usual one", state, base, err)
+		}
+		if _, err := e.deps.snaps.AcceptUnusual(ctx, made[2], end); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if base, err := h.defaultDiffBase(ctx, made[0]); err != nil || base.ID != s.ID {
 		t.Errorf("base of a usual snapshot = %+v (%v), want the one before it", base, err)

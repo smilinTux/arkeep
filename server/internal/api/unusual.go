@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"go.uber.org/zap"
@@ -69,15 +70,16 @@ func (h *SnapshotHandler) AcceptUnusual(w http.ResponseWriter, r *http.Request) 
 
 // defaultDiffBase is the snapshot target is compared with unless another is
 // asked for: the one before it. The one before an unusual snapshot is often
-// just as unusual, so that is compared with the last usual one.
+// just as unusual, so that is compared with the last ordinary one, also after
+// a review.
 func (h *SnapshotHandler) defaultDiffBase(ctx context.Context, target *db.Snapshot) (*db.Snapshot, error) {
 	if target.Unusual != "" {
-		usual, err := h.repo.ListUsual(ctx, target, 1)
+		usual, err := h.repo.ListUsual(ctx, target, 50)
 		if err != nil {
 			return nil, err
 		}
-		if len(usual) > 0 {
-			return &usual[0], nil
+		if i := slices.IndexFunc(usual, func(s db.Snapshot) bool { return s.Unusual == "" }); i >= 0 {
+			return &usual[i], nil
 		}
 	}
 	return h.repo.PreviousInSeries(ctx, target)
