@@ -96,23 +96,24 @@ func (f *Finding) String() string {
 	for _, r := range f.Reasons {
 		switch r {
 		case ReasonFilesMissing:
-			out = append(out, fmt.Sprintf("It holds %d files, usually about %d.", f.Files, f.UsualFiles))
+			out = append(out, fmt.Sprintf("Files: %d, usually about %d.", f.Files, f.UsualFiles))
 		case ReasonSizeDropped:
-			out = append(out, fmt.Sprintf("It holds %s of data, usually about %s.",
+			out = append(out, fmt.Sprintf("Size: %s, usually about %s.",
 				notification.FormatBytes(f.Bytes), notification.FormatBytes(f.UsualBytes)))
 		case ReasonMostlyNewData:
-			out = append(out, fmt.Sprintf("%d%% of its data is new, usually about %d%%.", f.NewDataPercent, f.UsualNewDataPercent))
+			out = append(out, fmt.Sprintf("New data: %d%%, usually about %d%%.", f.NewDataPercent, f.UsualNewDataPercent))
 		}
 	}
 	return strings.Join(out, " ")
 }
 
-// newShare is the share of the snapshot's data that was new, in permille.
+// newShare is the share of the snapshot's data that was new, in permille. The
+// data added includes the folder listings, which can outweigh the data itself.
 func newShare(s *db.Snapshot) int64 {
 	if s.TotalBytesProcessed <= 0 {
 		return 0
 	}
-	return int64(float64(s.DataAdded) / float64(s.TotalBytesProcessed) * 1000)
+	return min(1000, int64(float64(s.DataAdded)/float64(s.TotalBytesProcessed)*1000))
 }
 
 // median of the value of each snapshot; the lower one of the middle two.

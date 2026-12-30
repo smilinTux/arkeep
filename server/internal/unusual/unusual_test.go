@@ -84,6 +84,19 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+// TestNewDataIsAtMostEverything: restic counts the folder listings as added
+// data too, which must not read as more than all of the data.
+func TestNewDataIsAtMostEverything(t *testing.T) {
+	s := snap(300, 6*mib, 7*mib, 300)
+	f := Judge(&s, times(10, snap(300, 6*mib, 0, 0)))
+	if f == nil || f.NewDataPercent != 100 {
+		t.Fatalf("finding = %+v, want 100%% new data", f)
+	}
+	if got, want := f.String(), "New data: 100%, usually about 0%."; got != want {
+		t.Errorf("String() = %q, want %q", got, want)
+	}
+}
+
 type fakeNotifier struct{ sent []notification.UnusualBackup }
 
 func (f *fakeNotifier) NotifyBackupUnusual(_ context.Context, b notification.UnusualBackup) error {
@@ -165,7 +178,7 @@ func TestWatcher(t *testing.T) {
 		t.Fatalf("empty run: %d alerts, held on %d destinations; want 1 and 2", len(n.sent), held())
 	}
 	if a := n.sent[0]; a.PolicyName != "nightly" || a.DestinationName != "nas" || a.SnapshotID != first[0].ID ||
-		!strings.Contains(a.Found, "0 files, usually about 1000") {
+		!strings.Contains(a.Found, "Files: 0, usually about 1000.") {
 		t.Errorf("alert = %+v", a)
 	}
 	// The next empty run is still unusual, and not reported again.

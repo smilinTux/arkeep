@@ -3,7 +3,7 @@ import { formatBytes, formatCount } from '@/lib/format'
 import type { UnusualFinding } from '@/types'
 
 /**
- * What makes a snapshot unusual, one short phrase per reason: "0 files,
+ * What makes a snapshot unusual, one short phrase per reason: "Files: 0,
  * usually about 4,800". A reason this GUI does not know is left out.
  */
 export function unusualReasons(f: UnusualFinding): string[] {

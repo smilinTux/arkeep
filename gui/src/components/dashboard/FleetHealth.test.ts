@@ -124,7 +124,7 @@ describe('FleetHealth', () => {
     const data = { data: { ...fleet, machines: [odd] } }
     const { wrapper } = await mountAs('admin', data)
     const row = wrapper.get('[data-testid="attention-list"] > li')
-    expect(row.get('[data-testid="attention-reason"]').text()).toBe('Unusual backup: 1 KB of data, usually about 40 MB')
+    expect(row.get('[data-testid="attention-reason"]').text()).toBe('Unusual backup. Size: 1 KB, usually about 40 MB')
     expect(row.find('a[href="/snapshots/snap-1/compare"]').exists()).toBe(true)
     const loads = () => api.mock.calls.filter(([url]) => url === '/api/v1/dashboard/health').length
     const before = loads()

@@ -26,7 +26,7 @@ describe("UnusualNote", () => {
 
   it("says what is unusual, and only an admin can mark it as reviewed", async () => {
     const { wrapper } = await mountAs("user")
-    expect(wrapper.text()).toContain("97% of the data is new, usually about 2%")
+    expect(wrapper.text()).toContain("New data: 97%, usually about 2%")
     expect(wrapper.find("button").exists()).toBe(false)
   })
 
@@ -49,6 +49,6 @@ describe("UnusualNote", () => {
   it("keeps a quiet line once reviewed", async () => {
     const { wrapper } = await mountAs("admin", { ...snapshot, unusual: { ...snapshot.unusual!, accepted_at: "2026-12-29T10:00:00Z" } })
     expect(wrapper.find("[data-testid=unusual-note]").exists()).toBe(false)
-    expect(wrapper.get("[data-testid=unusual-reviewed]").text()).toContain("97% of the data is new")
+    expect(wrapper.get("[data-testid=unusual-reviewed]").text()).toContain("New data: 97%")
   })
 })
