@@ -52,7 +52,7 @@ async function accept() {
             <p>{{ t('unusual.hint') }}</p>
             <div v-if="auth.isAdmin" class="mt-1 flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" as-child>
-                    <RouterLink :to="{ name: 'snapshot-compare', params: { id: snapshot.id } }">{{ t('unusual.compare') }}</RouterLink>
+                    <RouterLink :to="`/snapshots/${snapshot.id}/compare`">{{ t('unusual.compare') }}</RouterLink>
                 </Button>
                 <Button size="sm" variant="ghost" :disabled="saving" @click="accept">{{ t('unusual.accept') }}</Button>
             </div>

@@ -139,6 +139,7 @@ watch(() => [props.refreshKey, props.group.count, props.group.last_at], () => {
                         class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-1.5 md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_6rem_5.5rem_2rem] md:gap-x-5 md:pl-13">
                         <span class="min-w-0 text-sm">
                             <TimeAgo :value="s.created_at" />
+                            <Badge v-if="s.unusual && !s.unusual.accepted_at" variant="warning" class="ml-2">{{ t('unusual.badge') }}</Badge>
                             <span class="block truncate text-xs text-muted-foreground md:hidden">
                                 {{ s.destination_name }}
                                 <span aria-hidden="true">&middot;</span>

@@ -101,7 +101,7 @@ func checkSelfBackupMigration(t *testing.T, gdb *gorm.DB, m *migrate.Migrate) {
 	ids := map[string]uuid.UUID{}
 	for name, s := range snaps {
 		snap := &Snapshot{DestinationID: dest.ID, JobID: s.jobID, SnapshotID: name, Tags: s.tags, SnapshotAt: time.Now().UTC()}
-		if err := gdb.Create(snap).Error; err != nil {
+		if err := gdb.Omit(forkSnapshotColumns...).Create(snap).Error; err != nil {
 			t.Fatalf("create snapshot %q: %v", name, err)
 		}
 		ids[name] = snap.ID

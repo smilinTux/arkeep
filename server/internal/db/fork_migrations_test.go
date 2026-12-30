@@ -16,7 +16,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-// forkDestinationColumns and forkAgentColumns are the columns of the fork
+// forkDestinationColumns, forkSnapshotColumns and forkAgentColumns are the columns of the fork
 // migrations: a test that creates a row at an older fork version omits them.
 var (
 	forkDestinationColumns = append([]string{
@@ -24,7 +24,8 @@ var (
 		"snapshots_listed_at", "external_removal_at", "external_prune_expected",
 		"probe_results",
 	}, retentionOptionsColumns...)
-	forkAgentColumns = []string{"retention_options_available", "server_backup_available"}
+	forkSnapshotColumns = []string{"unusual", "unusual_accepted_at"}
+	forkAgentColumns    = []string{"retention_options_available", "server_backup_available"}
 )
 
 func newForkSQLiteMigrator(t *testing.T, sqlDB *sql.DB) *migrate.Migrate {
@@ -55,6 +56,8 @@ var linearForkStatements = []string{
 	"ALTER TABLE policies DROP COLUMN stale_watched_from",
 	"ALTER TABLE destinations DROP COLUMN retention_stale_watched_from",
 	"ALTER TABLE destinations DROP COLUMN check_stale_watched_from",
+	"ALTER TABLE snapshots DROP COLUMN unusual",
+	"ALTER TABLE snapshots DROP COLUMN unusual_accepted_at",
 	"DROP TABLE schema_migrations_sk",
 	"UPDATE schema_migrations SET version = 61",
 	`INSERT INTO destinations (id, name, type, config, enabled, retention_within, created_at, updated_at)

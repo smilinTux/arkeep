@@ -623,6 +623,7 @@ useLiveRefresh('snapshots', refresh)
                         :title="t('snapshots.deletedTitle')">
                         {{ t('snapshots.deleted') }}
                     </Badge>
+                    <Badge v-if="snapshot.unusual && !snapshot.unusual.accepted_at" variant="warning">{{ t('unusual.badge') }}</Badge>
                 </div>
             </template>
             <template #snapshotId="{ item: snapshot }">
@@ -716,7 +717,8 @@ useLiveRefresh('snapshots', refresh)
     </div>
 
     <!-- Details sheet -->
-    <SnapshotDetailsSheet :open="detailsSheetOpen" :snapshot="detailsSnapshot" @update:open="detailsSheetOpen = $event" />
+    <SnapshotDetailsSheet :open="detailsSheetOpen" :snapshot="detailsSnapshot" @update:open="detailsSheetOpen = $event"
+        @reviewed="(s) => { detailsSnapshot = s; refresh({ quiet: true }) }" />
 
     <!-- Restore sheet -->
     <RestoreSheet :open="restoreSheetOpen" :snapshot="restoreSnapshot" @update:open="restoreSheetOpen = $event" />

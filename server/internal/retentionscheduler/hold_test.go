@@ -155,7 +155,7 @@ func TestTriggerNow_HeldByUnusualBackup(t *testing.T) {
 		t.Fatalf("TriggerNow: err = %v, want ErrUnusualHeld", err)
 	}
 
-	other := &db.Policy{Name: "other", AgentID: agent.ID, Schedule: "@daily", Sources: `["/b"]`, RepoPassword: "pw"}
+	other := &db.Policy{Name: "other", AgentID: agent.ID, Schedule: "@daily", Sources: `[{"type":"directory","path":"/b"}]`, RepoPassword: "pw"}
 	if err := e.policies.Create(ctx, other); err != nil {
 		t.Fatal(err)
 	}

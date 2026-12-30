@@ -181,7 +181,7 @@ async function runNow(item: AttentionItem) {
             <div class="flex shrink-0 flex-wrap gap-2 pl-10 @2xl:pl-0">
                 <template v-if="reviewOf(item)">
                     <Button size="sm" variant="outline" as-child>
-                        <RouterLink :to="{ name: 'snapshot-compare', params: { id: reviewOf(item)! } }">{{ t('unusual.compare') }}</RouterLink>
+                        <RouterLink :to="`/snapshots/${reviewOf(item)}/compare`">{{ t('unusual.compare') }}</RouterLink>
                     </Button>
                     <Button size="sm" variant="ghost" :disabled="starting !== null" @click="markReviewed(item)">{{ t('unusual.accept') }}</Button>
                 </template>
