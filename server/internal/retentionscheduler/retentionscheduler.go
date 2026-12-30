@@ -37,6 +37,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -324,6 +325,33 @@ var ErrNotEnabled = errors.New("retention is not enabled on this destination")
 // snapshots by the usual rules right then could make those deletions worse.
 var ErrHeld = errors.New("retention is held until an admin acknowledges the alert about snapshots removed outside Arkeep")
 
+// ErrUnusualHeld is returned when a sweep has nothing it may forget: the
+// policies it covers have an unusual backup no admin has reviewed yet (see
+// internal/unusual), and their earlier snapshots may be the last good ones.
+var ErrUnusualHeld = errors.New("retention is held until an admin reviews the unusual backup")
+
+// sweptTags returns the tags a sweep of the destination covers. The policies
+// with an unusual backup nobody reviewed yet are left out; held reports that
+// there are any. A sweep of the whole repository cannot leave them out, so its
+// callers hold it altogether.
+func (s *RetentionScheduler) sweptTags(ctx context.Context, destinationID uuid.UUID, policies []db.Policy) (tags []string, held bool, err error) {
+	ids, err := s.dests.ListUnusualPolicyIDs(ctx, destinationID)
+	if err != nil {
+		return nil, false, err
+	}
+	swept := make([]db.Policy, 0, len(policies))
+	for _, p := range policies {
+		if slices.Contains(ids, p.ID) {
+			s.logger.Info("retention of the policy is held until an admin reviews its unusual backup",
+				zap.String("destination_id", destinationID.String()), zap.String("policy_id", p.ID.String()))
+			continue
+		}
+		swept = append(swept, p)
+	}
+	tags, err = buildTags(swept)
+	return tags, len(ids) > 0, err
+}
+
 // runJob resolves the destination's live policies into restic tags, checks
 // the retention agent is connected, then creates the Job/JobDestination
 // records and starts the sweep — or queues it when the destination is busy
@@ -347,13 +375,16 @@ func (s *RetentionScheduler) runJob(ctx context.Context, dest *db.Destination) (
 	if err != nil {
 		return nil, fmt.Errorf("failed to load policies of destination %s: %w", dest.ID, err)
 	}
-	tags, err := buildTags(policies)
+	tags, held, err := s.sweptTags(ctx, dest.ID, policies)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build retention tags for destination %s: %w", dest.ID, err)
 	}
 	sweep, err := s.repositorySweep(ctx, dest, agentID)
 	if err != nil {
 		return nil, fmt.Errorf("destination %s: %w", dest.ID, err)
+	}
+	if held && (sweep != nil || len(tags) == 0) {
+		return nil, fmt.Errorf("destination %s: %w", dest.ID, ErrUnusualHeld)
 	}
 	// A repository-scoped sweep has work to do without any policy: a
 	// destination adopted from an imported repository may have none yet.
@@ -447,13 +478,16 @@ func (s *RetentionScheduler) StartQueued(ctx context.Context, job *db.Job, admit
 	if err != nil {
 		return fmt.Errorf("failed to load policies of destination %s: %w", dest.ID, err)
 	}
-	tags, err := buildTags(policies)
+	tags, held, err := s.sweptTags(ctx, dest.ID, policies)
 	if err != nil {
 		return fmt.Errorf("failed to build retention tags for destination %s: %w", dest.ID, err)
 	}
 	sweep, err := s.repositorySweep(ctx, dest, job.AgentID)
 	if err != nil {
 		return s.failQueued(ctx, job.ID, err.Error())
+	}
+	if held && (sweep != nil || len(tags) == 0) {
+		return s.failQueued(ctx, job.ID, ErrUnusualHeld.Error())
 	}
 	if len(tags) == 0 && sweep == nil {
 		return s.failQueued(ctx, job.ID, "the destination has no attached policies to sweep")

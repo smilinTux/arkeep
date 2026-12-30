@@ -45,6 +45,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/staleness"
 	"github.com/arkeep-io/arkeep/server/internal/telemetry"
+	"github.com/arkeep-io/arkeep/server/internal/unusual"
 	"github.com/arkeep-io/arkeep/server/internal/vanished"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 )
@@ -543,6 +544,9 @@ func run(ctx context.Context, cfg *config) error {
 	// an Arkeep retention sweep or repair to explain it.
 	vanishedWatcher := vanished.NewWatcher(destinationRepo, jobRepo, auditRepo, notifService, logger)
 	watchedSnapshotRepo := vanishedWatcher.Snapshots(snapshotRepo)
+	// The snapshots backups create are compared with the usual ones of their
+	// policy, to tell the admins when most files are gone or rewritten.
+	watchedSnapshotRepo = unusual.NewWatcher(policyRepo, destinationRepo, notifService, logger).Snapshots(watchedSnapshotRepo)
 	watchedDestinationRepo := vanishedWatcher.Destinations(destinationRepo)
 	snapshotSyncSvc := snapshotsync.NewService(watchedDestinationRepo, watchedSnapshotRepo, settingsRepo, agentMgr, logger)
 	background.Go(func() { snapshotSyncSvc.Start(ctx) })

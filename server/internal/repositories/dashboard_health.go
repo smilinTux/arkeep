@@ -28,7 +28,7 @@ const (
 	// HealthStale: no copy was saved within the staleness limit.
 	HealthStale = "stale"
 	// HealthWarning: the latest backup saved a copy, but not on every
-	// destination (a partial success).
+	// destination (a partial success), or an unusual one waits for review.
 	HealthWarning = "warning"
 	// HealthRunning: a backup is queued or running and nothing is wrong.
 	HealthRunning = "running"
@@ -202,6 +202,18 @@ type PolicyHealth struct {
 	// FailingDestinations are the destinations whose runs of this policy
 	// have failed since their last success, oldest failure first.
 	FailingDestinations []FailingDestination
+	// Unusual is its newest unusual snapshot no admin has reviewed yet, nil
+	// when there is none (see internal/unusual).
+	Unusual *UnusualSnapshot
+}
+
+// UnusualSnapshot is a snapshot that looks very different from the usual ones
+// of its policy.
+type UnusualSnapshot struct {
+	ID         uuid.UUID
+	SnapshotAt time.Time
+	// Finding is db.Snapshot.Unusual.
+	Finding string
 }
 
 // HealthJob is a policy's latest finished backup.
@@ -243,7 +255,7 @@ func judgePolicy(p *PolicyHealth, now time.Time) string {
 	if p.StaleSince != nil && (p.LastSuccessAt == nil || p.LastSuccessAt.Before(*p.StaleSince)) {
 		return HealthStale
 	}
-	if p.LastJob != nil && p.LastJob.Partial {
+	if (p.LastJob != nil && p.LastJob.Partial) || p.Unusual != nil {
 		return HealthWarning
 	}
 	if p.Running {
@@ -420,6 +432,22 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 		return nil, fmt.Errorf("dashboard: health running: %w", err)
 	}
 
+	var unusual []struct {
+		ID         uuid.UUID
+		PolicyID   uuid.UUID
+		SnapshotAt time.Time
+		Unusual    string
+	}
+	if err := d.Raw(`
+		SELECT id, policy_id, snapshot_at, unusual FROM (
+			SELECT id, policy_id, snapshot_at, unusual,
+			       ROW_NUMBER() OVER (PARTITION BY policy_id ORDER BY snapshot_at DESC) AS rn
+			FROM snapshots
+			WHERE policy_id IS NOT NULL AND unusual <> '' AND unusual_accepted_at IS NULL
+		) ranked WHERE rn = 1`).Scan(&unusual).Error; err != nil {
+		return nil, fmt.Errorf("dashboard: health unusual: %w", err)
+	}
+
 	days, err := r.backupDaysByAgent(ctx, now)
 	if err != nil {
 		return nil, err
@@ -465,6 +493,12 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 		if ph := byPolicy[j.PolicyID]; ph != nil && !ph.Running {
 			ph.Running = true
 			ph.RunningJobID = &j.ID
+		}
+	}
+
+	for _, u := range unusual {
+		if ph := byPolicy[u.PolicyID]; ph != nil {
+			ph.Unusual = &UnusualSnapshot{ID: u.ID, SnapshotAt: u.SnapshotAt, Finding: u.Unusual}
 		}
 	}
 

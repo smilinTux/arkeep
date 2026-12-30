@@ -285,6 +285,10 @@ type DestinationRepository interface {
 	// snapshots removed outside Arkeep. Recording keeps an alert already
 	// recorded, with its time. It reports whether it changed anything.
 	SetExternalRemovalAt(ctx context.Context, id uuid.UUID, at *time.Time) (bool, error)
+	// ListUnusualPolicyIDs returns the policies whose retention is held on the
+	// destination: they have an unusual snapshot there that no admin has
+	// reviewed yet (see internal/unusual).
+	ListUnusualPolicyIDs(ctx context.Context, id uuid.UUID) ([]uuid.UUID, error)
 	// SetExternalPruneExpected sets whether the repository is pruned outside
 	// Arkeep on purpose, which turns the external removal alerts off.
 	SetExternalPruneExpected(ctx context.Context, id uuid.UUID, expected bool) error
@@ -599,6 +603,11 @@ type SnapshotRepository interface {
 	// PreviousInSeries returns the snapshot of s's series taken just before
 	// s, or ErrNotFound.
 	PreviousInSeries(ctx context.Context, s *db.Snapshot) (*db.Snapshot, error)
+	// ListUsual, HasOpenUnusual and AcceptUnusual serve the alert on unusual
+	// backups (see internal/unusual and the implementations).
+	ListUsual(ctx context.Context, s *db.Snapshot, limit int) ([]db.Snapshot, error)
+	HasOpenUnusual(ctx context.Context, policyID uuid.UUID, sources string) (bool, error)
+	AcceptUnusual(ctx context.Context, s *db.Snapshot, at time.Time) (int64, error)
 }
 
 // SnapshotFilter restricts the snapshots listed. Zero values mean "no filter"

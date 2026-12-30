@@ -96,6 +96,9 @@ type snapshotResponse struct {
 	// Summary is null when the restic summary of the snapshot is unknown (see
 	// db.SnapshotSummary).
 	Summary *snapshotSummaryResponse `json:"summary"`
+	// Unusual says why the snapshot looks very different from the usual ones
+	// of its policy; null when it does not.
+	Unusual *unusualResponse `json:"unusual"`
 }
 
 // snapshotSummaryResponse is the restic summary of a snapshot. The size it
@@ -371,6 +374,7 @@ func snapshotWithNamesToResponse(s repositories.SnapshotWithNames) snapshotRespo
 		CreatedAt:            s.SnapshotAt.UTC().Format(time.RFC3339),
 		Paths:                snapshotPaths(s.Sources),
 		Summary:              newSnapshotSummaryResponse(&s.Snapshot),
+		Unusual:              newUnusualResponse(&s.Snapshot),
 	}
 }
 

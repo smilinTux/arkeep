@@ -355,3 +355,12 @@ func (r *auditRepository) Create(ctx context.Context, entry *db.AuditLog) error 
 	err := r.AuditRepository.Create(ctx, entry)
 	return r.after(entry.ID, err)
 }
+
+// AcceptUnusual publishes a change when it marked a snapshot.
+func (r *snapshotRepository) AcceptUnusual(ctx context.Context, s *db.Snapshot, at time.Time) (int64, error) {
+	n, err := r.SnapshotRepository.AcceptUnusual(ctx, s, at)
+	if n == 0 {
+		return n, err
+	}
+	return n, r.after(s.ID, err)
+}

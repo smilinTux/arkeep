@@ -13,6 +13,7 @@ import (
 
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
+	"github.com/arkeep-io/arkeep/server/internal/unusual"
 )
 
 // DashboardHandler serves the aggregated statistics endpoint used by the
@@ -305,6 +306,15 @@ type policyHealthResponse struct {
 	StaleAfterHours     int                          `json:"stale_after_hours"`
 	LastJob             *healthJobResponse           `json:"last_job"`
 	FailingDestinations []failingDestinationResponse `json:"failing_destinations"`
+	// Unusual is its newest unusual backup no admin has reviewed yet; null
+	// when there is none.
+	Unusual *unusualHealthResponse `json:"unusual"`
+}
+
+type unusualHealthResponse struct {
+	SnapshotID string `json:"snapshot_id"`
+	CreatedAt  string `json:"created_at"`
+	*unusual.Finding
 }
 
 type healthJobResponse struct {
@@ -392,6 +402,13 @@ func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
 			if p.RunningJobID != nil {
 				id := p.RunningJobID.String()
 				pr.RunningJobID = &id
+			}
+			if p.Unusual != nil {
+				pr.Unusual = &unusualHealthResponse{
+					SnapshotID: p.Unusual.ID.String(),
+					CreatedAt:  p.Unusual.SnapshotAt.UTC().Format(time.RFC3339),
+					Finding:    unusual.Parse(p.Unusual.Finding),
+				}
 			}
 			if p.LastJob != nil {
 				pr.LastJob = &healthJobResponse{

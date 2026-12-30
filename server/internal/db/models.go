@@ -702,6 +702,11 @@ type Snapshot struct {
 	IsImported bool      `gorm:"not null;default:false"`
 	SnapshotAt time.Time `gorm:"not null;index"`
 	SnapshotSummary
+	// Unusual is what makes the snapshot look very different from the usual
+	// ones of its policy, as JSON (see internal/unusual), empty when nothing
+	// does. UnusualAcceptedAt is when an admin reviewed it.
+	Unusual           string `gorm:"type:text;not null;default:''"`
+	UnusualAcceptedAt *time.Time
 }
 
 // DestinationSizeSample is one point in the history of a destination's
