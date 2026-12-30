@@ -297,6 +297,7 @@ type policyHealthResponse struct {
 	Enabled       bool    `json:"enabled"`
 	Health        string  `json:"health"`
 	Running       bool    `json:"running"`
+	RunningJobID  *string `json:"running_job_id"` // null when not running
 	CreatedAt     string  `json:"created_at"`
 	LastSuccessAt *string `json:"last_success_at"`
 	// StaleAfterHours is how long it may go without a good backup, from its
@@ -387,6 +388,10 @@ func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
 				LastSuccessAt:       rfc3339(p.LastSuccessAt),
 				StaleAfterHours:     int(p.StaleLimit / time.Hour),
 				FailingDestinations: make([]failingDestinationResponse, len(p.FailingDestinations)),
+			}
+			if p.RunningJobID != nil {
+				id := p.RunningJobID.String()
+				pr.RunningJobID = &id
 			}
 			if p.LastJob != nil {
 				pr.LastJob = &healthJobResponse{

@@ -184,6 +184,9 @@ type PolicyHealth struct {
 	Health        string
 	// Running is true while one of its backups is queued or running.
 	Running bool
+	// RunningJobID is that backup, the one that runs before a queued one;
+	// nil when Running is false.
+	RunningJobID *uuid.UUID
 	// LastSuccessAt is when its latest run saved a copy on any destination,
 	// nil if none ever did.
 	LastSuccessAt *time.Time
@@ -409,9 +412,10 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 		return nil, err
 	}
 
-	var running []uuid.UUID
-	if err := d.Raw(`SELECT DISTINCT policy_id FROM jobs
-		WHERE type = 'backup' AND policy_id IS NOT NULL AND status IN ('pending', 'waiting', 'running')`).
+	var running []struct{ ID, PolicyID uuid.UUID }
+	if err := d.Raw(`SELECT id, policy_id FROM jobs
+		WHERE type = 'backup' AND policy_id IS NOT NULL AND status IN ('pending', 'waiting', 'running')
+		ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, created_at`).
 		Scan(&running).Error; err != nil {
 		return nil, fmt.Errorf("dashboard: health running: %w", err)
 	}
@@ -457,9 +461,10 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 			})
 		}
 	}
-	for _, id := range running {
-		if ph := byPolicy[id]; ph != nil {
+	for _, j := range running {
+		if ph := byPolicy[j.PolicyID]; ph != nil && !ph.Running {
 			ph.Running = true
+			ph.RunningJobID = &j.ID
 		}
 	}
 

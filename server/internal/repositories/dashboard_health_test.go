@@ -236,7 +236,11 @@ func TestGetHealth(t *testing.T) {
 	policy(busy, "Fresh policy", 1, nas) // nothing due yet: idle
 	pRunning := policy(busy, "Build cache", 240, nas)
 	run(pRunning, 20, map[*db.Destination]string{nas: "succeeded"})
-	if err := gdb.Create(&db.Job{PolicyID: &pRunning.ID, AgentID: busy.ID, Type: "backup", Status: "running"}).Error; err != nil {
+	if err := gdb.Create(&db.Job{PolicyID: &pRunning.ID, AgentID: busy.ID, Type: "backup", Status: "waiting"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	runningJob := &db.Job{PolicyID: &pRunning.ID, AgentID: busy.ID, Type: "backup", Status: "running"}
+	if err := gdb.Create(runningJob).Error; err != nil {
 		t.Fatalf("create running job: %v", err)
 	}
 	pOff := policy(busy, "Old disabled", 240, nas)
@@ -316,6 +320,9 @@ func TestGetHealth(t *testing.T) {
 	ci := byName["ci-runner"].Policies
 	if len(ci) != 3 || ci[0].PolicyID != pRunning.ID || !ci[0].Running || ci[1].Health != HealthIdle || ci[2].Health != HealthIdle {
 		t.Errorf("ci-runner policies = %+v", ci)
+	}
+	if ci[0].RunningJobID == nil || *ci[0].RunningJobID != runningJob.ID || ci[1].RunningJobID != nil {
+		t.Errorf("running jobs = %v, %v, want the one that runs (%s) and none", ci[0].RunningJobID, ci[1].RunningJobID, runningJob.ID)
 	}
 
 	// Days: the outcomes of each machine's backups per UTC day.

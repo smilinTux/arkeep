@@ -11,7 +11,7 @@ import StatusDot from '@/components/shared/StatusDot.vue'
 import Sparkline, { type SparkPoint } from '@/components/shared/Sparkline.vue'
 import TimeAgo from '@/components/shared/TimeAgo.vue'
 import { useNow } from '@/composables/useNow'
-import { dayStatus, daysSummary, machineReason, type MachineHealth } from '@/lib/fleetHealth'
+import { dayStatus, daysSummary, isRetrying, machineReason, type MachineHealth } from '@/lib/fleetHealth'
 import { formatShortDate } from '@/lib/format'
 import type { Status } from '@/lib/status'
 
@@ -51,6 +51,11 @@ const points = computed<SparkPoint[]>(() => (locale.value, props.machine.days.ma
 })))
 const summary = computed(() => (locale.value, daysSummary(props.machine.days)))
 const reason = computed(() => (locale.value, machineReason(props.machine, now.value)))
+// The reason wears the running colour while the worst policy is backed up again.
+const reasonStatus = computed<Status>(() => {
+    const worst = props.machine.policies.find((p) => p.enabled && p.health === props.machine.health)
+    return worst && isRetrying(worst) ? 'running' : props.machine.health
+})
 </script>
 
 <template>
@@ -78,7 +83,7 @@ const reason = computed(() => (locale.value, machineReason(props.machine, now.va
             </span>
         </div>
 
-        <p v-if="reason" class="line-clamp-2 text-xs font-medium" :class="TEXT[machine.health]" data-testid="machine-reason">
+        <p v-if="reason" class="line-clamp-2 text-xs font-medium" :class="TEXT[reasonStatus]" data-testid="machine-reason">
             {{ reason }}
         </p>
     </RouterLink>

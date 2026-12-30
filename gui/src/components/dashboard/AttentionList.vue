@@ -6,7 +6,8 @@
  * open the failing destination; a stale one can run now (admins). An overdue
  * retention sweep or integrity check of a destination opens the destination
  * and can run now (admins). The server's own backup (admins only) opens its
- * settings, its failed job, and can run now.
+ * settings, its failed job, and can run now. A policy that is being backed
+ * up again right now says so, with its progress, and opens that job.
  */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -16,7 +17,10 @@ import { Button } from '@/components/ui/button'
 import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, TriggerResponse } from '@/types'
-import type { AttentionItem } from '@/lib/fleetHealth'
+import { isRetrying, policyReason, type AttentionItem } from '@/lib/fleetHealth'
+import { runningPercent, wholePercent } from '@/lib/jobProgress'
+import { useJobProgress } from '@/composables/useJobProgress'
+import { useNow } from '@/composables/useNow'
 import { formatDateTime } from '@/lib/format'
 import { statusIcon, statusName, type Status } from '@/lib/status'
 
@@ -43,9 +47,35 @@ const SOFT: Record<Status, string> = {
     idle: 'bg-muted',
 }
 
+const now = useNow()
+const { progressOf } = useJobProgress()
+
+/** The policy is being backed up again right now. */
+function retrying(item: AttentionItem): boolean {
+    return item.policy !== null && isRetrying(item.policy)
+}
+
+/** The status an item wears: running while it is being fixed. */
+function shownStatus(item: AttentionItem): Status {
+    return retrying(item) ? 'running' : item.status
+}
+
+function reasonOf(item: AttentionItem): string {
+    const id = item.policy?.running_job_id
+    if (!retrying(item) || !id) return item.reason
+    const progress = progressOf({ id, status: 'running' })
+    const percent = progress ? runningPercent(progress) : null
+    return policyReason(item.policy!, now.value, percent === null ? null : wholePercent(percent)) ?? item.reason
+}
+
+/** The job to open: the one that runs now, else the last finished one. */
+function jobOf(item: AttentionItem): string | null {
+    return (retrying(item) && item.policy?.running_job_id) || item.jobId
+}
+
 /** A partial success has a copy: running it again is not the fix. */
 function canRun(item: AttentionItem): boolean {
-    return auth.isAdmin && item.status !== 'warning'
+    return auth.isAdmin && !retrying(item) && item.status !== 'warning'
 }
 
 /** The name an item's buttons are labelled with. */
@@ -90,8 +120,8 @@ async function runNow(item: AttentionItem) {
         <li v-for="item in items" :key="item.key" class="flex flex-col gap-2.5 px-4 py-3 @2xl:flex-row @2xl:items-center @2xl:gap-4"
             :data-status="item.status">
             <div class="flex min-w-0 flex-1 items-start gap-3">
-                <span class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full" :class="SOFT[item.status]">
-                    <component :is="statusIcon(item.status)" class="size-4" :class="TEXT[item.status]" aria-hidden="true" />
+                <span class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full" :class="SOFT[shownStatus(item)]">
+                    <component :is="statusIcon(shownStatus(item))" class="size-4" :class="[TEXT[shownStatus(item)], { 'motion-safe:animate-spin': retrying(item) }]" aria-hidden="true" />
                 </span>
                 <div class="min-w-0">
                     <p class="text-sm">
@@ -118,9 +148,9 @@ async function runNow(item: AttentionItem) {
                             </template>
                         </i18n-t>
                     </p>
-                    <p class="mt-0.5 text-xs font-medium" :class="TEXT[item.status]"
+                    <p class="mt-0.5 text-xs font-medium" :class="TEXT[shownStatus(item)]" data-testid="attention-reason"
                         :title="item.since ? t('dashboard.fleet.since', { date: formatDateTime(item.since) }) : undefined">
-                        {{ item.reason }}
+                        {{ reasonOf(item) }}
                     </p>
                     <p v-if="errors[item.key]" class="mt-1 text-xs text-destructive" role="alert">{{ errors[item.key] }}</p>
                 </div>
@@ -128,8 +158,8 @@ async function runNow(item: AttentionItem) {
 
             <!-- The action that helps most first, outlined; a second one quieter -->
             <div class="flex shrink-0 flex-wrap gap-2 pl-10 @2xl:pl-0">
-                <Button v-if="item.jobId" size="sm" variant="outline" as-child>
-                    <RouterLink :to="`/jobs/${item.jobId}`" :aria-label="t('dashboard.fleet.openJobOf', { name: itemName(item) })">
+                <Button v-if="jobOf(item)" size="sm" variant="outline" as-child>
+                    <RouterLink :to="`/jobs/${jobOf(item)}`" :aria-label="t(retrying(item) ? 'dashboard.fleet.openRunningJobOf' : 'dashboard.fleet.openJobOf', { name: itemName(item) })">
                         {{ t('dashboard.fleet.openJob') }}
                     </RouterLink>
                 </Button>
@@ -145,7 +175,7 @@ async function runNow(item: AttentionItem) {
                 <Button v-if="item.serverBackup" size="sm" :variant="canRun(item) || item.jobId ? 'ghost' : 'outline'" as-child>
                     <RouterLink to="/settings/server-backup">{{ t('dashboard.fleet.openServerBackup') }}</RouterLink>
                 </Button>
-                <Button v-if="!item.jobId && item.policy" size="sm" :variant="canRun(item) ? 'ghost' : 'outline'" as-child>
+                <Button v-if="!jobOf(item) && item.policy" size="sm" :variant="canRun(item) ? 'ghost' : 'outline'" as-child>
                     <RouterLink :to="`/policies/${item.policy.policy_id}`">{{ t('dashboard.fleet.openPolicy') }}</RouterLink>
                 </Button>
             </div>

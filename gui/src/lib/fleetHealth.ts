@@ -43,6 +43,8 @@ export interface PolicyHealth {
     enabled: boolean
     health: Status
     running: boolean
+    /** The backup that runs or waits now; null when none does. */
+    running_job_id?: string | null
     created_at: string
     last_success_at: string | null
     stale_after_hours: number
@@ -184,8 +186,24 @@ function spanSince(at: string | null | undefined, now: number): string {
 /**
  * Why a policy is not healthy, in a few words: "Offsite S3 failing for 12
  * days", "No good backup for 3 days". Null when healthy.
+ * While it is being backed up again that comes first, with the percentage
+ * when known: "Backing up now, 24%. Offsite S3 failing for 12 days".
  */
-export function policyReason(p: PolicyHealth, now: number = Date.now()): string | null {
+export function policyReason(p: PolicyHealth, now: number = Date.now(), percent: number | null = null): string | null {
+    const { t } = i18n.global
+    const reason = troubleReason(p, now)
+    if (!isRetrying(p) || !reason) return reason
+    return percent === null
+        ? t('dashboard.fleet.reason.retrying', { reason })
+        : t('dashboard.fleet.reason.retryingPercent', { reason, percent })
+}
+
+/** True when a policy needs attention and one of its backups runs or waits. */
+export function isRetrying(p: PolicyHealth): boolean {
+    return p.running && needsAttention(p.health)
+}
+
+function troubleReason(p: PolicyHealth, now: number): string | null {
     const { t } = i18n.global
     const failing = p.failing_destinations
     switch (p.health) {

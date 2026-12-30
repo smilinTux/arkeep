@@ -104,6 +104,19 @@ describe('FleetHealth', () => {
     expect(router.push).toHaveBeenCalledWith('/jobs/new-job')
   })
 
+  it('shows a failing policy that is being backed up again as running, with its job', async () => {
+    const db = fleet.machines[0]!
+    const again = { ...db, policies: [{ ...db.policies[0]!, running: true, running_job_id: 'job-now' }] }
+    const { wrapper } = await mountAs('admin', { data: { ...fleet, machines: [again] } })
+    const row = wrapper.get('[data-testid="attention-list"] > li')
+    expect(row.get('[data-testid="attention-reason"]').text()).toMatch(/^Backing up now\. Destination Primary NAS failing/)
+    expect(row.get('[data-testid="attention-reason"]').classes()).toContain('text-status-running')
+    expect(row.find('a[href="/jobs/job-now"]').exists()).toBe(true)
+    expect(row.find('a[href="/jobs/job-failed"]').exists()).toBe(false)
+    expect(row.text()).not.toContain('Run now')
+    expect(wrapper.get('[data-testid="machine-reason"]').classes()).toContain('text-status-running')
+  })
+
   it('says when everything is backed up and hides the attention list', async () => {
     const { wrapper } = await mountAs('user', { data: { ...fleet, machines: [fleet.machines[2]] } })
     expect(wrapper.get('[data-testid="fleet-headline"]').text()).toBe('Your machine was backed up in the last 24 h')

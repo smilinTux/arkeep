@@ -87,6 +87,17 @@ describe('reasons', () => {
       .toBe('Last backup saved on some destinations only')
   })
 
+  it('says first that a failing policy is being backed up again', () => {
+    const p = policy({
+      health: 'failing', running: true, running_job_id: 'j2',
+      failing_destinations: [{ destination_id: 'd', name: 'Offsite S3', since: hoursAgo(3), runs: 2 }],
+    })
+    expect(policyReason(p, NOW)).toMatch(/^Backing up now\. Destination Offsite S3 failing for 3/)
+    expect(policyReason(p, NOW, 24)).toMatch(/^Backing up now, 24%\. Destination Offsite S3 failing for 3/)
+    // A healthy policy that runs has no trouble to name.
+    expect(policyReason(policy({ health: 'running', running: true }), NOW)).toBe('Backing up now')
+  })
+
   it('says how long a stale policy has gone without a good backup', () => {
     expect(policyReason(policy({ health: 'stale', last_success_at: hoursAgo(5 * 24) }), NOW)).toBe('No good backup for 5 days')
     expect(policyReason(policy({ health: 'stale', last_success_at: null }), NOW)).toBe('No good backup yet')
