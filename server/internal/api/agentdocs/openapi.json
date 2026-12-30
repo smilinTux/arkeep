@@ -2538,6 +2538,53 @@
         }
       }
     },
+    "/api/v1/snapshots/{id}/unusual/accept": {
+      "post": {
+        "summary": "Mark an unusual snapshot as reviewed",
+        "operationId": "acceptUnusualSnapshot",
+        "description": "Needs an admin's write API token, or an admin session. Also marks the unusual snapshots of the same policy before it, and releases the held retention of the policy. Only when the person asks.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Snapshot"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
     "/api/v1/settings/self-backup": {
       "get": {
         "summary": "Server self-backup status",
@@ -4636,6 +4683,52 @@
               },
               "data_added": {
                 "type": "integer"
+              }
+            }
+          },
+          "unusual": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Why it looks very different from the usual snapshots of its policy.",
+            "properties": {
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "files_missing",
+                    "size_dropped",
+                    "mostly_new_data"
+                  ]
+                }
+              },
+              "files": {
+                "type": "integer"
+              },
+              "usual_files": {
+                "type": "integer"
+              },
+              "bytes": {
+                "type": "integer"
+              },
+              "usual_bytes": {
+                "type": "integer"
+              },
+              "new_data_percent": {
+                "type": "integer"
+              },
+              "usual_new_data_percent": {
+                "type": "integer"
+              },
+              "accepted_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When an admin reviewed it."
               }
             }
           }
