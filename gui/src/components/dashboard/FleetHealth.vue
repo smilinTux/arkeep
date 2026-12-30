@@ -137,7 +137,7 @@ const SOFT: Record<Status, string> = {
                         {{ t('dashboard.fleet.attentionTitle') }}
                         <span class="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums text-muted-foreground">{{ items.length }}</span>
                     </h3>
-                    <AttentionList :items="items" />
+                    <AttentionList :items="items" @changed="refresh({ quiet: true })" />
                 </div>
 
                 <!-- Machines -->

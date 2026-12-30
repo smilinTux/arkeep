@@ -117,6 +117,26 @@ describe('FleetHealth', () => {
     expect(wrapper.get('[data-testid="machine-reason"]').classes()).toContain('text-status-running')
   })
 
+  it('lets an admin compare an unusual backup and mark it as reviewed', async () => {
+    const db = fleet.machines[0]!
+    const unusual = { snapshot_id: 'snap-1', created_at: ago(2), reasons: ['size_dropped'], files: 1, usual_files: 1, bytes: 1024, usual_bytes: 40 * 1024 * 1024, new_data_percent: 0, usual_new_data_percent: 0 }
+    const odd = { ...db, health: 'warning' as const, policies: [policy({ health: 'warning', unusual })] }
+    const data = { data: { ...fleet, machines: [odd] } }
+    const { wrapper } = await mountAs('admin', data)
+    const row = wrapper.get('[data-testid="attention-list"] > li')
+    expect(row.get('[data-testid="attention-reason"]').text()).toBe('Unusual backup: 1 KB of data, usually about 40 MB')
+    expect(row.find('a[href="/snapshots/snap-1/compare"]').exists()).toBe(true)
+    const loads = () => api.mock.calls.filter(([url]) => url === '/api/v1/dashboard/health').length
+    const before = loads()
+    await row.findAll('button').find((b) => b.text() === 'Mark as reviewed')!.trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/snapshots/snap-1/unusual/accept', { method: 'POST' })
+    expect(loads()).toBe(before + 1)
+
+    const asUser = await mountAs('user', data)
+    expect(asUser.wrapper.text()).not.toContain('Mark as reviewed')
+  })
+
   it('says when everything is backed up and hides the attention list', async () => {
     const { wrapper } = await mountAs('user', { data: { ...fleet, machines: [fleet.machines[2]] } })
     expect(wrapper.get('[data-testid="fleet-headline"]').text()).toBe('Your machine was backed up in the last 24 h')

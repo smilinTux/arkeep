@@ -11,6 +11,8 @@
 import { i18n } from '@/i18n'
 import { formatSpan } from '@/lib/format'
 import type { Status } from '@/lib/status'
+import { unusualReasons } from '@/lib/unusual'
+import type { UnusualFinding } from '@/types'
 
 /** Mirrors dayJobActivityResponse: partial is part of failed. */
 export interface HealthDay {
@@ -50,6 +52,8 @@ export interface PolicyHealth {
     stale_after_hours: number
     last_job: HealthJob | null
     failing_destinations: FailingDestination[]
+    /** Its newest unusual backup nobody has reviewed yet; null when none. */
+    unusual?: (UnusualFinding & { snapshot_id: string; created_at: string }) | null
 }
 
 export type MaintenanceKind = 'retention' | 'check'
@@ -198,14 +202,24 @@ export function policyReason(p: PolicyHealth, now: number = Date.now(), percent:
         : t('dashboard.fleet.reason.retryingPercent', { reason, percent })
 }
 
-/** True when a policy needs attention and one of its backups runs or waits. */
+/**
+ * True when a policy needs attention and one of its backups runs or waits. An
+ * unusual backup is not mended by the next one: somebody has to look at it.
+ */
 export function isRetrying(p: PolicyHealth): boolean {
-    return p.running && needsAttention(p.health)
+    return p.running && needsAttention(p.health) && !toReview(p)
+}
+
+/** The unusual backup a policy waits for a review of, unless something worse is wrong. */
+export function toReview(p: PolicyHealth): PolicyHealth['unusual'] {
+    return p.health === 'warning' ? p.unusual ?? null : null
 }
 
 function troubleReason(p: PolicyHealth, now: number): string | null {
     const { t } = i18n.global
     const failing = p.failing_destinations
+    const unusual = toReview(p)
+    if (unusual) return t('dashboard.fleet.reason.unusual', { what: unusualReasons(unusual).join('; ') })
     switch (p.health) {
         case 'failing':
         case 'warning':
@@ -361,7 +375,7 @@ export function attentionItems(
             const failing = policy.failing_destinations
             const since = policy.health === 'stale'
                 ? policy.last_success_at ?? policy.created_at
-                : failing[0]?.since ?? policy.last_job?.ended_at ?? null
+                : toReview(policy)?.created_at ?? failing[0]?.since ?? policy.last_job?.ended_at ?? null
             items.push({
                 key: `${machine.agent_id}:${policy.policy_id}`,
                 machine,

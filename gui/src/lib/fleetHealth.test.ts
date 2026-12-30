@@ -98,6 +98,16 @@ describe('reasons', () => {
     expect(policyReason(policy({ health: 'running', running: true }), NOW)).toBe('Backing up now')
   })
 
+  it('says what is unusual about a backup nobody reviewed yet', () => {
+    const p = policy({
+      health: 'warning', running: true,
+      unusual: { snapshot_id: 's1', created_at: hoursAgo(5), reasons: ['files_missing', 'from_a_newer_server'], files: 0, usual_files: 4800, bytes: 0, usual_bytes: 0, new_data_percent: 0, usual_new_data_percent: 0 },
+    })
+    // The next run does not mend it, so it does not read as being retried.
+    expect(policyReason(p, NOW)).toBe(`Unusual backup: 0 files, usually about ${(4800).toLocaleString()}`)
+    expect(policyReason({ ...p, health: 'failing', running: false }, NOW)).toBe('Last backup failed')
+  })
+
   it('says how long a stale policy has gone without a good backup', () => {
     expect(policyReason(policy({ health: 'stale', last_success_at: hoursAgo(5 * 24) }), NOW)).toBe('No good backup for 5 days')
     expect(policyReason(policy({ health: 'stale', last_success_at: null }), NOW)).toBe('No good backup yet')

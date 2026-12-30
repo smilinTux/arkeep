@@ -7,7 +7,9 @@
  * retention sweep or integrity check of a destination opens the destination
  * and can run now (admins). The server's own backup (admins only) opens its
  * settings, its failed job, and can run now. A policy that is being backed
- * up again right now says so, with its progress, and opens that job.
+ * up again right now says so, with its progress, and opens that job. An
+ * unusual backup is compared with the one before, then marked as reviewed
+ * (admins).
  */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -17,7 +19,7 @@ import { Button } from '@/components/ui/button'
 import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import type { ApiResponse, TriggerResponse } from '@/types'
-import { isRetrying, policyReason, type AttentionItem } from '@/lib/fleetHealth'
+import { isRetrying, policyReason, toReview, type AttentionItem } from '@/lib/fleetHealth'
 import { runningPercent, wholePercent } from '@/lib/jobProgress'
 import { useJobProgress } from '@/composables/useJobProgress'
 import { useNow } from '@/composables/useNow'
@@ -25,6 +27,7 @@ import { formatDateTime } from '@/lib/format'
 import { statusIcon, statusName, type Status } from '@/lib/status'
 
 defineProps<{ items: AttentionItem[] }>()
+const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
 const router = useRouter()
@@ -98,6 +101,24 @@ function runURL(item: AttentionItem): string {
     return `/api/v1/destinations/${item.maintenance.destination.destination_id}/${action}`
 }
 
+/** The unusual snapshot an admin can review here. */
+function reviewOf(item: AttentionItem): string | null {
+    return (auth.isAdmin && item.policy && toReview(item.policy)?.snapshot_id) || null
+}
+
+async function markReviewed(item: AttentionItem) {
+    starting.value = item.key
+    errors.value = { ...errors.value, [item.key]: '' }
+    try {
+        await api(`/api/v1/snapshots/${reviewOf(item)}/unusual/accept`, { method: 'POST' })
+        emit('changed')
+    } catch (e) {
+        errors.value = { ...errors.value, [item.key]: apiErrorMessage(e, t('unusual.acceptFailed')) }
+    } finally {
+        starting.value = null
+    }
+}
+
 const starting = ref<string | null>(null)
 const errors = ref<Record<string, string>>({})
 
@@ -158,7 +179,13 @@ async function runNow(item: AttentionItem) {
 
             <!-- The action that helps most first, outlined; a second one quieter -->
             <div class="flex shrink-0 flex-wrap gap-2 pl-10 @2xl:pl-0">
-                <Button v-if="jobOf(item)" size="sm" variant="outline" as-child>
+                <template v-if="reviewOf(item)">
+                    <Button size="sm" variant="outline" as-child>
+                        <RouterLink :to="{ name: 'snapshot-compare', params: { id: reviewOf(item)! } }">{{ t('unusual.compare') }}</RouterLink>
+                    </Button>
+                    <Button size="sm" variant="ghost" :disabled="starting !== null" @click="markReviewed(item)">{{ t('unusual.accept') }}</Button>
+                </template>
+                <Button v-else-if="jobOf(item)" size="sm" variant="outline" as-child>
                     <RouterLink :to="`/jobs/${jobOf(item)}`" :aria-label="t(retrying(item) ? 'dashboard.fleet.openRunningJobOf' : 'dashboard.fleet.openJobOf', { name: itemName(item) })">
                         {{ t('dashboard.fleet.openJob') }}
                     </RouterLink>

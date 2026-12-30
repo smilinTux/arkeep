@@ -18,6 +18,7 @@ import {
     ClockAlert,
     ClockCheck,
     TrendingDown,
+    TriangleAlert,
     Wifi,
     WifiOff,
 } from '@lucide/vue'
@@ -44,6 +45,8 @@ export const NOTIFICATION_TYPES: Record<string, TypeInfo> = {
     policy_stale_resolved: { status: 'healthy', icon: ClockCheck, resource: 'policy' },
     destination_maintenance_stale: { status: 'stale', icon: ClockAlert, resource: 'destination' },
     destination_maintenance_stale_resolved: { status: 'healthy', icon: ClockCheck, resource: 'destination' },
+    // A backup that looks very different from the usual ones of its policy.
+    backup_unusual: { status: 'failing', icon: TriangleAlert, resource: 'policy' },
     // Snapshots or data removed outside Arkeep.
     destination_snapshots_vanished: { status: 'failing', icon: ArchiveX, resource: 'destination' },
     destination_repository_shrunk: { status: 'failing', icon: TrendingDown, resource: 'destination' },

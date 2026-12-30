@@ -127,3 +127,53 @@ func TestStartQueued_HeldByExternalRemoval(t *testing.T) {
 		t.Errorf("retention tags = %d, want none: the held sweep must not start", len(tags))
 	}
 }
+
+// markUnusual records an unusual snapshot of the policy on the destination.
+func markUnusual(t *testing.T, e *testEnv, policyID, destID uuid.UUID) *db.Snapshot {
+	t.Helper()
+	s := &db.Snapshot{PolicyID: &policyID, DestinationID: destID, SnapshotID: "odd" + policyID.String(),
+		SnapshotAt: time.Now().UTC(), Unusual: `{"reasons":["files_missing"]}`}
+	if err := e.snaps.Create(context.Background(), s); err != nil {
+		t.Fatalf("create snapshot: %v", err)
+	}
+	return s
+}
+
+// TestTriggerNow_HeldByUnusualBackup: a policy with an unusual backup nobody
+// reviewed is left out of the sweep, and a sweep without another policy, or
+// one of the whole repository, does not run at all.
+func TestTriggerNow_HeldByUnusualBackup(t *testing.T) {
+	ctx := context.Background()
+	e, agent, dest := heldEnv(t)
+	policies, err := e.dests.ListPoliciesByDestination(ctx, dest.ID)
+	if err != nil || len(policies) != 1 {
+		t.Fatalf("policies = %d (%v)", len(policies), err)
+	}
+	odd := markUnusual(t, e, policies[0].ID, dest.ID)
+	s := e.newScheduler(t)
+	if _, err := s.TriggerNow(ctx, dest.ID); !errors.Is(err, ErrUnusualHeld) {
+		t.Fatalf("TriggerNow: err = %v, want ErrUnusualHeld", err)
+	}
+
+	other := &db.Policy{Name: "other", AgentID: agent.ID, Schedule: "@daily", Sources: `["/b"]`, RepoPassword: "pw"}
+	if err := e.policies.Create(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: other.ID, DestinationID: dest.ID}); err != nil {
+		t.Fatal(err)
+	}
+	tags, held, err := s.sweptTags(ctx, dest.ID, append(policies, *other))
+	if err != nil || !held || len(tags) != 1 || tags[0] != "policy:"+other.ID.String() {
+		t.Errorf("sweptTags = %v, held %v (%v), want only the other policy", tags, held, err)
+	}
+
+	if _, err := e.snaps.AcceptUnusual(ctx, odd, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if tags, held, err := s.sweptTags(ctx, dest.ID, append(policies, *other)); err != nil || held || len(tags) != 2 {
+		t.Errorf("after the review: sweptTags = %v, held %v (%v), want both policies", tags, held, err)
+	}
+	if _, err := s.TriggerNow(ctx, dest.ID); err != nil {
+		t.Errorf("TriggerNow after the review: %v", err)
+	}
+}

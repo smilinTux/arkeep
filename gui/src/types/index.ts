@@ -833,6 +833,21 @@ export interface Snapshot {
   // record predates it and no snapshot sync has filled it in yet, or the
   // snapshot was made by restic < 0.17.
   summary: SnapshotSummary | null
+  // unusual says why the snapshot looks very different from the usual ones of
+  // its policy; null when it does not. accepted_at is when an admin reviewed it.
+  unusual?: (UnusualFinding & { accepted_at: string | null }) | null
+}
+
+// UnusualFinding is what makes a snapshot unusual (server/internal/unusual).
+export interface UnusualFinding {
+  reasons: string[]
+  files: number
+  usual_files: number
+  bytes: number
+  usual_bytes: number
+  // Share of the data that was new to the repository.
+  new_data_percent: number
+  usual_new_data_percent: number
 }
 
 // SnapshotSummary is the statistics restic records about a snapshot. What it
