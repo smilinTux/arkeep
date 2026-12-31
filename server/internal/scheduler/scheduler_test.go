@@ -368,6 +368,9 @@ func (c *countingNotifier) NotifyJobFailed(_ context.Context, _ notification.Job
 	return nil
 }
 
+func (*countingNotifier) NotifyRestoreTestIncomplete(context.Context, notification.JobSubject, string) error {
+	return nil
+}
 func (c *countingNotifier) NotifyAgentOffline(_ context.Context, _ uuid.UUID, _ string) error {
 	return nil
 }

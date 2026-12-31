@@ -21,6 +21,7 @@ func TestPolicyHandler_ReaderDoesNotSeeCommands(t *testing.T) {
 	agentID := createDBAgent(t, e.deps, "test-agent").ID
 	p := createDBPolicy(t, e.deps, "db-backup", agentID)
 	p.HookPreBackup, p.HookPostBackup, p.HealthcheckURL, p.Sources = hook, hook, pingURL, sourcesJSON
+	p.RestoreTestHealthcheckURL = pingURL
 	if err := e.deps.policies.Update(context.Background(), p); err != nil {
 		t.Fatalf("Update policy: %v", err)
 	}
@@ -29,6 +30,7 @@ func TestPolicyHandler_ReaderDoesNotSeeCommands(t *testing.T) {
 		HookPreBackup  string `json:"hook_pre_backup"`
 		HookPostBackup string `json:"hook_post_backup"`
 		HealthcheckURL string `json:"healthcheck_url"`
+		RestoreTestURL string `json:"restore_test_healthcheck_url"`
 		Sources        string `json:"sources"`
 	}
 	read := func(token string) (single, listed view) {
@@ -51,8 +53,8 @@ func TestPolicyHandler_ReaderDoesNotSeeCommands(t *testing.T) {
 	t.Run("user role", func(t *testing.T) {
 		single, listed := read(e.userToken(t))
 		for name, v := range map[string]view{"GET /policies/{id}": single, "GET /policies": listed} {
-			if v.HookPreBackup != "" || v.HookPostBackup != "" || v.HealthcheckURL != "" {
-				t.Errorf("%s: hooks %q / %q and healthcheck %q, want all empty", name, v.HookPreBackup, v.HookPostBackup, v.HealthcheckURL)
+			if v.HookPreBackup != "" || v.HookPostBackup != "" || v.HealthcheckURL != "" || v.RestoreTestURL != "" {
+				t.Errorf("%s: hooks %q / %q and healthchecks %q / %q, want all empty", name, v.HookPreBackup, v.HookPostBackup, v.HealthcheckURL, v.RestoreTestURL)
 			}
 			for _, secret := range []string{"hunter2", "s3cret", "mysqldump", "pg_dump"} {
 				if strings.Contains(v.Sources, secret) {
@@ -70,7 +72,7 @@ func TestPolicyHandler_ReaderDoesNotSeeCommands(t *testing.T) {
 	t.Run("admin", func(t *testing.T) {
 		single, listed := read(e.adminToken(t))
 		for name, v := range map[string]view{"GET /policies/{id}": single, "GET /policies": listed} {
-			if v.HookPreBackup != hook || v.HealthcheckURL != pingURL || v.Sources != sourcesJSON {
+			if v.HookPreBackup != hook || v.HealthcheckURL != pingURL || v.RestoreTestURL != pingURL || v.Sources != sourcesJSON {
 				t.Errorf("%s: admin view = %+v, want the stored hooks, healthcheck URL and sources", name, v)
 			}
 		}

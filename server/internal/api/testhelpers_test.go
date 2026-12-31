@@ -21,9 +21,11 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/auth"
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/db/dbtest"
+	"github.com/arkeep-io/arkeep/server/internal/destqueue"
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/logretention"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/restoretestscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
@@ -208,11 +210,19 @@ func newTestEnvWithBaseURL(t *testing.T, baseURL string) *testEnv {
 	hub := websocket.NewHub()
 	mailer := &fakeMailer{configured: true}
 	jobReport := &fakeJobReport{}
+	restoreTests, err := restoretestscheduler.New(deps.policies, deps.dests, deps.snaps, deps.jobs, deps.agents, mgr, zap.NewNop())
+	if err != nil {
+		t.Fatalf("restoretestscheduler.New: %v", err)
+	}
+	restoreTests.SetQueue(destqueue.New(deps.jobs, deps.dests, deps.settings, mgr, zap.NewNop()))
 
 	cfg := RouterConfig{
-		AuthService:     authSvc,
-		Scheduler:       sched,
-		AgentManager:    mgr,
+		AuthService:  authSvc,
+		Scheduler:    sched,
+		AgentManager: mgr,
+
+		RestoreTestScheduler: restoreTests,
+
 		Logger:          zap.NewNop(),
 		Hub:             hub,
 		Users:           deps.users,

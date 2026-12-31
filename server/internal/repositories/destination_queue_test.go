@@ -322,6 +322,12 @@ func TestDestinationQueueQueries(t *testing.T) {
 		}
 	}
 
+	// So do waiting restore tests: they only read.
+	newJob(db.JobTypeRestoreTest, "waiting", map[*db.Destination]string{b: "pending"})
+	if has, err := jobRepo.HasWaitingForDestinations(ctx, idsOf(b), older.ID, db.LockShared); err != nil || has {
+		t.Errorf("HasWaitingForDestinations(shared) with a waiting restore test = %v, %v; want false", has, err)
+	}
+
 	if has, _ := jobRepo.HasActiveJobOfType(ctx, "retention", a.ID); has {
 		t.Error("HasActiveJobOfType(retention) with only backups = true, want false")
 	}

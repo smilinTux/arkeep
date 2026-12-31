@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 )
 
@@ -361,7 +362,7 @@ func newJobEmail(title string, failed bool, p jobEmailData, at time.Time, baseUR
 	case "retention", "check":
 		// One destination, no policy, no snapshot.
 		e.Summary = joinNames(p.DestinationName, " by ", p.AgentName)
-	case "restore":
+	case "restore", db.JobTypeRestoreTest:
 		e.Summary = joinNames(p.PolicyName, " on ", p.AgentName)
 		if p.DestinationName != "" {
 			e.Details = append(e.Details, emailItem{"Destination", p.DestinationName})

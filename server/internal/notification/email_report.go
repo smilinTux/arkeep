@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
 )
 
@@ -68,6 +70,7 @@ var reportGroups = []struct{ jobType, title string }{
 	{"retention", "Retention"},
 	{"check", "Checks"},
 	{"restore", "Restores"},
+	{db.JobTypeRestoreTest, "Restore tests"},
 }
 
 // newJobReportEmail decides what the job report shows for the jobs that
@@ -249,6 +252,9 @@ func newReportRow(j repositories.JobReportRow, withDate bool) reportRow {
 		if r.Name == "" {
 			r.Name = "Imported snapshot"
 		}
+	case db.JobTypeRestoreTest:
+		// One per destination, so the policy alone does not tell them apart.
+		r.Name = joinNames(cmp.Or(j.PolicyName, "Deleted policy"), " on ", j.DestinationName)
 	default: // backup
 		r.Name = j.PolicyName
 		if r.Name == "" {

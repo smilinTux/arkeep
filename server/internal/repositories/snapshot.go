@@ -246,3 +246,29 @@ func (r *gormSnapshotRepository) DeleteStaleByDestination(
 	}
 	return result.RowsAffected, nil
 }
+
+// LatestBySource returns the newest snapshot of each source of a policy on a
+// destination, see SnapshotRepository.LatestBySource. The snapshot of a
+// command source is told apart by the result its backup job recorded for it.
+func (r *gormSnapshotRepository) LatestBySource(ctx context.Context, policyID, destinationID uuid.UUID) ([]SourceSnapshot, error) {
+	ranked := r.db.WithContext(ctx).
+		Table("snapshots s").
+		Select(`s.snapshot_id, COALESCE(c.source_name, '') AS command_source,
+			ROW_NUMBER() OVER (PARTITION BY COALESCE(c.source_name, '')
+				ORDER BY CASE WHEN c.id IS NULL AND jd.status = 'failed' THEN 1 ELSE 0 END, s.snapshot_at DESC, s.id DESC) AS rn`).
+		Joins(`LEFT JOIN job_destination_commands c ON c.job_id = s.job_id
+			AND c.destination_id = s.destination_id AND c.snapshot_id = s.snapshot_id`).
+		Joins("LEFT JOIN job_destinations jd ON jd.job_id = s.job_id AND jd.destination_id = s.destination_id").
+		Where("s.policy_id = ? AND s.destination_id = ?", policyID, destinationID)
+
+	var rows []SourceSnapshot
+	if err := r.db.WithContext(ctx).
+		Table("(?) AS ranked", ranked).
+		Select("ranked.snapshot_id, ranked.command_source").
+		Where("ranked.rn = 1").
+		Order("ranked.command_source").
+		Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("snapshots: latest by source: %w", err)
+	}
+	return rows, nil
+}

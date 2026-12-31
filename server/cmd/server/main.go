@@ -36,6 +36,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/metrics"
 	"github.com/arkeep-io/arkeep/server/internal/notification"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/restoretestscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
@@ -391,6 +392,24 @@ func run(ctx context.Context, cfg *config) error {
 		}
 	}()
 
+	// --- Restore test scheduler ---
+	// Has a sample of each policy's latest snapshots restored and checked on
+	// its own schedule (ADR 0033, issue #503).
+	restoreTestSched, err := restoretestscheduler.New(policyRepo, destinationRepo, snapshotRepo, jobRepo, agentRepo, agentMgr, logger)
+	if err != nil {
+		return fmt.Errorf("failed to create restore test scheduler: %w", err)
+	}
+	restoreTestSched.SetQueue(destQueue)
+	destQueue.RegisterStarter(db.JobTypeRestoreTest, restoreTestSched)
+	if err := restoreTestSched.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start restore test scheduler: %w", err)
+	}
+	defer func() {
+		if err := restoreTestSched.Stop(); err != nil {
+			logger.Warn("restore test scheduler shutdown error", zap.Error(err))
+		}
+	}()
+
 	// --- WebSocket Hub ---
 	// The hub must start before the HTTP server so clients can connect
 	// immediately after the server is ready.
@@ -436,6 +455,7 @@ func run(ctx context.Context, cfg *config) error {
 	sched.SetPinger(hcPinger)
 	retentionSched.SetPinger(hcPinger)
 	checkSched.SetPinger(hcPinger)
+	restoreTestSched.SetPinger(hcPinger)
 
 	// The queue reports a job that timed out waiting like any failed backup.
 	destQueue.SetNotificationService(notifService)
@@ -581,6 +601,7 @@ func run(ctx context.Context, cfg *config) error {
 		UpdateCheck:        cfg.updateCheck,
 
 		NotificationProviders: notificationProviderRepo,
+		RestoreTestScheduler:  restoreTestSched,
 	})
 	api.MountGUI(router, guiFS())
 

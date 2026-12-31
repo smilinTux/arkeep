@@ -24,6 +24,7 @@ func TestJobSubjectDescribe(t *testing.T) {
 		{"retention", JobSubject{Type: "retention", DestinationName: "nas"}, "Retention", "nas", `Retention of destination "nas"`},
 		{"check", JobSubject{Type: "check", DestinationName: "nas"}, "Integrity check", "nas", `Integrity check of destination "nas"`},
 		{"repair", JobSubject{Type: "repair", DestinationName: "nas"}, "Repair", "nas", `Repair of destination "nas"`},
+		{"restore test", JobSubject{Type: "restore_test", PolicyName: "nightly", DestinationName: "nas"}, "Restore test", "nightly", `Restore test of policy "nightly" on destination "nas"`},
 		{"header injection", JobSubject{Type: "check", DestinationName: "nas\r\nBcc: x"}, "Integrity check", "nasBcc: x", `Integrity check of destination "nasBcc: x"`},
 	}
 	for _, tt := range tests {

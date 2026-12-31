@@ -24,6 +24,7 @@ import (
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 )
 
 const (
@@ -275,6 +276,41 @@ func (p *Pinger) ReportSkipped(ctx context.Context, dest *db.Destination, jobTyp
 		p.logger.Warn("healthcheck ping failed",
 			zap.String("destination_id", dest.ID.String()),
 			zap.String("job_type", jobType),
+			zap.Error(err),
+		)
+	}
+}
+
+// ReportRestoreTest pings the policy's RestoreTestHealthcheckURL after a restore
+// test. A policy has one check and one test per destination, so what is
+// reported is all of them: worst is the worst of their last results, and only
+// restoretest.StatusPassed is a success. detail is about the test that ended.
+func (p *Pinger) ReportRestoreTest(ctx context.Context, policy *db.Policy, jobID uuid.UUID, worst, detail string) {
+	event := EventFail
+	if worst == restoretest.StatusPassed {
+		event = EventSuccess
+	}
+	p.pingRestoreTest(ctx, policy, event, fmt.Sprintf(
+		"Arkeep restore test\npolicy: %s\nresult of all destinations: %s\njob: %s\n%s\n", policy.Name, worst, jobID, detail))
+}
+
+// ReportRestoreTestSkipped pings /fail when a scheduled restore test could not
+// be started, e.g. because the agent is offline, as ReportSkipped does.
+func (p *Pinger) ReportRestoreTestSkipped(ctx context.Context, policy *db.Policy, destinationName, reason string) {
+	p.pingRestoreTest(ctx, policy, EventFail, fmt.Sprintf(
+		"Arkeep restore test skipped\npolicy: %s\ndestination: %s\nreason: %s\n", policy.Name, destinationName, reason))
+}
+
+func (p *Pinger) pingRestoreTest(ctx context.Context, policy *db.Policy, event, body string) {
+	if p == nil || policy.RestoreTestHealthcheckURL == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
+	if err := p.Ping(ctx, policy.RestoreTestHealthcheckURL, event, "", body); err != nil {
+		p.logger.Warn("healthcheck ping failed",
+			zap.String("policy_id", policy.ID.String()),
+			zap.String("job_type", db.JobTypeRestoreTest),
 			zap.Error(err),
 		)
 	}

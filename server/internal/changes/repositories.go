@@ -154,6 +154,11 @@ func (r *policyRepository) RemoveDestination(ctx context.Context, policyID, dest
 	return r.after(policyID, r.PolicyRepository.RemoveDestination(ctx, policyID, destinationID))
 }
 
+func (r *policyRepository) RecordRestoreTest(ctx context.Context, policyID, destinationID, jobID uuid.UUID, status string, repoEpoch int, at time.Time) (bool, error) {
+	recorded, err := r.PolicyRepository.RecordRestoreTest(ctx, policyID, destinationID, jobID, status, repoEpoch, at)
+	return r.afterIf(policyID, recorded, err)
+}
+
 // DeleteDestinationAssociations changes every policy that used the
 // destination.
 func (r *policyRepository) DeleteDestinationAssociations(ctx context.Context, destinationID uuid.UUID) error {

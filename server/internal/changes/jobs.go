@@ -74,6 +74,10 @@ func (r *jobRepository) UpdateDestinationStatus(ctx context.Context, jobID uuid.
 	return r.after(jobID, r.JobRepository.UpdateDestinationStatus(ctx, jobID, destID, status, startedAt, endedAt, snapshotID, sizeBytes, errMsg))
 }
 
+func (r *jobRepository) SetDestinationRestoreTest(ctx context.Context, jobID, destID uuid.UUID, outcome string, files, bytes int64) error {
+	return r.after(jobID, r.JobRepository.SetDestinationRestoreTest(ctx, jobID, destID, outcome, files, bytes))
+}
+
 func (r *jobRepository) UpsertDestinationCommandResult(ctx context.Context, jobID, destID uuid.UUID, sourceName, status string, startedAt, endedAt *time.Time, snapshotID string, sizeBytes int64, errMsg string) error {
 	return r.after(jobID, r.JobRepository.UpsertDestinationCommandResult(ctx, jobID, destID, sourceName, status, startedAt, endedAt, snapshotID, sizeBytes, errMsg))
 }

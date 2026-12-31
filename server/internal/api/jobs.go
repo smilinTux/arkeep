@@ -62,6 +62,17 @@ type jobDestinationResponse struct {
 	StartedAt       *string `json:"started_at"`
 	EndedAt         *string `json:"ended_at"`
 	Error           string  `json:"error"`
+	// RestoreTest is set for a restore test job that reported its result.
+	RestoreTest *restoreTestResponse `json:"restore_test,omitempty"`
+}
+
+// restoreTestResponse is what a restore test (type "restore_test") found on a
+// destination: its outcome (passed, skipped_size, skipped_disk or failed) and
+// what it restored. The destination's error explains any outcome but passed.
+type restoreTestResponse struct {
+	Status string `json:"status"`
+	Files  int64  `json:"files"`
+	Bytes  int64  `json:"bytes"`
 }
 
 // jobDestinationCommandResponse represents the result of a single command
@@ -169,6 +180,9 @@ func jobToResponse(j *repositories.JobWithNames, destinations []repositories.Job
 			SnapshotID:      jd.SnapshotID,
 			SizeBytes:       jd.SizeBytes,
 			Error:           jd.Error,
+		}
+		if jd.RestoreTestStatus != "" {
+			d.RestoreTest = &restoreTestResponse{Status: jd.RestoreTestStatus, Files: jd.RestoreTestFiles, Bytes: jd.RestoreTestBytes}
 		}
 		if jd.StartedAt != nil {
 			s := jd.StartedAt.UTC().Format(time.RFC3339)
@@ -278,10 +292,10 @@ func (h *JobHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	if jobType := r.URL.Query().Get("type"); jobType != "" {
 		switch jobType {
-		case "backup", "restore", "retention", "check", "repair":
+		case "backup", "restore", "retention", "check", "repair", db.JobTypeRestoreTest:
 			filter.Type = jobType
 		default:
-			ErrBadRequest(w, "invalid type: must be one of backup, restore, retention, check, repair")
+			ErrBadRequest(w, "invalid type: must be one of backup, restore, retention, check, repair, restore_test")
 			return
 		}
 	}

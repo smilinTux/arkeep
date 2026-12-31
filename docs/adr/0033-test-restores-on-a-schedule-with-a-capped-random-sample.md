@@ -23,10 +23,13 @@ The design was agreed in issue #503.
 - **A restore test is a job of its own**, `JOB_TYPE_RESTORE_TEST`, on its own
   cron schedule per policy, like the integrity checks. It does not run after
   every backup. A new policy gets it weekly; existing policies stay off.
-- **One job tests one destination of a policy**, and takes that destination's
-  lock ([0010](0010-per-destination-locks-and-fifo-queue.md)): a repository
-  can be broken while the policy's others work. The result is stored on
+- **One job tests one destination of a policy**: a repository can be broken
+  while the policy's others work. The result is stored on
   `policy_destinations`; the policy shows the worst of its destinations.
+- **The test shares the destination's lock**
+  ([0010](0010-per-destination-locks-and-fifo-queue.md)), as a backup does:
+  it only reads, so backups of other agents go on meanwhile. It waits for a
+  retention sweep, a check or a repair, and they wait for it.
 - **What is tested** is the latest successful snapshot of the policy there,
   and the latest one of each of its command sources, which are snapshots of
   their own and often the most important data.
@@ -102,5 +105,6 @@ The design was agreed in issue #503.
 
 - Issues #503, #307, #501.
 - `shared/restoretest`, `agent/internal/restic/sample.go`,
-  `agent/internal/executor/restore_testing.go`.
+  `agent/internal/executor/restore_testing.go`,
+  `server/internal/restoretestscheduler`.
 - [0010](0010-per-destination-locks-and-fifo-queue.md).

@@ -54,6 +54,10 @@ type agentResponse struct {
 	IdentityBound   bool    `json:"identity_bound"` // bound to its mTLS client certificate (never without auto-PKI)
 	LastSeenAt      *string `json:"last_seen_at"`
 	CreatedAt       string  `json:"created_at"`
+
+	// RestoreTestAvailable reports that the agent runs the automatic restore
+	// tests: older versions do not.
+	RestoreTestAvailable bool `json:"restore_test_available"`
 }
 
 // agentToResponse converts a db.Agent to an agentResponse.
@@ -72,6 +76,8 @@ func agentToResponse(a *db.Agent) agentResponse {
 		DockerAvailable: a.DockerAvailable,
 		IdentityBound:   a.CertFingerprint != nil,
 		CreatedAt:       a.CreatedAt.UTC().Format(time.RFC3339),
+
+		RestoreTestAvailable: a.RestoreTestAvailable,
 	}
 	if a.LastSeenAt != nil {
 		s := a.LastSeenAt.UTC().Format(time.RFC3339)
