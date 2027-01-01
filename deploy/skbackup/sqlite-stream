@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -I
+"""sqlite-stream DB: write a consistent copy of a live SQLite database to stdout.
+
+Copying the file of a database in use gives a damaged copy. This takes the copy
+through SQLite's backup API in one read transaction (writers are not blocked),
+checks it, and streams it. Use it as a command source of a policy (see docs/skbackup/setup.md).
+The temporary copy lives in $SQLITE_STREAM_TMP or /var/tmp and is always removed.
+"""
+import os, shutil, sqlite3, sys, tempfile, time
+
+def main():
+    db = os.path.realpath(sys.argv[1])
+    size = os.path.getsize(db)
+    tmp = os.environ.get("SQLITE_STREAM_TMP", "/var/tmp")
+    if shutil.disk_usage(tmp).free < size + (2 << 30):
+        sys.exit(f"not enough room in {tmp} for a copy of {db}")
+    with tempfile.TemporaryDirectory(prefix="sqlite-stream-", dir=tmp) as d:
+        copy = os.path.join(d, "copy.sqlite")
+        for attempt in range(10):
+            try:
+                src = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=60)
+                dst = sqlite3.connect(copy)
+                src.backup(dst, pages=-1)
+                break
+            except sqlite3.OperationalError as e:
+                err = e; time.sleep(6)
+        else:
+            sys.exit(f"cannot copy {db}: {err}")
+        src.close()
+        dst.execute("pragma journal_mode=delete")
+        res = [r[0] for r in dst.execute("pragma quick_check(20)")]; dst.close()
+        # A damaged full-text index is rebuilt from its table: keep the copy, say so.
+        index = [r for r in res if r.startswith("malformed inverted index for FTS")]
+        if index:
+            print(f"warning: {db}: {index}", file=sys.stderr)
+        if [r for r in res if r != "ok" and r not in index]:
+            sys.exit(f"copy of {db} is damaged: {res}")
+        with open(copy, "rb") as f:
+            shutil.copyfileobj(f, sys.stdout.buffer, 1 << 20)
+        sys.stdout.buffer.flush()
+
+if len(sys.argv) != 2:
+    sys.exit(__doc__)
+main()

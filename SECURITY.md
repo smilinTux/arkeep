@@ -1,5 +1,7 @@
 # Security Policy
 
+> **This is a fork.** Report a weakness in code that is only in this fork [privately here](https://github.com/smilinTux/arkeep/security/advisories/new). Report one that is also in Arkeep to its maintainer, as described below. If you are not sure, report it here and we pass it on. Never open a public issue, and do not name the weakness in a branch or a commit.
+
 ## Reporting a Vulnerability
 
 **Do not open a public GitHub issue for security vulnerabilities.**
@@ -302,3 +304,15 @@ We do not backport fixes to older versions.
 |---|---|
 | Latest | ✓ |
 | Older | ✗ |
+
+## Threat model in short (fork)
+
+| If someone has | They can | What limits it |
+|---|---|---|
+| A backed-up machine | read backups in the repositories it writes to | a destination of its own, [separate maintenance keys](docs/adr/0031-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md) against deletion |
+| The storage or its provider | see sizes and times, delete data | restic encryption, a second destination, versioned buckets, the alert for vanished snapshots |
+| An admin login | run commands on every agent, read every backup | single sign-on with your provider's rules, the audit log, [read-only agents](docs/skbackup/setup.md#a-read-only-agent) |
+| An API token | what its scope allows, never accounts or credentials | [scopes](docs/adr/0030-scoped-api-tokens-read-operate-and-write.md), an end date, revoking it |
+| The server and `ARKEEP_SECRET_KEY` | everything above | keep the key and the recovery kit apart from the server |
+
+**Secrets:** settings files with mode 0600 or your secret store, never this repository. **Dependencies:** pinned and checked in CI ([ADR 0013](docs/adr/0013-pin-and-verify-every-dependency.md)). **Cryptography:** [inventory](docs/crypto-architecture.md), T0 under [CRYPTOGRAPHY_STANDARD](https://github.com/smilinTux/sk-standards/blob/main/standards/CRYPTOGRAPHY_STANDARD.md), with no claim beyond it.

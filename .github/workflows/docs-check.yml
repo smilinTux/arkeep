@@ -1,0 +1,12 @@
+name: docs-check
+
+# The docs gate of smilinTux/sk-standards: required files, changelog, and the
+# checks at the end of SOP.md.
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    uses: smilinTux/sk-standards/.github/workflows/docs-check.yml@7ae0d1167af16ed2d8fa8eed01914e7c69db85cb # main, 2026-12-31

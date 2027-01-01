@@ -1,0 +1,79 @@
+# skbackup server on Docker Swarm, behind Traefik.
+#
+# Copy server.env.example to server.env (mode 0600), fill it in, then:
+#   SKBACKUP_IMAGE=registry.example.com/arkeep-server:sk-<commit> \
+#   SKBACKUP_HOST=backup.example.com SKBACKUP_NODE=node-01 \
+#     docker stack deploy -c docker-stack.yml skbackup
+#
+# Three choices matter here:
+#   - The state (SQLite and the CA of the agents) is on a LOCAL volume of one
+#     node. SQLite locking is not safe on NFS.
+#   - Port 9090 is published in host mode. Agents present client certificates
+#     (mTLS), so it must never go through a proxy that terminates TLS.
+#   - /assets/ has a router of its own without the rate limit. A page load
+#     fetches about 80 content-hashed files at once, and a limit made for an
+#     API answers some of them with 429, which shows as a blank page.
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-proxy}
+
+volumes:
+  data:
+
+services:
+  server:
+    image: ${SKBACKUP_IMAGE:?set SKBACKUP_IMAGE}
+    env_file: server.env
+    environment:
+      ARKEEP_BASE_URL: https://${SKBACKUP_HOST:?set SKBACKUP_HOST}
+    volumes:
+      - data:/var/lib/arkeep
+    ports:
+      - target: 9090
+        published: 9090
+        protocol: tcp
+        mode: host
+    networks:
+      - proxy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.hostname == ${SKBACKUP_NODE:?set SKBACKUP_NODE}
+      # One writer on the database: stop the old task before the new one starts.
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 10s
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=${PROXY_NETWORK:-proxy}
+        - traefik.http.services.skbackup.loadbalancer.server.port=8080
+        - traefik.http.routers.skbackup.rule=Host(`${SKBACKUP_HOST}`)
+        - traefik.http.routers.skbackup.entrypoints=websecure
+        - traefik.http.routers.skbackup.tls.certresolver=${CERT_RESOLVER:-main}
+        - traefik.http.routers.skbackup.middlewares=${API_MIDDLEWARES:-rate-limit@file}
+        - traefik.http.routers.skbackup.service=skbackup
+        - traefik.http.routers.skbackup-assets.rule=Host(`${SKBACKUP_HOST}`) && PathPrefix(`/assets/`)
+        - traefik.http.routers.skbackup-assets.priority=100
+        - traefik.http.routers.skbackup-assets.entrypoints=websecure
+        - traefik.http.routers.skbackup-assets.tls.certresolver=${CERT_RESOLVER:-main}
+        - traefik.http.routers.skbackup-assets.service=skbackup
