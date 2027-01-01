@@ -30,6 +30,9 @@ Everything here is offered to Arkeep, one pull request per topic. What they merg
 |---|---|---|
 | S3 provider presets and advanced S3 options | [#643](https://github.com/arkeep-io/arkeep/pull/643) | yes |
 | Automatic restore tests, part 1 of 3 (agent) | [#641](https://github.com/arkeep-io/arkeep/pull/641) | no, parts 2 and 3 follow |
+| Colours that meet WCAG AA contrast | [#645](https://github.com/arkeep-io/arkeep/pull/645) | yes |
+| Dates, durations and sizes formatted in one place | [#647](https://github.com/arkeep-io/arkeep/pull/647) | yes |
+| `/llms.txt`, OpenAPI document, AI agent guide | [#649](https://github.com/arkeep-io/arkeep/pull/649) | yes |
 
 ## Only here so far
 
@@ -43,7 +46,6 @@ Each one will be offered in turn.
 | Restore | Wizard with dry run, overwrite modes, exact match and verify · file versions · compare two snapshots · browser that opens where the data is |
 | Overview | Fleet health · backup calendar · activity charts · storage and deduplication · partial success shown apart from failure |
 | Everyday use | Live progress · add-agent dialog · getting-started list · command palette · notification centre · job filters · tabs, sections and phone layouts |
-| Automation | `/llms.txt`, OpenAPI document, AI agent guide |
 | Windows | The agent as a Windows service, with an install script |
 
 ## How the fork stays close
