@@ -36,7 +36,7 @@ type IconComponent = typeof Bell
 
 function typeIcon(type: string): IconComponent {
     if (type === 'job_success' || type.endsWith('_stale_resolved')) return CheckCheck
-    if (type === 'job_failure') return AlertTriangle
+    if (type === 'job_failure' || type === 'restore_test_incomplete') return AlertTriangle
     if (type === 'agent_offline') return WifiOff
     if (type.endsWith('_stale')) return Clock
     return Bell
@@ -45,7 +45,7 @@ function typeIcon(type: string): IconComponent {
 function typeIconClass(type: string): string {
     if (type === 'job_success' || type.endsWith('_stale_resolved')) return 'text-status-healthy'
     if (type === 'job_failure') return 'text-status-failing'
-    if (type === 'agent_offline' || type.endsWith('_stale')) return 'text-status-warning'
+    if (type === 'agent_offline' || type === 'restore_test_incomplete' || type.endsWith('_stale')) return 'text-status-warning'
     return 'text-muted-foreground'
 }
 

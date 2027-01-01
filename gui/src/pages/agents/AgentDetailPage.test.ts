@@ -46,6 +46,7 @@ const agent: Agent = {
   restic_version: '0.19.1',
   rclone_version: '1.76.0',
   docker_available: false,
+  restore_test_available: true,
   identity_bound: true,
   last_seen_at: '2026-11-23T09:00:00Z',
   created_at: '2026-10-01T00:00:00Z',

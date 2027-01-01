@@ -40,10 +40,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
 import { api, apiErrorMessage } from '@/services/api'
-import { jobBadge } from '@/lib/jobUtils'
+import { jobBadge, jobTypeLabel } from '@/lib/jobUtils'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import type { Policy, Job, ApiResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
+import RestoreTestSection from '@/components/policies/RestoreTestSection.vue'
 import { scheduleLabel } from '@/lib/cron'
 import EnabledBadge from '@/components/shared/EnabledBadge.vue'
 
@@ -356,6 +357,8 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             </div>
         </div>
 
+        <RestoreTestSection v-if="!loading && policy" :policy="policy" @triggered="fetchJobs({ quiet: true })" />
+
         <!-- ── Recent Jobs ─────────────────────────────────────────────────── -->
         <div class="flex flex-col gap-3">
             <div class="flex items-center justify-between">
@@ -369,6 +372,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                 <Table>
                     <TableHeader>
                         <TableRow>
+                            <TableHead>{{ t('policyDetail.colType') }}</TableHead>
                             <TableHead>{{ t('policyDetail.colStatus') }}</TableHead>
                             <TableHead>{{ t('policyDetail.colStarted') }}</TableHead>
                             <TableHead>{{ t('policyDetail.colFinished') }}</TableHead>
@@ -407,6 +411,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
                         <template v-else>
                             <TableRow v-for="job in jobs" :key="job.id" class="cursor-pointer"
                                 @click="router.push(`/jobs/${job.id}`)">
+                                <TableCell class="text-sm">{{ jobTypeLabel(job.type) }}</TableCell>
                                 <TableCell>
                                     <StatusBadge v-bind="jobBadge(job.status)" />
                                 </TableCell>

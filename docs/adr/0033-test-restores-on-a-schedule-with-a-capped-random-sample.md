@@ -22,7 +22,8 @@ The design was agreed in issue #503.
 
 - **A restore test is a job of its own**, `JOB_TYPE_RESTORE_TEST`, on its own
   cron schedule per policy, like the integrity checks. It does not run after
-  every backup. A new policy gets it weekly; existing policies stay off.
+  every backup. A new policy gets it weekly, on Sunday at 05:00 in mode
+  `restore`; existing policies stay off.
 - **One job tests one destination of a policy**: a repository can be broken
   while the policy's others work. The result is stored on
   `policy_destinations`; the policy shows the worst of its destinations.

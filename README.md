@@ -30,6 +30,7 @@ Your backup repositories remain standard Restic repositories, accessible even wi
 - **One policy, many destinations** - local disk, S3-compatible storage, SFTP, restic REST server and 40+ Rclone backends, for a real 3-2-1 setup
 - **Docker-aware** - volumes are discovered on their own; databases stream straight into restic with `pg_dump`, `mysqldump` and friends
 - **Retention and integrity checks** - per destination, on their own schedule, imported snapshots included if you choose
+- **Automatic restore tests** - a sample of the latest snapshots is restored every week, checked and deleted again, so you know a backup can be restored before you need it
 - **Browse and restore** - open any snapshot, download a file or a folder, restore a selection in place or elsewhere
 - **Know when it fails, or never runs** - overdue alerts, email, webhooks (Slack, Discord, n8n…), Healthchecks.io pings and Prometheus metrics
 - **Harder to wipe** - on S3 and REST destinations, only one agent needs credentials that can delete, not every machine you back up
@@ -100,8 +101,8 @@ Everything else lives at **[arkeep.io/docs](https://arkeep.io/docs/)**:
 
 Backups and recovery come first. The next stages build on that foundation:
 
-- **v1.0 — Production-ready core:** complete automated restore testing and broaden test coverage.
-  Snapshot browsing, file download and restore, the Helm chart and the documentation site are already available.
+- **v1.0 — Production-ready core:** broaden test coverage.
+  Automatic restore tests, snapshot browsing, file download and restore, the Helm chart and the documentation site are already available.
 - **v1.x — Inventory:** hosts, containers and VMs in one view, with a backup coverage map.
 - **v2.0 — Update orchestration:** Docker, OS and Proxmox updates gated by a recent verified backup, with rollback.
 - **v2.x — Intelligence:** CVE correlation, AI reports and BYOK keys.

@@ -14,7 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Server, ShieldCheck, BriefcaseBusiness, Camera, AlertCircle, CheckCircle, XCircle } from '@lucide/vue'
+import { Server, ShieldCheck, BriefcaseBusiness, Camera, AlertCircle, AlertTriangle, CheckCircle, XCircle } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import RefreshButton from '@/components/shared/RefreshButton.vue'
 import { useLiveRefresh, type FetchOptions } from '@/composables/useLiveRefresh'
@@ -62,6 +62,13 @@ interface DashboardData {
     // many of them failed their most recent check.
     checks_enabled: number
     checks_failed: number
+    // Restore tests (ADR 0033): policies with the tests on, and how many of
+    // them failed their last one, are overdue, or could not test everything.
+    // A policy counts once, in this order.
+    restore_tests_enabled: number
+    restore_tests_failed: number
+    restore_tests_overdue: number
+    restore_tests_incomplete: number
     job_activity: DayJobActivity[]   // 7 entries, index 0 = oldest
     size_activity: DaySizeActivity[] // 7 entries, index 0 = oldest
 }
@@ -117,6 +124,16 @@ const sizeUnit = computed(() => {
     const units = ['B', 'KB', 'MB', 'GB', 'TB']
     const i = max > 0 ? Math.min(units.length - 1, Math.floor(Math.log(max) / Math.log(k))) : 0
     return { divisor: Math.pow(k, i), label: units[i] }
+})
+
+// The restore tests that did not fail but leave something untested.
+const restoreTestWarnings = computed(() => {
+    const overdue = data.value?.restore_tests_overdue ?? 0
+    const incomplete = data.value?.restore_tests_incomplete ?? 0
+    return [
+        ...(overdue > 0 ? [t('dashboard.restoreTestsOverdue', overdue)] : []),
+        ...(incomplete > 0 ? [t('dashboard.restoreTestsIncomplete', incomplete)] : []),
+    ]
 })
 
 const sizeData = computed(() =>
@@ -234,6 +251,25 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                     },
                 }) }}
                 <RouterLink to="/destinations" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewDestinations') }}</RouterLink>
+            </AlertDescription>
+        </Alert>
+
+        <!-- Restore tests (ADR 0033): a backup that could not be restored, or
+             that nothing tested lately -->
+        <Alert v-if="(data?.restore_tests_failed ?? 0) > 0" variant="destructive" data-testid="restore-tests-failed">
+            <AlertCircle class="size-4" />
+            <AlertDescription class="flex flex-wrap items-center gap-x-2">
+                {{ t('dashboard.restoreTestsFailed', data?.restore_tests_enabled ?? 0, {
+                    named: { failed: data?.restore_tests_failed },
+                }) }}
+                <RouterLink to="/policies" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewPolicies') }}</RouterLink>
+            </AlertDescription>
+        </Alert>
+        <Alert v-if="restoreTestWarnings.length" variant="warning" data-testid="restore-tests-warning">
+            <AlertTriangle class="size-4" />
+            <AlertDescription class="flex flex-wrap items-center gap-x-2">
+                <span v-for="warning in restoreTestWarnings" :key="warning">{{ warning }}</span>
+                <RouterLink to="/policies" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewPolicies') }}</RouterLink>
             </AlertDescription>
         </Alert>
 

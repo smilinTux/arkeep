@@ -37,7 +37,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { api, apiErrorMessage } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import type { Agent, ApiResponse, Destination, NotifyOverride, Policy, VolumeInfo } from '@/types'
+import type { Agent, ApiResponse, Destination, NotifyOverride, Policy, RestoreTestMode, VolumeInfo } from '@/types'
 import { toTypedSchema } from '@vee-validate/zod'
 import {
   AlertCircle,
@@ -59,8 +59,8 @@ import { useI18n } from 'vue-i18n'
 import { useDebounceFn } from '@vueuse/core'
 import * as z from 'zod'
 import {
-  integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MAX_RATE_LIMIT_KIB, MIN_REPO_PASSWORD_LENGTH,
-  RATE_UNITS, splitRateKiB, type RateUnit,
+  integerInRange, isHttpURL, MAX_HOOK_TIMEOUT_SECS, MAX_RATE_LIMIT_KIB, MAX_RESTORE_TEST_BYTES,
+  MIN_REPO_PASSWORD_LENGTH, RATE_UNITS, SIZE_UNITS, splitBytes, splitRateKiB, type RateUnit, type SizeUnit,
 } from '@/lib/validation'
 import { staleAfterHours, staleHours, staleHoursRule, staleMode, type StaleMode } from '@/lib/staleness'
 
@@ -319,6 +319,12 @@ const schema = z.object({
   stale_mode: z.enum(['auto', 'custom', 'off']),
   // Checked in superRefine, only for a custom limit.
   stale_hours: z.unknown(),
+  restore_test_mode: z.enum(['off', 'restore', 'restore_verify']),
+  // Checked in superRefine: while the tests are off these are hidden and not sent.
+  restore_test_schedule: z.string(),
+  restore_test_size: z.unknown(),
+  restore_test_size_unit: z.enum(['MiB', 'GiB']),
+  restore_test_healthcheck_url: z.string().trim(),
 }).superRefine((data, ctx) => {
   // The amount's own rule allows MAX_RATE_LIMIT_KIB; in MiB/s the bound is
   // lower. Mirrors validateRateLimit on the server, which sees KiB/s.
@@ -335,6 +341,17 @@ const schema = z.object({
   if (data.stale_mode === 'custom') {
     const result = staleHoursRule.safeParse(data.stale_hours)
     if (!result.success) ctx.addIssue({ code: 'custom', path: ['stale_hours'], message: result.error.issues[0]!.message })
+  }
+  if (data.restore_test_mode !== 'off') {
+    if (!data.restore_test_schedule.trim()) {
+      ctx.addIssue({ code: 'custom', path: ['restore_test_schedule'], message: t('policySheet.validation.scheduleRequired') })
+    }
+    const size = integerInRange(1, MAX_RESTORE_TEST_BYTES / SIZE_UNITS[data.restore_test_size_unit]).safeParse(data.restore_test_size)
+    if (!size.success) ctx.addIssue({ code: 'custom', path: ['restore_test_size'], message: size.error.issues[0]!.message })
+    const url = data.restore_test_healthcheck_url
+    if (url !== '' && !isHttpURL(url)) {
+      ctx.addIssue({ code: 'custom', path: ['restore_test_healthcheck_url'], message: t('policySheet.validation.httpUrl') })
+    }
   }
   // A docker-volume row keeps its ticked volumes outside the form values
   // (selectedVolumes); a name typed in the manual fallback input is its path.
@@ -660,6 +677,25 @@ async function sendTestPing() {
 const { value: staleModeValue } = useField<StaleMode>('stale_mode')
 const { value: staleHoursValue, errorMessage: staleHoursError } = useField<number | string>('stale_hours')
 
+// Automatic restore tests (ADR 0033).
+const DEFAULT_RESTORE_TEST_SCHEDULE = '0 5 * * 0'
+const { value: restoreTestMode } = useField<RestoreTestMode>('restore_test_mode')
+const { value: restoreTestSchedule, errorMessage: restoreTestScheduleError } = useField<string>('restore_test_schedule')
+const { value: restoreTestSize, errorMessage: restoreTestSizeError } = useField<number | string>('restore_test_size')
+const { value: restoreTestSizeUnit } = useField<SizeUnit>('restore_test_size_unit')
+const { value: restoreTestURL, errorMessage: restoreTestURLError } = useField<string>('restore_test_healthcheck_url')
+
+const RESTORE_TEST_SCHEDULE_PRESETS = computed(() => [
+  { label: t('policySheet.schedulePresets.dailyAt', { time: '05:00' }), value: '0 5 * * *' },
+  { label: t('policySheet.schedulePresets.weeklySunday'), value: DEFAULT_RESTORE_TEST_SCHEDULE },
+  { label: t('policySheet.schedulePresets.monthly'), value: '0 5 1 * *' },
+])
+const RESTORE_TEST_MODES = computed<{ value: RestoreTestMode; label: string; help: string }[]>(() => [
+  { value: 'off', label: t('policySheet.restoreTestOff'), help: t('policySheet.restoreTestOffHelp') },
+  { value: 'restore', label: t('restoreTest.modeRestore'), help: t('policySheet.restoreTestRestoreHelp') },
+  { value: 'restore_verify', label: t('restoreTest.modeRestoreVerify'), help: t('policySheet.restoreTestVerifyHelp') },
+])
+
 const NOTIFY_OVERRIDE_OPTIONS: { value: NotifyOverride; labelKey: string }[] = [
   { value: 'inherit', labelKey: 'policySheet.notifyInherit' },
   { value: 'always', labelKey: 'policySheet.notifyAlways' },
@@ -697,6 +733,11 @@ function defaultValues(): FormValues {
     limit_download_unit: 'KiB',
     stale_mode: 'auto' as StaleMode,
     stale_hours: 24 as number | string,
+    restore_test_mode: 'restore',
+    restore_test_schedule: DEFAULT_RESTORE_TEST_SCHEDULE,
+    restore_test_size: 1,
+    restore_test_size_unit: 'GiB',
+    restore_test_healthcheck_url: '',
   }
 }
 
@@ -871,6 +912,14 @@ function populateForm(p: Policy, asClone = false) {
     })(),
     stale_mode: staleMode(p.stale_after_hours),
     stale_hours: staleHours(p.stale_after_hours),
+    // A policy that never had restore tests on has no schedule yet.
+    restore_test_mode: p.restore_test_mode ?? 'off',
+    restore_test_schedule: p.restore_test_schedule || DEFAULT_RESTORE_TEST_SCHEDULE,
+    ...(() => {
+      const size = splitBytes(p.restore_test_max_bytes || SIZE_UNITS.GiB)
+      return { restore_test_size: size.amount, restore_test_size_unit: size.unit }
+    })(),
+    restore_test_healthcheck_url: p.restore_test_healthcheck_url ?? '',
   } as unknown as FormValues)
 
   const match = SCHEDULE_PRESETS.value.find(s => s.value === p.schedule)
@@ -945,6 +994,13 @@ const onSubmit = handleSubmit(async (values) => {
       limit_upload_kib: values.limit_upload * RATE_UNITS[values.limit_upload_unit],
       limit_download_kib: values.limit_download * RATE_UNITS[values.limit_download_unit],
       stale_after_hours: staleAfterHours(values.stale_mode, values.stale_hours as number | string),
+      // Always sent: left out, a new policy would get the server's default.
+      restore_test_mode: values.restore_test_mode,
+    }
+    if (values.restore_test_mode !== 'off') {
+      body.restore_test_schedule = values.restore_test_schedule.trim()
+      body.restore_test_max_bytes = Number(values.restore_test_size) * SIZE_UNITS[values.restore_test_size_unit]
+      if (authStore.isAdmin) body.restore_test_healthcheck_url = values.restore_test_healthcheck_url
     }
     // Admin only on the server. Non-admins leave it out, so editing or cloning
     // a policy whose URL an admin set doesn't get refused.
@@ -1738,6 +1794,85 @@ function onOpenChange(value: boolean) {
               {{ t('policySheet.onlyAdminsUrl') }}
             </p>
           </Field>
+
+          <Separator />
+
+          <!-- Automatic restore tests -->
+          <div class="space-y-4" data-testid="restore-test-section">
+            <Field>
+              <div>
+                <FieldLabel for="restore-test-mode">{{ t('restoreTest.title') }}</FieldLabel>
+                <p class="text-muted-foreground text-xs">{{ t('policySheet.restoreTestHelp') }}</p>
+              </div>
+              <Select :model-value="restoreTestMode" @update:model-value="restoreTestMode = $event as RestoreTestMode">
+                <SelectTrigger id="restore-test-mode" class="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem v-for="m in RESTORE_TEST_MODES" :key="m.value" :value="m.value">{{ m.label }}</SelectItem>
+                </SelectContent>
+              </Select>
+              <p class="text-muted-foreground text-xs">
+                {{ RESTORE_TEST_MODES.find(m => m.value === restoreTestMode)?.help }}
+              </p>
+            </Field>
+
+            <template v-if="restoreTestMode !== 'off'">
+              <Alert v-if="selectedAgent && !selectedAgent.restore_test_available" variant="warning"
+                data-testid="restore-test-agent-warning">
+                <AlertTriangle class="size-4" />
+                <AlertDescription>{{ t('policySheet.restoreTestAgentTooOld', { agent: selectedAgent.name }) }}</AlertDescription>
+              </Alert>
+
+              <div class="flex flex-wrap gap-1.5">
+                <button v-for="preset in RESTORE_TEST_SCHEDULE_PRESETS" :key="preset.value" type="button"
+                  class="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
+                  :class="restoreTestSchedule === preset.value
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border hover:border-primary/50 hover:bg-muted'"
+                  @click="restoreTestSchedule = preset.value">
+                  {{ preset.label }}
+                </button>
+              </div>
+              <Field>
+                <FieldLabel for="restore-test-schedule">{{ t('policySheet.cronExpression') }}</FieldLabel>
+                <Input id="restore-test-schedule" v-model="restoreTestSchedule" class="font-mono"
+                  :placeholder="DEFAULT_RESTORE_TEST_SCHEDULE"
+                  :class="restoreTestScheduleError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                <FieldError v-if="restoreTestScheduleError">{{ restoreTestScheduleError }}</FieldError>
+                <CronHint v-else :expression="restoreTestSchedule" />
+              </Field>
+
+              <Field>
+                <FieldLabel for="restore-test-size">{{ t('policySheet.restoreTestSize') }}</FieldLabel>
+                <div class="flex gap-2">
+                  <Input id="restore-test-size" v-model="restoreTestSize" type="number" min="1" class="w-28"
+                    :class="restoreTestSizeError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                  <Select :model-value="restoreTestSizeUnit" @update:model-value="restoreTestSizeUnit = $event as SizeUnit">
+                    <SelectTrigger id="restore-test-size-unit" class="w-24" :aria-label="t('policySheet.restoreTestSizeUnit')">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="u in Object.keys(SIZE_UNITS)" :key="u" :value="u">{{ u }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <FieldError v-if="restoreTestSizeError">{{ restoreTestSizeError }}</FieldError>
+                <p class="text-muted-foreground text-xs">{{ t('policySheet.restoreTestSizeHelp') }}</p>
+              </Field>
+
+              <Field>
+                <FieldLabel for="restore-test-healthcheck-url">{{ t('policySheet.restoreTestPing') }}</FieldLabel>
+                <Input id="restore-test-healthcheck-url" v-model="restoreTestURL" placeholder="https://hc-ping.com/your-uuid"
+                  autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" :disabled="!authStore.isAdmin"
+                  :class="restoreTestURLError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
+                <FieldError v-if="restoreTestURLError">{{ restoreTestURLError }}</FieldError>
+                <p class="text-muted-foreground text-xs">
+                  {{ authStore.isAdmin ? t('policySheet.restoreTestPingHelp') : t('policySheet.onlyAdminsUrl') }}
+                </p>
+              </Field>
+            </template>
+          </div>
 
           <!-- Enabled toggle — edit and clone modes (clone copies the original's state) -->
           <template v-if="isEdit || isClone">

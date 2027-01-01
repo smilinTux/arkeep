@@ -49,6 +49,9 @@ export const JobType = {
   // Repair: one restic repair command run under the destination's
   // maintenance mode (ADR 0026).
   Repair: 'repair',
+  // RestoreTest: restores a sample of a policy's latest snapshots from one
+  // destination and checks it (ADR 0033).
+  RestoreTest: 'restore_test',
 } as const
 export type JobType = (typeof JobType)[keyof typeof JobType]
 
@@ -132,6 +135,8 @@ export interface Agent {
   restic_version: string
   rclone_version: string
   docker_available: boolean
+  // restore_test_available: older agents cannot run the automatic restore tests.
+  restore_test_available: boolean
   // identity_bound is true once the agent registered with its mTLS client
   // certificate; RPCs from any other certificate are refused.
   identity_bound: boolean
@@ -338,10 +343,42 @@ export interface CheckParams {
 
 // ─── Policy ───────────────────────────────────────────────────────────────────
 
-interface PolicyDestination {
+export type RestoreTestMode = 'off' | 'restore' | 'restore_verify'
+
+// passed; skipped_size: some of the data fits no file in the size limit;
+// skipped_disk: the agent had too little free space; failed.
+export type RestoreTestStatus = 'passed' | 'skipped_size' | 'skipped_disk' | 'failed'
+
+// RestoreTestParams are the settings a restore test job ran with (its params).
+export interface RestoreTestParams {
+  mode: RestoreTestMode
+  max_bytes: number
+}
+
+// What a restore test restored and checked on a destination.
+interface RestoreTestResult {
+  status: RestoreTestStatus
+  files: number
+  bytes: number
+}
+
+// RestoreTestTriggerResponse: the job testing each enabled destination of the
+// policy, or why it has none.
+export interface RestoreTestTriggerResponse {
+  jobs: { destination_id: string; destination_name: string; job_id: string }[]
+  skipped: { destination_id: string; destination_name: string; reason: string }[]
+}
+
+export interface PolicyDestination {
   destination_id: string
   destination_name: string // denormalized for display; populated by server join
   priority: number // lower = higher priority; used for 3-2-1 ordering
+  // The last restore test of the policy on this destination ('' = none yet)
+  // and the last one that passed.
+  last_restore_test_at: string | null
+  last_restore_test_status: RestoreTestStatus | ''
+  last_restore_test_job_id: string
+  last_restore_test_passed_at: string | null
 }
 
 export type NotifyOverride = 'inherit' | 'always' | 'never'
@@ -381,6 +418,20 @@ export interface Policy {
   stale_after_hours: number
   stale_limit_hours: number
   stale_since: string | null
+  // Automatic restore tests (ADR 0033): the size limit applies to the sample
+  // of each snapshot. Only admins see and change the ping URL.
+  restore_test_mode: RestoreTestMode
+  restore_test_schedule: string
+  restore_test_max_bytes: number
+  restore_test_healthcheck_url: string
+  // The worst of the last results of the enabled destinations, the end of the
+  // most recent test, and since when every one of them has a test that passed
+  // (null while one never did). Overdue: that is longer ago than the schedule
+  // allows.
+  last_restore_test_at: string | null
+  last_restore_test_status: RestoreTestStatus | ''
+  last_restore_test_passed_at: string | null
+  restore_test_overdue: boolean
   destinations: PolicyDestination[]
   last_run_at: string | null
   next_run_at: string | null
@@ -401,7 +452,7 @@ export interface PolicyRecentJob {
 
 // ─── Job ──────────────────────────────────────────────────────────────────────
 
-interface JobDestination {
+export interface JobDestination {
   id: string
   destination_id: string
   destination_name: string  // denormalized via JOIN in the API layer
@@ -411,13 +462,16 @@ interface JobDestination {
   started_at: string | null
   ended_at: string | null
   error: string
+  // Set once a restore test job reported its result; error explains any
+  // status but passed.
+  restore_test?: RestoreTestResult
 }
 
 // JobDestinationCommand is the result of one command-type source's own
 // restic invocation (backup --stdin-from-command) to one destination. A job
 // can have several of these per destination — one per command source of the
 // policy — distinct from the single regular backup result in JobDestination.
-interface JobDestinationCommand {
+export interface JobDestinationCommand {
   id: string
   destination_id: string
   destination_name: string  // denormalized via JOIN in the API layer
@@ -469,7 +523,7 @@ export interface Job {
   // params: the parameters of a job started from the GUI with options (a
   // repair's RepairParams), null otherwise. requested_by: the email of the
   // admin who started it, '' for scheduled jobs.
-  params?: RepairParams | CheckParams | null
+  params?: RepairParams | CheckParams | RestoreTestParams | null
   requested_by?: string
 }
 

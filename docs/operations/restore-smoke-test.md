@@ -159,7 +159,28 @@ Without the socket the agent cannot see bind mounts either, so running
 containers' bind mounts (step 6) are only protected when the socket is
 mounted.
 
-## 8. Gated real-Docker Go test (root)
+## 8. Automatic restore tests
+
+A restore test ([ADR 0033](../adr/0033-test-restores-on-a-schedule-with-a-capped-random-sample.md))
+restores a sample of the latest snapshots to a folder of the agent, checks it
+and deletes it. It does not replace the steps above: it never restores in
+place, nor into a Docker volume.
+
+1. GUI: create a policy. Its **Restore test** section is set to **Restore**,
+   weekly on Sunday at 05:00, up to 1 GiB per snapshot.
+2. Run a backup, then press **Run restore test now** on the policy page.
+   Expected: a job of type **Restore test** that succeeds, **Passed** for
+   each destination on the policy page, with the files and the size tested,
+   and nothing left in `<state dir>/restore-tests`.
+3. Set the size limit to 1 MiB, add a folder that holds only a larger file to
+   the sources, and run a backup and a test again. Expected: **Partly
+   tested**, the folder is named on the job page, and a **Restore test
+   incomplete** notification.
+4. Move the repository of the local destination away and test again.
+   Expected: **Failed** with restic's error, and a banner on the dashboard.
+   Move it back and test again: **Passed**, and the banner is gone.
+
+## 9. Gated real-Docker Go test (root)
 
 ```bash
 cd agent/internal/executor && go test -c -o /tmp/executor.test . && sudo /tmp/executor.test -test.run 'TestInPlace_RealDocker' -test.v -test.count=1 -test.timeout=10m; rm -f /tmp/executor.test

@@ -382,8 +382,9 @@ type createPolicyRequest struct {
 }
 
 // restoreTestRequest holds the restore test settings of a create or update
-// request. All are optional: on create, omitted means off, on update it means
-// unchanged.
+// request. All are optional: on create, an omitted mode means
+// restoretest.ModeRestore, so that a new policy is tested weekly; on update,
+// omitted means unchanged.
 type restoreTestRequest struct {
 	Mode     *string `json:"restore_test_mode"`
 	Schedule *string `json:"restore_test_schedule"`
@@ -523,7 +524,7 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		LimitDownloadKiB:  req.LimitDownloadKiB,
 		StaleAfterHours:   db.StaleAuto,
 
-		RestoreTestMode:     restoretest.ModeOff,
+		RestoreTestMode:     restoretest.ModeRestore,
 		RestoreTestMaxBytes: restoretest.DefaultMaxBytes,
 	}
 	if err := req.applyRestoreTests(policy); err != nil {

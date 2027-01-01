@@ -56,6 +56,8 @@ import type { Policy, PolicyRecentJob, ApiResponse, TriggerResponse } from '@/ty
 import { formatDate, statusLabel } from '@/lib/jobUtils'
 import { jobStatus } from '@/lib/status'
 import StatusDot from '@/components/shared/StatusDot.vue'
+import StatusBadge from '@/components/shared/StatusBadge.vue'
+import { policyRestoreTestBadge } from '@/lib/restoreTest'
 import { scheduleLabel } from '@/lib/cron'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
 import SortableTableHead from '@/components/shared/SortableTableHead.vue'
@@ -248,7 +250,7 @@ const bulkBusy = ref(false)
 const bulkSummary = ref<BulkSummaryData | null>(null)
 const bulkDeleteOpen = ref(false)
 // The checkbox column comes first, for admins only.
-const colCount = computed(() => (authStore.isAdmin ? 8 : 7))
+const colCount = computed(() => (authStore.isAdmin ? 9 : 8))
 
 // bulk runs one action on every checked policy, then shows what it did and
 // leaves checked the policies it failed on.
@@ -354,6 +356,7 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                         <TableHead>{{ t('policies.colSchedule') }}</TableHead>
                         <TableHead>{{ t('policies.colLastRun') }}</TableHead>
                         <TableHead>{{ t('policies.colRecentRuns') }}</TableHead>
+                        <TableHead>{{ t('policies.colRestoreTest') }}</TableHead>
                         <SortableTableHead :label="t('policies.colStatus')" :active="sortKey === 'status'" :order="sortOrder"
                             @toggle="toggleSort('status', 'desc')" />
                         <TableHead class="w-13" />
@@ -443,6 +446,14 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                                         <span v-else role="listitem" :aria-label="t('policies.noRun')" data-testid="run-dot-empty"
                                             class="block size-2.5 rounded-full border border-dashed border-muted-foreground/40" />
                                     </template>
+                                </div>
+                            </TableCell>
+                            <TableCell class="text-xs text-muted-foreground whitespace-nowrap" data-testid="restore-test">
+                                <span v-if="policy.restore_test_mode === 'off'">{{ t('restoreTest.off') }}</span>
+                                <div v-else class="flex flex-col items-start gap-1">
+                                    <StatusBadge v-bind="policyRestoreTestBadge(policy)" />
+                                    <!-- "Not tested since" has its date already -->
+                                    <span v-if="policy.last_restore_test_at && policyRestoreTestBadge(policy).status !== 'stale'">{{ formatDate(policy.last_restore_test_at) }}</span>
                                 </div>
                             </TableCell>
                             <TableCell>

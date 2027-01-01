@@ -71,11 +71,16 @@ func TestPolicyHandler_RestoreTestSettings(t *testing.T) {
 	}
 	const pingURL = "https://hc-ping.com/11111111-2222-3333-4444-555555555555"
 
-	var omitted, on, updated, off restoreTestView
+	var omitted, declined, on, updated, off restoreTestView
 	resp := create(nil)
 	assertStatus(t, resp, http.StatusCreated)
 	decodeData(t, resp, &omitted)
-	check("omitted", omitted, restoretest.ModeOff, "", restoretest.DefaultMaxBytes, "")
+	check("omitted", omitted, restoretest.ModeRestore, restoretestscheduler.DefaultSchedule, restoretest.DefaultMaxBytes, "")
+
+	resp = create(map[string]any{"restore_test_mode": "off"})
+	assertStatus(t, resp, http.StatusCreated)
+	decodeData(t, resp, &declined)
+	check("declined", declined, restoretest.ModeOff, "", restoretest.DefaultMaxBytes, "")
 
 	resp = create(map[string]any{"restore_test_mode": "restore"})
 	assertStatus(t, resp, http.StatusCreated)

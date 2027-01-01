@@ -1,26 +1,32 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"time"
 
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 )
 
 // DashboardHandler serves the aggregated statistics endpoint used by the
-// dashboard page. It delegates all computation to DashboardRepository so
-// the handler itself remains a thin HTTP adapter with no business logic.
+// dashboard page. It delegates the computation to DashboardRepository, except
+// for the restore tests: whether one is overdue depends on its cron schedule.
 type DashboardHandler struct {
-	repo   repositories.DashboardRepository
-	logger *zap.Logger
+	repo     repositories.DashboardRepository
+	policies repositories.PolicyRepository
+	logger   *zap.Logger
 }
 
 // NewDashboardHandler creates a new DashboardHandler.
-func NewDashboardHandler(repo repositories.DashboardRepository, logger *zap.Logger) *DashboardHandler {
+func NewDashboardHandler(repo repositories.DashboardRepository, policies repositories.PolicyRepository, logger *zap.Logger) *DashboardHandler {
 	return &DashboardHandler{
-		repo:   repo,
-		logger: logger.Named("dashboard_handler"),
+		repo:     repo,
+		policies: policies,
+		logger:   logger.Named("dashboard_handler"),
 	}
 }
 
@@ -66,9 +72,23 @@ type dashboardResponse struct {
 	ChecksEnabled int64 `json:"checks_enabled"`
 	ChecksFailed  int64 `json:"checks_failed"`
 
+	// Restore tests over the enabled policies that have them on (ADR 0033)
+	restoreTestCounts
+
 	// 7-day activity arrays (index 0 = 6 days ago, index 6 = today)
 	JobActivity  []dayJobActivityResponse  `json:"job_activity"`
 	SizeActivity []daySizeActivityResponse `json:"size_activity"`
+}
+
+// restoreTestCounts counts the policies with restore tests on, and among them,
+// each once, those whose last test failed, those without a test that passed for
+// longer than their schedule allows, and those whose last test left something
+// out.
+type restoreTestCounts struct {
+	Enabled    int `json:"restore_tests_enabled"`
+	Failed     int `json:"restore_tests_failed"`
+	Overdue    int `json:"restore_tests_overdue"`
+	Incomplete int `json:"restore_tests_incomplete"`
 }
 
 // -----------------------------------------------------------------------------
@@ -82,6 +102,12 @@ func (h *DashboardHandler) Get(w http.ResponseWriter, r *http.Request) {
 	stats, err := h.repo.GetStats(r.Context())
 	if err != nil {
 		h.logger.Error("failed to compute dashboard stats", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+	restoreTests, err := h.restoreTests(r.Context())
+	if err != nil {
+		h.logger.Error("failed to count the restore tests", zap.Error(err))
 		ErrInternal(w)
 		return
 	}
@@ -115,7 +141,40 @@ func (h *DashboardHandler) Get(w http.ResponseWriter, r *http.Request) {
 		SnapshotsTotalSize: stats.SnapshotsTotalSize,
 		ChecksEnabled:      stats.ChecksEnabled,
 		ChecksFailed:       stats.ChecksFailed,
+		restoreTestCounts:  restoreTests,
 		JobActivity:        jobActivity,
 		SizeActivity:       sizeActivity,
 	})
+}
+
+// restoreTests counts the restore test results of the policies.
+func (h *DashboardHandler) restoreTests(ctx context.Context) (restoreTestCounts, error) {
+	policies, err := h.policies.ListWithRestoreTests(ctx)
+	if err != nil {
+		return restoreTestCounts{}, err
+	}
+	ids := make([]uuid.UUID, len(policies))
+	for i := range policies {
+		ids[i] = policies[i].ID
+	}
+	destinations, err := h.policies.ListDestinationsByPolicies(ctx, ids)
+	if err != nil {
+		return restoreTestCounts{}, err
+	}
+
+	now := time.Now()
+	counts := restoreTestCounts{Enabled: len(policies)}
+	for i := range policies {
+		var p policyResponse
+		p.setRestoreTests(&policies[i], destinations[policies[i].ID], now)
+		switch {
+		case p.LastRestoreTestStatus == restoretest.StatusFailed:
+			counts.Failed++
+		case p.RestoreTestOverdue:
+			counts.Overdue++
+		case p.LastRestoreTestStatus != "" && p.LastRestoreTestStatus != restoretest.StatusPassed:
+			counts.Incomplete++
+		}
+	}
+	return counts, nil
 }
