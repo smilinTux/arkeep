@@ -1,3 +1,6 @@
+> [!NOTE]
+> **This is skbackup, a fork of Arkeep.** You are on `main`, a plain copy of the official code. Our features, screenshots, setup guide and changelog are on [`sk/release-8`](https://github.com/smilinTux/arkeep/blob/sk/release-8/README.md): [the tour in pictures](https://github.com/smilinTux/arkeep/blob/sk/release-8/docs/skbackup/features.md), [setup](https://github.com/smilinTux/arkeep/blob/sk/release-8/docs/skbackup/setup.md), [what went upstream](https://github.com/smilinTux/arkeep/blob/sk/release-8/docs/skbackup/upstream.md). For the official version, go to [arkeep-io/arkeep](https://github.com/arkeep-io/arkeep).
+
 # Arkeep
 
 > Your infra's Ark — back up everything, keep it yours.
