@@ -1,147 +1,70 @@
-# Arkeep
+# skbackup
 
-> Your infra's Ark — back up everything, keep it yours.
+**One place to see, run and restore the backups of every machine you own.** skbackup is the SKWorld build of [Arkeep](https://github.com/arkeep-io/arkeep): a central server and a small agent per machine, on top of plain [restic](https://restic.net/) and [rclone](https://rclone.org/).
+**Maturity tier:** T0, classical cryptography ([inventory](docs/crypto-architecture.md)) · **Version phase:** Active · **Current branch:** `sk/release-8` · **Base:** Arkeep v0.14.1
+**Status:** in daily use on our own machines since December 2026 (our server runs `sk/release-7`; `sk/release-8` goes live after the full live test).
 
-[![Latest release](https://img.shields.io/github/v/release/arkeep-io/arkeep?sort=semver)](https://github.com/arkeep-io/arkeep/releases/latest)
-[![CI](https://github.com/arkeep-io/arkeep/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/arkeep-io/arkeep/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/arkeep-io/arkeep)](LICENSE)
-[![Docker pulls](https://img.shields.io/docker/pulls/arkeepio/arkeep-server)](https://hub.docker.com/r/arkeepio/arkeep-server)
-[![Docker-Sponsored Open Source](https://img.shields.io/badge/Docker-Sponsored_Open_Source-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/arkeepio/arkeep-server)
+![Dashboard: fleet health, what needs attention, and the backup calendar](docs/skbackup/images/dashboard-light.png)
 
-**Manage backups across all your servers from a single dashboard.**
+<sub>Every screenshot here comes from a demo with invented machines and random files.</sub>
 
-Arkeep is an open-source, self-hosted backup manager built on [Restic](https://restic.net/)
-and [Rclone](https://rclone.org/). Run one central server, deploy a lightweight agent on each
-machine, and manage backup schedules, destinations, notifications and restores from one web interface.
+## What it does
 
-Use it to bring backups for your Docker hosts, databases and directories into one place.
-Your backup repositories remain standard Restic repositories, accessible even without Arkeep.
+| Question | Where you see it |
+|---|---|
+| Is every machine backed up right now? | [Dashboard](docs/skbackup/features.md#1-the-dashboard): one line per machine, worst first |
+| Which backup did not run at all? | [Overdue alerts](docs/skbackup/features.md#2-alerts-for-what-did-not-happen), by mail, chat, webhook or Healthchecks |
+| Did something encrypt or empty my files? | [Unusual backup alarm](docs/skbackup/features.md#3-unusual-backups): retention stops until you have looked |
+| Can a hacked machine delete its backups? | [Separate keys](docs/skbackup/features.md#4-keys-that-cannot-delete) and a [destination test](docs/skbackup/features.md#5-test-a-destination) that shows what a key can do |
+| How do I get a file back? | [Browse, compare versions, restore](docs/skbackup/features.md#6-find-and-restore) with a preview first |
+| What if the backup server itself is gone? | [Self-backup and recovery kit](docs/skbackup/features.md#8-the-server-itself): opens every repository without Arkeep |
+| Can my AI agent run it? | [Yes](docs/ai-agents.md): `/llms.txt`, an OpenAPI document and tokens that read, operate or write |
 
-**[Get started: back up and restore your first file](https://arkeep.io/docs/quickstart/)**
-
-[Website](https://arkeep.io) · [Documentation](https://arkeep.io/docs/) · [Installation options](https://arkeep.io/docs/installation/docker-compose/) · [Discussions](https://github.com/arkeep-io/arkeep/discussions)
-
-![Arkeep dashboard](docs/images/1.jpg)
-
----
-
-## Features
-
-- **One policy, many destinations** - local disk, S3-compatible storage, SFTP, restic REST server and 40+ Rclone backends, for a real 3-2-1 setup
-- **Docker-aware** - volumes are discovered on their own; databases stream straight into restic with `pg_dump`, `mysqldump` and friends
-- **Retention and integrity checks** - per destination, on their own schedule, imported snapshots included if you choose
-- **Browse and restore** - open any snapshot, download a file or a folder, restore a selection in place or elsewhere
-- **Know when it fails, or never runs** - overdue alerts, email, webhooks (Slack, Discord, n8n…), Healthchecks.io pings and Prometheus metrics
-- **Harder to wipe** - on S3 and REST destinations, only one agent needs credentials that can delete, not every machine you back up
-- **Easy on your network** - upload and download limits per agent or per policy
-- **Automation-ready** - API tokens that read, run jobs or change the configuration, with every change in the audit log
-- **Your login, your rules** - local accounts with TOTP 2FA, or single sign-on with any OIDC provider
-- **No lock-in** - repositories stay plain restic, readable without Arkeep
-
-More on the [website](https://arkeep.io/#features).
-
-## How it works
-
-The **server** hosts the web GUI and the REST API (port 8080) and schedules every job. An **agent** runs on
-each machine you back up: it dials out to the server over gRPC (port 9090), enrolls on first start and
-switches to mTLS on its own. Agents never listen on a port, so they work behind NAT and firewalls. State lives
-in SQLite by default, or PostgreSQL.
-
-Details in [Architecture](https://arkeep.io/docs/concepts/architecture/).
+Your repositories stay normal restic repositories. Stop using skbackup tomorrow and `restic restore` still works.
 
 ## Quickstart
 
-Start with the **[step-by-step quickstart](https://arkeep.io/docs/quickstart/)**.
-It runs the server and an agent on the same machine with Docker Compose, backs up a folder
-to a local destination, and walks you through restoring a file to a separate location.
+One server and one agent, on a Linux machine with Docker:
 
-You need a Linux machine, or Docker Desktop, with Docker and Docker Compose.
-The guide covers the commands, secrets and filesystem permissions needed for the trial.
+```bash
+git clone -b sk/release-8 https://github.com/smilinTux/arkeep.git && cd arkeep
+scripts/build-skbackup-images.sh .          # images skbackup:<commit>-server and -agent
+```
 
-By the end, you will have:
+Then follow [docs/skbackup/setup.md](docs/skbackup/setup.md): server, first agent, first destination, first backup, first restore. There are no published images of this build, you build your own. For published images and packages, use [upstream Arkeep](https://arkeep.io/docs/quickstart/).
 
-1. Started the server and connected your first agent.
-2. Created the admin account and a backup destination.
-3. Configured a policy and completed your first backup.
-4. Browsed a snapshot and restored a file.
+## Honest claims
 
-The local destination is for trying the workflow. For an off-site copy, add an
-[S3, SFTP or Rclone destination](https://arkeep.io/docs/guides/destinations/).
+- **Encryption:** restic encrypts on the machine being backed up, so storage providers only hold ciphertext. The server holds the repository passwords, encrypted with its master key. Whoever has the server and that key can read the backups.
+- **Not post-quantum.** Agent connections use classical TLS (ECDSA P-256 certificates). See the [inventory](docs/crypto-architecture.md).
+- **Restore tests:** we restore and compare by hand and by script today. Automatic restore tests are being built with upstream ([#503](https://github.com/arkeep-io/arkeep/issues/503)) and are not in this branch yet.
+- **Tested how:** unit and race tests in each Go module, GUI tests, and a 223-check run against a live server with real agents before a release goes live ([SOP, section 4](SOP.md#4-test)).
 
-### Deploy across your servers
+## Docs
 
-Once you have tried the workflow, follow the
-[Docker Compose installation guide](https://arkeep.io/docs/installation/docker-compose/)
-to deploy the server and add agents on other machines.
-
-Other deployment options:
-[Standalone binary](https://arkeep.io/docs/installation/binary/) ·
-[Agent via systemd](https://arkeep.io/docs/installation/agent-systemd/) ·
-[Agent on Windows](deploy/windows/README.md) ·
-[Agent on Home Assistant](deploy/home-assistant/README.md) ·
-[Windows agents with Tactical RMM](deploy/windows/tacticalrmm/README.md) ·
-[Kubernetes (Helm)](https://arkeep.io/docs/installation/kubernetes/) ·
-[Reverse proxy and TLS](https://arkeep.io/docs/installation/reverse-proxy-tls/).
-
-Container images are available on [Docker Hub](https://hub.docker.com/u/arkeepio) and
-[GitHub Packages](https://github.com/orgs/arkeep-io/packages?repo_name=arkeep).
-
-## Documentation
-
-Everything else lives at **[arkeep.io/docs](https://arkeep.io/docs/)**:
-
-| | |
+| Document | For |
 |---|---|
-| **Install** | [Docker Compose](https://arkeep.io/docs/installation/docker-compose/) · [Binary](https://arkeep.io/docs/installation/binary/) · [Kubernetes (Helm)](https://arkeep.io/docs/installation/kubernetes/) · [Agent via systemd](https://arkeep.io/docs/installation/agent-systemd/) · [Agent on Windows](deploy/windows/README.md) · [Reverse proxy and TLS](https://arkeep.io/docs/installation/reverse-proxy-tls/) |
-| **Operate** | [Upgrading](https://arkeep.io/docs/installation/upgrading/) · [Backing up Arkeep itself](https://arkeep.io/docs/installation/backing-up-arkeep/) · [Health and metrics](https://arkeep.io/docs/reference/health-and-metrics/) |
-| **Use** | [Destinations](https://arkeep.io/docs/guides/destinations/) · [Policies](https://arkeep.io/docs/guides/policies/) · [Databases](https://arkeep.io/docs/guides/databases/) · [Docker volumes](https://arkeep.io/docs/guides/docker-volumes/) · [Snapshots and restore](https://arkeep.io/docs/guides/snapshots-and-restore/) · [Notifications](https://arkeep.io/docs/guides/notifications/) |
-| **Reference** | [Server configuration](https://arkeep.io/docs/reference/server-config/) · [Agent configuration](https://arkeep.io/docs/reference/agent-config/) · [Webhook events](https://arkeep.io/docs/reference/webhook-events/) · [FAQ](https://arkeep.io/docs/reference/faq/) |
+| [docs/skbackup/features.md](docs/skbackup/features.md) | A tour with screenshots |
+| [docs/skbackup/setup.md](docs/skbackup/setup.md) | How we set it up, with files to copy, and what we learned |
+| [docs/skbackup/upstream.md](docs/skbackup/upstream.md) | What we added, what Arkeep merged, what is still only here |
+| [SOP.md](SOP.md) | Architecture, build, test, deploy, settings, troubleshooting |
+| [docs/crypto-architecture.md](docs/crypto-architecture.md) | What is encrypted with what |
+| [docs/operations/backup-recovery.md](docs/operations/backup-recovery.md) | Losing the server, and getting it back |
+| [docs/ai-agents.md](docs/ai-agents.md) | Operating it with an AI agent |
+| [docs/adr/](docs/adr/README.md) | Why it is built this way |
+| [CHANGELOG.md](CHANGELOG.md) · [SECURITY.md](SECURITY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) | The rest |
 
-## Roadmap
+## Credit
 
-Backups and recovery come first. The next stages build on that foundation:
+Arkeep is made by [Filippo Crotti](https://github.com/arkeep-io) and its contributors, who did the hard part: the agents behind NAT, mutual TLS, scheduling, locks and restore. We offer everything we build back to them, and most of our fixes are already in the official release ([list](docs/skbackup/upstream.md)). If it helps you, [sponsor Arkeep](https://github.com/sponsors/arkeep-io).
 
-- **v1.0 — Production-ready core:** complete automated restore testing and broaden test coverage.
-  Snapshot browsing, file download and restore, the Helm chart and the documentation site are already available.
-- **v1.x — Inventory:** hosts, containers and VMs in one view, with a backup coverage map.
-- **v2.0 — Update orchestration:** Docker, OS and Proxmox updates gated by a recent verified backup, with rollback.
-- **v2.x — Intelligence:** CVE correlation, AI reports and BYOK keys.
+The program, its settings and its file paths keep the name Arkeep, so its documentation at [arkeep.io/docs](https://arkeep.io/docs/) applies here too.
 
-See the [roadmap](https://arkeep.io/#roadmap) for shipped and planned items.
-The inventory, update orchestration and intelligence stages describe future work.
+## Related projects / See also
 
-## Telemetry
+- ⬆️ **Depends on:** [arkeep](https://github.com/arkeep-io/arkeep), the project this is a fork of, and [arkeep-website](https://github.com/arkeep-io/arkeep-website), its documentation.
+- ↔️ **Sibling:** [skstacks, skbackup role](https://github.com/smilinTux/skstacks/tree/main/v1/ansible/optional/skbackup), ZFS snapshots and offsite copies on the storage host itself. That part keeps working when this server is down.
+- ⬇️ **Used by:** [skbackup.skworld.io](https://skbackup.skworld.io), the product page ([source](https://github.com/smilinTux/skbackup-skworld-io)).
+- 📐 **Standards:** [sk-standards](https://github.com/smilinTux/sk-standards): repository docs, docs freshness, backup and retention.
 
-Arkeep sends an anonymous daily ping (random instance ID, version, OS, number of agents and policies). No
-personal data, backup contents, credentials or hostnames. Turn it off with `ARKEEP_TELEMETRY=false`; see
-[Telemetry](https://arkeep.io/docs/reference/telemetry/).
-
-## Contributing
-
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[development setup](https://arkeep.io/docs/contributing/development/) first. Security issues: see
-[SECURITY.md](SECURITY.md).
-
-## Support Arkeep
-
-Hey 👋 I’m Filippo, the independent maintainer of Arkeep.
-
-Arkeep is built around a simple idea: before touching production, you should know you have a backup you can actually recover from.
-
-If Arkeep saves you time, helps your workflow, or gives you more confidence managing your infrastructure, you can support the work behind it through GitHub Sponsors.
-
-Sponsoring is a bit like buying me a coffee for open source: it helps me spend more time on bug fixes, documentation, releases, restore testing, and the next pieces of the roadmap, from inventory to safer update orchestration.
-
-[Become a sponsor](https://github.com/sponsors/arkeep-io)
-
-## Sponsors
-
-Thank you to everyone who has sponsored Arkeep, past and present. Your support keeps the project independent and moving forward.
-
-<!-- sponsors --><a href="https://github.com/123-soleil"><img src="https://github.com/123-soleil.png?size=120" width="60" height="60" alt="123soleil" /></a><!-- sponsors -->
-
-## License
-
-Arkeep is licensed under the [Apache License 2.0](LICENSE).
-
-Copyright 2026 Filippo Crotti / Arkeep Contributors
+*License: [Apache-2.0](LICENSE), like Arkeep. Copyright 2026 Filippo Crotti and Arkeep contributors, with changes by smilinTux.*

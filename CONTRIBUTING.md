@@ -1,5 +1,7 @@
 # Contributing to Arkeep
 
+> **This is the skbackup fork.** If your change helps every Arkeep user, please send it to [arkeep-io/arkeep](https://github.com/arkeep-io/arkeep): everything below describes how, and it reaches us with their next release. For something only in this fork (see [the list](docs/skbackup/upstream.md#only-here-so-far)), open a pull request here against the newest `sk/release-N` branch. Same rules, same tests, a line in [CHANGELOG.md](CHANGELOG.md), and a `Co-Authored-By` trailer for the agent that helped, if one did.
+
 Thank you for your interest in contributing to Arkeep.
 This document covers everything you need to get your changes merged.
 
