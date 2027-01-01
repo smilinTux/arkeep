@@ -34,7 +34,7 @@ Every new snapshot is compared with the last 14 of the same folders. Three thing
 
 The backup itself is kept. **Retention stops for that policy** until an admin has looked, so good old snapshots are not replaced by bad new ones.
 
-![An unusual backup on the policy page](images/unusual.png)
+![What changed in an unusual backup: every file modified, none added](images/unusual.png)
 
 You can also **pin** a snapshot, with a note. Retention never removes it.
 
