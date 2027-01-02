@@ -52,6 +52,12 @@ jobs:
       #   restic/extractor.go G302  — extracted restic/rclone binaries must be executable (0755)
       #   api/auth.go      G124     — Secure flag follows --secure-cookies (off for plain-HTTP LAN installs)
       #   api/auth.go      G710     — OIDC login redirects to the configured IdP authorization URL
+      # Only in this fork:
+      #   selfbackup/archive.go G204,G304,G703: runs pg_dump and reads the server's own data directory
+      #                         and the PostgreSQL service file the admin names in the environment
+      #   selfbackup/archive.go G302: the working directory needs 0700, it is not a file
+      #   restic/probe.go  G204: invokes the extracted rclone binary by path
+      #   envfile/envfile.go G304: reads the agent's configuration file, a path the admin gives
       #
       # Excluded directories, treated like _test.go files (which gosec skips):
       #   restic/restictest         — helpers imported only by tests (fixtures, tree compare)
@@ -60,7 +66,7 @@ jobs:
         run: >-
           gosec -exclude-generated
           -exclude-dir=internal/restic/restictest
-          -exclude-rules='internal/hooks/runner\.go:G204;internal/restic/wrapper\.go:G204;internal/restic/extractor\.go:G302;internal/api/auth\.go:G124,G710'
+          -exclude-rules='internal/hooks/runner\.go:G204;internal/restic/wrapper\.go:G204;internal/restic/extractor\.go:G302;internal/api/auth\.go:G124,G710;internal/selfbackup/archive\.go:G204,G302,G304,G703;internal/restic/probe\.go:G204;internal/envfile/envfile\.go:G304'
           ./...
 
   # ─── Go known vulnerabilities ───────────────────────────────────────────────
