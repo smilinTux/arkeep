@@ -19,9 +19,10 @@ import (
 // collides with one of ours. They run after upstream's.
 //
 // When upstream adopts one of these features, its migration there adds columns
-// a fork database already has. The rebase that brings it in must then record
-// that upstream migration as applied on such databases, the way
-// bridgeLinearForkDatabase does, and drop ours.
+// a fork database already has. The merge that brings it in must then record
+// that upstream migration as applied on such databases, and ours as applied on
+// every other one: see adoptUpstreamRollingCheck and skipForkRollingCheck. Our
+// files stay as they are, since released databases count them.
 
 //go:embed migrations_sk
 var forkMigrationsFS embed.FS
@@ -36,6 +37,11 @@ const (
 	linearForkVersion     = 61
 	linearUpstreamVersion = 54
 	linearForkMigrations  = 6
+
+	// The migrations that add the rolling check: ours, and the one of
+	// upstream that took it over and added destinations.repo_epoch.
+	forkRollingCheck     = 2
+	upstreamRollingCheck = 55
 )
 
 // forkColumns are the columns of the fork migrations. A missing one means the
@@ -79,6 +85,9 @@ func runForkMigrations(sqlDB *sql.DB, driver string) error {
 	m, err := newForkMigrator(sqlDB, driver)
 	if err != nil {
 		return err
+	}
+	if err := skipForkRollingCheck(m, sqlDB, driver); err != nil {
+		return fmt.Errorf("failed to skip fork migration %d: %w", forkRollingCheck, err)
 	}
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("failed to apply fork migrations: %w", err)
@@ -166,6 +175,77 @@ func bridgeLinearForkDatabase(sqlDB *sql.DB, driver string, log *zap.Logger) err
 		zap.Int("upstream_version", linearUpstreamVersion),
 		zap.Int("fork_version", linearForkMigrations))
 	return nil
+}
+
+// adoptUpstreamRollingCheck brings a database of sk/release-7 or sk/release-8 to
+// upstream migration 000055. Our migration 000002 already added its columns but
+// for repo_epoch, so only that one is added, and 000055 is recorded as applied.
+// It does nothing on any other database.
+func adoptUpstreamRollingCheck(sqlDB *sql.DB, driver string, log *zap.Logger) error {
+	ours, err := hasColumn(sqlDB, driver, "destinations", "check_rolling_parts")
+	if err != nil || !ours {
+		return err
+	}
+	adopted, err := hasColumn(sqlDB, driver, "destinations", "repo_epoch")
+	if err != nil || adopted {
+		return err
+	}
+
+	tx, err := sqlDB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		version int
+		dirty   bool
+	)
+	if err := tx.QueryRow("SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty); err != nil {
+		return fmt.Errorf("read the schema version: %w", err)
+	}
+	if dirty {
+		return nil // migrate.Up refuses it, naming the version
+	}
+	if version != upstreamRollingCheck-1 {
+		return fmt.Errorf("the database has the rolling check but is at version %d instead of %d: "+
+			"restore a backup taken before the last upgrade", version, upstreamRollingCheck-1)
+	}
+	for _, s := range []string{
+		"ALTER TABLE destinations ADD COLUMN repo_epoch INTEGER NOT NULL DEFAULT 0",
+		fmt.Sprintf("UPDATE schema_migrations SET version = %d", upstreamRollingCheck),
+	} {
+		if _, err := tx.Exec(s); err != nil {
+			return fmt.Errorf("%s: %w", s, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Info("the rolling check of this database now follows upstream",
+		zap.Int("upstream_version", upstreamRollingCheck))
+	return nil
+}
+
+// skipForkRollingCheck records our migration 000002 as applied on a database
+// that has its columns from upstream migration 000055: a new one, or one that
+// was upstream's until now.
+func skipForkRollingCheck(m *migrate.Migrate, sqlDB *sql.DB, driver string) error {
+	version, dirty, err := m.Version()
+	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
+		return err
+	}
+	if dirty || version >= forkRollingCheck {
+		return nil
+	}
+	has, err := hasColumn(sqlDB, driver, "destinations", "check_rolling_parts")
+	if err != nil || !has {
+		return err
+	}
+	if err := m.Migrate(forkRollingCheck - 1); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		return err
+	}
+	return m.Force(forkRollingCheck)
 }
 
 type queryer interface {

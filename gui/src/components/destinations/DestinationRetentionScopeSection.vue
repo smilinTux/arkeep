@@ -185,8 +185,7 @@ function selectGroupBy(value: unknown) {
     <div class="flex flex-col gap-4 rounded-xl border bg-card px-4 py-4 text-card-foreground shadow-xs sm:px-5" data-testid="retention-scope-section">
         <div class="flex items-center justify-between gap-3">
             <h2 class="text-base font-semibold">{{ t('retentionScope.title') }}</h2>
-            <Badge variant="outline" data-testid="retention-scope-badge"
-                :class="repositoryScope ? 'border-amber-500/40 text-amber-600 dark:text-amber-400' : ''">
+            <Badge :variant="repositoryScope ? 'warning' : 'outline'" data-testid="retention-scope-badge">
                 {{ repositoryScope ? t('retentionScope.badge.repository') : t('retentionScope.badge.policies') }}
             </Badge>
         </div>

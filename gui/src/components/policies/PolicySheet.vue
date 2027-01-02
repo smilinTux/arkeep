@@ -1506,7 +1506,7 @@ function onOpenChange(value: boolean) {
                         {{ t('policySheet.alreadyUsedBy', dest.policy_count, { named: { n: dest.policy_count } }) }}
                       </p>
                       <p v-if="isLocalElsewhere(dest)" data-testid="local-elsewhere"
-                        class="text-xs text-amber-700 dark:text-amber-400 mt-1">
+                        class="text-xs text-status-warning mt-1">
                         {{ t('policySheet.localElsewhere', { agent: dest.retention_agent_name }) }}
                       </p>
                     </div>

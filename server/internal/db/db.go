@@ -286,6 +286,9 @@ func runMigrations(sqlDB *sql.DB, driver string, log *zap.Logger) error {
 	if err := bridgeLinearForkDatabase(sqlDB, driver, log); err != nil {
 		return fmt.Errorf("failed to convert a database of an earlier fork release: %w", err)
 	}
+	if err := adoptUpstreamRollingCheck(sqlDB, driver, log); err != nil {
+		return fmt.Errorf("failed to adopt upstream migration %d: %w", upstreamRollingCheck, err)
+	}
 
 	if driver == "sqlite" {
 		if err := repairSQLiteMigration43(m, sqlDB, log); err != nil {

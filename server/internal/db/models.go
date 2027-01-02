@@ -375,8 +375,13 @@ type Destination struct {
 	// error: by a successful "full" check, or by the successful last part of
 	// a rolling cycle. nil until then. Read-only for GORM, so that Save on a
 	// stale copy never moves it back: written only by
-	// DestinationRepository.RecordCheckCoverage.
+	// DestinationRepository.RecordCheckCoverage and ResetRepoInitialized.
 	LastFullCoverageAt *time.Time `gorm:"->"`
+	// RepoEpoch counts the repositories this destination has had. A check
+	// keeps the value it started with, so its outcome is not applied to a
+	// repository that replaced the one it read. Read-only for GORM: written
+	// only by DestinationRepository.ResetRepoInitialized.
+	RepoEpoch int `gorm:"->"`
 	// Outcome of the most recent check job. LastCheckStatus is "" when no
 	// check has completed yet, otherwise the job's terminal status.
 	LastCheckAt     *time.Time

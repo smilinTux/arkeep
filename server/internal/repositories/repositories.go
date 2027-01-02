@@ -274,8 +274,10 @@ type DestinationRepository interface {
 	// unless that is already recorded.
 	MarkRepoInitialized(ctx context.Context, id uuid.UUID, at time.Time) error
 	// ResetRepoInitialized forgets that the destination's repository exists,
-	// so the next backup creates one. What was learned about the old
-	// repository goes with it: its size and the snapshot listing time.
+	// so the next backup creates one, and what was learned about the old one:
+	// its size and the snapshot listing time. The integrity check coverage
+	// starts over: CheckRollingNext back to 1, LastFullCoverageAt cleared,
+	// and RepoEpoch raised so checks already running do not count.
 	ResetRepoInitialized(ctx context.Context, id uuid.UUID) error
 	// SetSnapshotsListedAt records that the snapshot records were reconciled
 	// against a repository listing taken at at. It never moves the time
@@ -339,8 +341,10 @@ type DestinationRepository interface {
 	// the last part completes the cycle, which sets LastFullCoverageAt. Only
 	// a destination still in mode "rolling" with the same number of parts and
 	// still waiting for this part advances, so a check whose settings changed
-	// while it ran changes nothing.
-	RecordCheckCoverage(ctx context.Context, destinationID uuid.UUID, part, parts int, at time.Time) error
+	// while it ran changes nothing. Neither does a check of a repository the
+	// destination no longer has: repoEpoch is its RepoEpoch when the check
+	// was created.
+	RecordCheckCoverage(ctx context.Context, destinationID uuid.UUID, repoEpoch, part, parts int, at time.Time) error
 
 	// ListForStaleness returns every live destination with a retention or
 	// check staleness alert, or with a breach still recorded.

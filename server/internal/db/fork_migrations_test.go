@@ -62,6 +62,7 @@ var linearForkStatements = []string{
 	"ALTER TABLE snapshots DROP COLUMN pinned_by",
 	"ALTER TABLE snapshots DROP COLUMN pin_note",
 	"ALTER TABLE agents DROP COLUMN snapshot_pins_available",
+	"ALTER TABLE destinations DROP COLUMN repo_epoch",
 	"DROP TABLE schema_migrations_sk",
 	"UPDATE schema_migrations SET version = 61",
 	`INSERT INTO destinations (id, name, type, config, enabled, retention_within, created_at, updated_at)
@@ -239,8 +240,144 @@ func TestBridgeRefusesOtherVersions(t *testing.T) {
 	}
 }
 
-// TestBridgeRealDatabase converts a copy of a real sk/release-6 database, when
-// ARKEEP_TEST_LINEAR_DB names one.
+// forkReleaseDatabase writes a SQLite database as a fork release with the two
+// sequences left it, by running the migrations it had.
+func forkReleaseDatabase(t *testing.T, forkVersion uint) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "release.db")
+	sqlDB, err := sql.Open("sqlite", withSQLitePragmas("file:"+path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	defer func() { _ = sqlDB.Close() }()
+	if err := newSQLiteMigrator(t, sqlDB).Migrate(upstreamRollingCheck - 1); err != nil {
+		t.Fatalf("upstream migrations: %v", err)
+	}
+	if err := newForkSQLiteMigrator(t, sqlDB).Migrate(forkVersion); err != nil {
+		t.Fatalf("fork migrations: %v", err)
+	}
+	for _, s := range []string{
+		`INSERT INTO agents (id, name, hostname, os, arch, version, status, created_at, updated_at)
+			VALUES ('00000000-0000-0000-0000-0000000000a1', 'web-01', 'web-01', 'linux', 'amd64', '0.14.0', 'offline', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO destinations (id, name, type, config, enabled, retention_within, check_mode, check_rolling_parts, check_rolling_next,
+			last_full_coverage_at, created_at, updated_at)
+			VALUES ('00000000-0000-0000-0000-0000000000d1', 'nas', 'local', '{}', true, '30d', 'rolling', 12, 7,
+			'2026-12-01 03:00:00+00:00', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO policies (id, name, agent_id, schedule, enabled, sources, repo_password, created_at, updated_at)
+			VALUES ('00000000-0000-0000-0000-0000000000b1', 'daily', '00000000-0000-0000-0000-0000000000a1', '0 2 * * *', true, '[]', 'x', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_destinations (id, policy_id, destination_id, priority, created_at, updated_at)
+			VALUES ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000d1', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := sqlDB.Exec(s); err != nil {
+			t.Fatalf("%s: %v", s, err)
+		}
+	}
+	return path
+}
+
+// sqliteColumns describes every column of a database, in an order that does not
+// depend on when a column was added.
+func sqliteColumns(t *testing.T, sqlDB *sql.DB) string {
+	t.Helper()
+	var s string
+	if err := sqlDB.QueryRow(`SELECT group_concat(c, char(10)) FROM (
+		SELECT m.name || '.' || p.name || ' ' || p.type || ' ' || p."notnull" || ' ' || coalesce(p.dflt_value, '') AS c
+		FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table' ORDER BY 1)`).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// TestUpgradeForkRelease opens databases of sk/release-7 and sk/release-8, whose
+// rolling check came from our migration, and checks that they keep their rows
+// and the state of the check, and end with the schema of a new database.
+func TestUpgradeForkRelease(t *testing.T) {
+	fresh, err := openSQLite(t, filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatalf("a new database: %v", err)
+	}
+	want := sqliteColumns(t, fresh)
+	for name, forkVersion := range map[string]uint{"release 7": 6, "release 8": 8} {
+		t.Run(name, func(t *testing.T) {
+			path := forkReleaseDatabase(t, forkVersion)
+			for range 2 {
+				sqlDB, err := openSQLite(t, path)
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				if got := sqliteColumns(t, sqlDB); got != want {
+					t.Errorf("columns after the upgrade:\n%s\nwant:\n%s", got, want)
+				}
+				var (
+					mode, within       string
+					parts, next, epoch int
+					coverage           *time.Time
+				)
+				if err := sqlDB.QueryRow(`SELECT check_mode, retention_within, check_rolling_parts, check_rolling_next, repo_epoch, last_full_coverage_at
+					FROM destinations WHERE name = 'nas'`).Scan(&mode, &within, &parts, &next, &epoch, &coverage); err != nil {
+					t.Fatal(err)
+				}
+				if mode != "rolling" || within != "30d" || parts != 12 || next != 7 || epoch != 0 || coverage == nil || coverage.Month() != time.December {
+					t.Errorf("destination after the upgrade: %s, %s, part %d of %d, epoch %d, coverage %v", mode, within, next, parts, epoch, coverage)
+				}
+				for _, table := range []string{"agents", "policies", "destinations", "policy_destinations"} {
+					var n int
+					if err := sqlDB.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 1 {
+						t.Errorf("%s holds %d rows, %v; want 1", table, n, err)
+					}
+				}
+				if err := sqlDB.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// TestUpgradeUpstreamDatabase opens a database that upstream's own migrations
+// wrote: ours are added to it, without the rolling check it already has.
+func TestUpgradeUpstreamDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "upstream.db")
+	raw, err := sql.Open("sqlite", withSQLitePragmas("file:"+path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.SetMaxOpenConns(1)
+	if err := newSQLiteMigrator(t, raw).Up(); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openSQLite(t, path); err != nil {
+		t.Fatalf("New: %v", err)
+	}
+}
+
+// TestUpgradeRefusesUnknownRollingCheck checks that a database with our rolling
+// check at another upstream version is refused untouched.
+func TestUpgradeRefusesUnknownRollingCheck(t *testing.T) {
+	path := forkReleaseDatabase(t, 6)
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = raw.Close() }()
+	if _, err := raw.Exec("UPDATE schema_migrations SET version = 53"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openSQLite(t, path); err == nil {
+		t.Fatal("the database was accepted")
+	}
+	var version int
+	if err := raw.QueryRow("SELECT version FROM schema_migrations").Scan(&version); err != nil || version != 53 {
+		t.Errorf("a refused database changed: version %d, %v", version, err)
+	}
+}
+
+// TestBridgeRealDatabase converts a copy of a real database of an earlier fork
+// release, when ARKEEP_TEST_LINEAR_DB names one.
 func TestBridgeRealDatabase(t *testing.T) {
 	src := os.Getenv("ARKEEP_TEST_LINEAR_DB")
 	if src == "" {
@@ -286,16 +423,7 @@ func TestBridgeRealDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	columns := func(sqlDB *sql.DB) string {
-		var s string
-		if err := sqlDB.QueryRow(`SELECT group_concat(c, char(10)) FROM (
-			SELECT m.name || '.' || p.name || ' ' || p.type || ' ' || p."notnull" || ' ' || coalesce(p.dflt_value, '') AS c
-			FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type = 'table' ORDER BY 1)`).Scan(&s); err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	if got, want := columns(sqlDB), columns(fresh); got != want {
+	if got, want := sqliteColumns(t, sqlDB), sqliteColumns(t, fresh); got != want {
 		have := strings.Split(got, "\n")
 		for _, l := range strings.Split(want, "\n") {
 			if !strings.Contains(got, l) {
@@ -310,11 +438,11 @@ func TestBridgeRealDatabase(t *testing.T) {
 	}
 }
 
-// TestSQLiteMigration_RollingCheck checks that sk 000002 leaves existing
-// destinations in their check mode with an unstarted 30-part cycle, and that
+// TestForkMigration_RollingCheck checks that sk 000002, which databases up to
+// sk/release-8 ran in place of upstream's 000055, leaves existing destinations in their check mode with an unstarted 30-part cycle, and that
 // its down migration moves a rolling destination back to a mode older
 // versions know before removing the columns.
-func TestSQLiteMigration_RollingCheck(t *testing.T) {
+func TestForkMigration_RollingCheck(t *testing.T) {
 	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
 		t.Fatalf("InitEncryption: %v", err)
 	}
