@@ -113,7 +113,7 @@ function deltaText(c: DiffChange): string {
             <div class="flex flex-col gap-3 border-b px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div class="flex flex-wrap gap-1.5" role="group" :aria-label="t('snapshotDiff.kindFilter')">
                     <button v-for="k in (['all', ...DIFF_KINDS] as const)" :key="k" type="button"
-                        class="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-foreground disabled:opacity-50"
+                        class="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-foreground disabled:opacity-50"
                         :aria-pressed="kind === k" :disabled="k !== 'all' && countOf(diff.counts, k) === 0" @click="kind = k">
                         <span v-if="k !== 'all'" :class="['size-2 rounded-full', SOLID[k]]" aria-hidden="true" />
                         {{ k === 'all' ? t('snapshotDiff.all') : t(`snapshotDiff.kinds.${k}`) }}

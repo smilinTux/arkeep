@@ -60,7 +60,7 @@ const reasonStatus = computed<Status>(() => {
 
 <template>
     <RouterLink :to="`/agents/${machine.agent_id}`" :data-health="machine.health" data-testid="machine-tile"
-        class="group relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border bg-card p-4 pl-5 text-card-foreground shadow-xs outline-none transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+        class="group relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border bg-card p-4 pl-5 text-card-foreground shadow-xs outline-none transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0">
         <!-- Accent stripe in the status colour; the dot and the text carry it too -->
         <span class="absolute inset-y-0 left-0 w-1" :class="ACCENT[machine.health]" aria-hidden="true" />
 

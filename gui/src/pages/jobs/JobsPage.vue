@@ -364,7 +364,7 @@ useLiveRefresh('jobs', fetchJobs)
                 class="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <button v-for="s in (['all', ...shownStatuses] as const)" :key="s" type="button"
                     :data-testid="`status-filter-${s}`" :aria-pressed="statusFilter === s"
-                    class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
                     :class="statusFilter === s
                         ? 'border-primary/40 bg-primary/10 font-medium text-primary-text'
                         : 'bg-card text-muted-foreground hover:bg-muted hover:text-foreground'"

@@ -76,7 +76,7 @@ function viewAll(): void {
                 <Bell class="size-4" />
                 <!-- Unread badge -->
                 <span v-if="notifStore.unreadCount > 0" data-testid="notification-badge"
-                    class="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold leading-none text-white tabular-nums ring-2 ring-background motion-safe:animate-in motion-safe:zoom-in-50">
+                    class="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold leading-none text-destructive-foreground tabular-nums dark:text-background ring-2 ring-background motion-safe:animate-in motion-safe:zoom-in-50">
                     {{ badge }}
                 </span>
             </Button>

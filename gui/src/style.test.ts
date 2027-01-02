@@ -55,7 +55,9 @@ const TEXT: [string, string][] = [
   ['sidebar-accent-foreground', 'sidebar-accent'],
   ['muted-foreground', 'card'],
   ['muted-foreground', 'background'],
-  ['destructive-foreground', 'destructive'],
+  // Error text, and on a white card also white text on a destructive button
+  ['destructive', 'card'],
+  ['destructive', 'background'],
   ...['healthy', 'warning', 'failing', 'stale', 'running', 'idle'].flatMap((s): [string, string][] => [
     [`status-${s}`, 'card'],
     [`status-${s}`, `status-${s}-soft`],
@@ -67,6 +69,7 @@ const NON_TEXT: [string, string][] = [
   ['input-border', 'background'],
   ['ring', 'card'],
   ['ring', 'background'],
+  ['sidebar-ring', 'sidebar'],
   ...['healthy', 'warning', 'failing', 'stale', 'running', 'idle'].map((s): [string, string] => [`status-${s}-solid`, 'card']),
 ]
 

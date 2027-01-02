@@ -36,7 +36,7 @@ const rows = computed(() => {
 
 <template>
     <RouterLink :to="`/destinations/${destination.destination_id}`" :data-health="destination.health" data-testid="destination-tile"
-        class="group relative flex min-w-0 flex-col gap-2 overflow-hidden rounded-xl border bg-card p-4 pl-5 text-card-foreground shadow-xs outline-none transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+        class="group relative flex min-w-0 flex-col gap-2 overflow-hidden rounded-xl border bg-card p-4 pl-5 text-card-foreground shadow-xs outline-none transition-[box-shadow,transform,border-color] duration-200 hover:-translate-y-0.5 hover:border-foreground/15 hover:shadow-md focus-visible:ring-[3px] focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:translate-y-0">
         <span class="absolute inset-y-0 left-0 w-1" :class="ACCENT[destination.health]" aria-hidden="true" />
 
         <div class="flex min-w-0 items-center gap-2">

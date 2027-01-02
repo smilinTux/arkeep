@@ -1262,7 +1262,7 @@ function onOpenChange(value: boolean) {
                                         </FieldLabel>
                                         <textarea id="s3-ca-cert" v-model="s3CACert" rows="3"
                                             placeholder="-----BEGIN CERTIFICATE-----"
-                                            class="border-input bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 flex w-full resize-none rounded-md border px-3 py-2 font-mono text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] dark:bg-input/30"
+                                            class="border-input-border bg-background placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring flex w-full resize-none rounded-md border px-3 py-2 font-mono text-sm shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] dark:bg-input/30"
                                             :class="s3CACertError ? 'border-destructive focus-visible:ring-destructive/30' : ''" />
                                         <FieldError v-if="s3CACertError">{{ s3CACertError }}</FieldError>
                                         <p v-else class="text-muted-foreground text-xs">{{ t('destinationSheet.s3CACertHelp') }}</p>

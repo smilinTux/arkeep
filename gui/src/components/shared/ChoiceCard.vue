@@ -28,7 +28,7 @@ const emit = defineEmits<{
         :class="cn(
             'flex cursor-pointer gap-3 rounded-md border bg-card p-3 transition-colors hover:bg-accent/40',
             'has-checked:border-primary has-checked:bg-primary/5 dark:has-checked:bg-primary/10',
-            'has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50',
+            'has-focus-visible:ring-[3px] has-focus-visible:ring-ring',
             'has-disabled:cursor-not-allowed has-disabled:opacity-60 has-disabled:hover:bg-card',
             props.class,
         )"

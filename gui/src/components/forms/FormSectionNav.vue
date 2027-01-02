@@ -32,7 +32,7 @@ watch(() => props.active, () => {
         class="flex gap-1.5 overflow-x-auto border-b bg-background px-4 py-2 [scrollbar-width:none] sm:px-6 [&::-webkit-scrollbar]:hidden">
         <button v-for="s in props.sections" :key="s.id" type="button" :data-testid="`section-link-${s.id}`"
             :aria-current="s.id === props.active ? 'true' : undefined"
-            class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            class="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             :class="s.id === props.active
                 ? 'border-primary/40 bg-primary/10 text-primary-text'
                 : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground'"

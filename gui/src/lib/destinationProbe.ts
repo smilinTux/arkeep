@@ -25,11 +25,11 @@ export function probeRows(result: ProbeResult): ProbeRow[] {
 export function probeStatusClass(status: ProbeStatus): string {
   switch (status) {
     case 'allowed':
-      return 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400'
+      return 'border-status-healthy/30 text-status-healthy'
     case 'denied':
       return 'border-destructive/40 text-destructive'
     case 'failed':
-      return 'border-amber-500/40 text-amber-600 dark:text-amber-400'
+      return 'border-status-warning/30 text-status-warning'
     default:
       return 'text-muted-foreground'
   }

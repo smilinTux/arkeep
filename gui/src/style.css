@@ -241,7 +241,7 @@
   /* PRIMARY: same darker brand orange as light mode, for 4.6:1 white text */
   --primary: oklch(0.5800 0.1800 42.0000);
   --primary-foreground: oklch(1.0000 0 0);
-  /* Lighter brand orange for text on dark surfaces (7:1 or more) */
+  /* Lighter brand orange for text on dark surfaces (7:1 or more on cards) */
   --primary-text: oklch(0.7500 0.1600 45.0000);
   /* Dark warm gray for secondary buttons */
   --secondary: oklch(0.2600 0.0140 50.0000);
@@ -254,7 +254,7 @@
   --accent: oklch(0.2300 0.0300 46.0000);
   --accent-foreground: oklch(0.7500 0.1600 45.0000);
   /* Slightly brighter red for dark mode visibility */
-  --destructive: oklch(0.5800 0.2200 25.0000);
+  --destructive: oklch(0.6200 0.2200 25.0000);
   --destructive-foreground: oklch(1.0000 0 0);
   /* Warm subtle border */
   --border: oklch(0.3600 0.0140 50.0000);
@@ -402,7 +402,7 @@
 
 @layer base {
   * {
-    /* Full-strength focus outline: at 50% it was about 2:1 on white */
+    /* Full-strength focus outline: at 50% it was 1.8:1 on white */
     @apply border-border outline-ring;
   }
   body {

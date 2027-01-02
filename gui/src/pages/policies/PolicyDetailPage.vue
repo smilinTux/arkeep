@@ -24,6 +24,7 @@ import {
     Settings2,
     ListChecks,
 } from '@lucide/vue'
+import { buttonVariants } from '@/components/ui/button'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import PageTabsList from '@/components/shared/PageTabsList.vue'
 import { EMPTY_VALUE } from '@/lib/format'
@@ -313,7 +314,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             </AlertDialogHeader>
             <AlertDialogFooter>
                 <AlertDialogCancel :disabled="deleteLoading">{{ t('common.cancel') }}</AlertDialogCancel>
-                <AlertDialogAction class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                <AlertDialogAction :class="buttonVariants({ variant: 'destructive' })"
                     :disabled="deleteLoading" @click="confirmDelete">
                     {{ deleteLoading ? t('policies.deleting') : t('common.delete') }}
                 </AlertDialogAction>

@@ -236,7 +236,7 @@ async function download(g: VersionGroup) {
                             <div v-for="(g, i) in groups" :key="g.key" :ref="(el) => { if (el) options[i] = el as HTMLElement }"
                                 role="option" :aria-selected="g.key === selectedKey" :aria-label="pointLabel(g)"
                                 :tabindex="g.key === selectedKey ? 0 : -1" :data-change="g.change"
-                                class="group relative flex min-w-24 flex-1 cursor-pointer flex-col items-center gap-1 rounded-lg px-1 pb-1 text-center outline-none select-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                                class="group relative flex min-w-24 flex-1 cursor-pointer flex-col items-center gap-1 rounded-lg px-1 pb-1 text-center outline-none select-none focus-visible:ring-[3px] focus-visible:ring-ring"
                                 @click="choose(i)">
                                 <!-- The line through the points -->
                                 <span v-if="groups.length > 1" aria-hidden="true"

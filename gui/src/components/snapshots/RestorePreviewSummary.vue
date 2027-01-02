@@ -91,7 +91,7 @@ const more = computed(() => previewFiles(props.preview, filter.value) - listed.v
             <div class="flex flex-col gap-2">
                 <div class="flex flex-wrap gap-1.5" role="group" :aria-label="t('restoreSheet.preview.filterLabel')">
                     <button v-for="a in RESTORE_ACTIONS.filter((x) => previewFiles(preview, x) > 0)" :key="a" type="button"
-                        class="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:ring-ring/50 focus-visible:ring-[3px] outline-none hover:bg-accent aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-foreground text-muted-foreground"
+                        class="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:ring-ring focus-visible:ring-[3px] outline-none hover:bg-accent aria-pressed:border-primary aria-pressed:bg-primary/10 aria-pressed:text-foreground text-muted-foreground"
                         :aria-pressed="filter === a" @click="filter = a">
                         <span :class="['size-2 rounded-full', SOLID[a]]" aria-hidden="true" />
                         {{ t(`restoreSheet.preview.actions.${a}`) }}

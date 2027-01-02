@@ -68,7 +68,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                 :class="error ? 'border-destructive/50' : 'border-primary/50'">
                 <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                     :class="error ? 'bg-destructive/10' : 'bg-primary/10'">
-                    <p v-if="error" class="flex items-center gap-2 text-sm font-medium text-destructive">
+                    <p v-if="error" class="flex items-center gap-2 text-sm font-medium text-status-failing">
                         <AlertCircle class="size-4 shrink-0" />
                         {{ error }}
                     </p>

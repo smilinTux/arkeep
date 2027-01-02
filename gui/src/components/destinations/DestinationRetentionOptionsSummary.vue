@@ -82,7 +82,7 @@ async function triggerPrune() {
             <span class="text-xs text-muted-foreground">{{ t('retentionOptions.lastPrune') }}</span>
             <template v-if="destination.last_prune_status">
                 <Badge :variant="destination.last_prune_status === 'succeeded' ? 'outline' : 'destructive'"
-                    :class="destination.last_prune_status === 'succeeded' ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400' : ''">
+                    :class="destination.last_prune_status === 'succeeded' ? 'border-status-healthy/30 text-status-healthy' : ''">
                     {{ statusLabel(destination.last_prune_status) }}
                 </Badge>
                 <span class="text-muted-foreground">{{ formatDate(destination.last_prune_at) }}</span>

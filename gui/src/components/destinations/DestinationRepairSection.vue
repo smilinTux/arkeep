@@ -347,7 +347,7 @@ function selectAction(value: unknown) {
                     {{ info?.previewFirst ? t('repair.runPreview') : t('repair.run') }}
                 </Button>
                 <Button v-if="info?.previewFirst" size="sm" data-testid="repair-apply"
-                    :class="needsName ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : ''"
+                    :variant="needsName ? 'destructive' : 'default'"
                     :disabled="!!blocked || submitting || !previewed" @click="openConfirm()">
                     <Wrench class="w-4 h-4 mr-1.5" />
                     {{ t('repair.applyEllipsis') }}
@@ -397,7 +397,7 @@ function selectAction(value: unknown) {
             <AlertDialogFooter>
                 <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
                 <Button data-testid="repair-confirm"
-                    :class="needsName ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : ''"
+                    :variant="needsName ? 'destructive' : 'default'"
                     :disabled="submitting" @click="confirmApply()">
                     {{ t('repair.apply') }}
                 </Button>

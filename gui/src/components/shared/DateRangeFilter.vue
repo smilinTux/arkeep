@@ -114,7 +114,7 @@ function weekKey(week: DateValue[]): string {
                 <div class="flex flex-col gap-3 sm:flex-row">
                     <div class="grid grid-cols-2 gap-1 sm:flex sm:w-32 sm:flex-col" role="group" :aria-label="t('dateRange.presets')">
                         <button v-for="p in DAY_RANGE_PRESETS" :key="p.key" type="button" :data-testid="`date-preset-${p.key}`"
-                            class="rounded-md px-2.5 py-1.5 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                            class="rounded-md px-2.5 py-1.5 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring"
                             @click="pickPreset(p.days)">
                             {{ t(`dateRange.${p.key}`) }}
                         </button>

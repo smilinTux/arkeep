@@ -34,7 +34,7 @@ const bodyId = computed(() => `${props.id}-body`)
 
 <template>
     <section :id="props.id" data-form-section tabindex="-1" :aria-labelledby="`${props.id}-title`"
-        :class="cn('flex scroll-mt-3 flex-col rounded-xl border bg-card text-card-foreground shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        :class="cn('flex scroll-mt-3 flex-col rounded-xl border bg-card text-card-foreground shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring',
             props.invalid && 'border-destructive/50')">
         <component :is="props.collapsible ? 'button' : 'header'"
             :type="props.collapsible ? 'button' : undefined"
@@ -42,7 +42,7 @@ const bodyId = computed(() => `${props.id}-body`)
             :aria-controls="props.collapsible ? bodyId : undefined"
             :class="cn('flex w-full items-start gap-3 p-4 text-left sm:p-5',
                 expanded && 'pb-0 sm:pb-0',
-                props.collapsible && 'rounded-xl outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50')"
+                props.collapsible && 'rounded-xl outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring')"
             @click="props.collapsible && (open = !open)">
             <span v-if="props.icon" aria-hidden="true"
                 :class="cn('flex size-8 shrink-0 items-center justify-center rounded-lg',

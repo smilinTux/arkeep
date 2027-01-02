@@ -365,13 +365,13 @@ async function exportKit() {
             </dl>
             <p v-if="status.failing && status.last_error" class="text-xs text-destructive">{{ status.last_error }}</p>
             <p v-if="status.enabled && status.agent_problem" class="text-xs text-destructive">{{ status.agent_problem }}</p>
-            <p v-if="runMessage" class="text-xs text-emerald-600 dark:text-emerald-400">{{ runMessage }}</p>
+            <p v-if="runMessage" class="text-xs text-status-healthy">{{ runMessage }}</p>
             <p v-if="runError" class="text-xs text-destructive">{{ runError }}</p>
         </div>
 
         <!-- ── Settings ───────────────────────────────────────────────── -->
         <form novalidate class="flex flex-col gap-4" @submit="submit">
-            <Alert v-if="success" class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+            <Alert v-if="success" variant="success">
                 <AlertDescription>{{ t('settingsServerBackup.saved') }}</AlertDescription>
             </Alert>
 
@@ -439,7 +439,7 @@ async function exportKit() {
             <template v-if="status.archive_keys > 0">
                 <code class="break-all text-xs" data-testid="archive-public-key">{{ status.archive_public_key }}</code>
                 <p class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.count', { count: status.archive_keys }, status.archive_keys) }}</p>
-                <p v-if="status.archive_keys >= status.max_archive_keys" class="text-xs text-amber-600 dark:text-amber-400" data-testid="key-cap">
+                <p v-if="status.archive_keys >= status.max_archive_keys" class="text-xs text-status-warning" data-testid="key-cap">
                     {{ t('settingsServerBackup.archiveKey.atCap', { max: status.max_archive_keys }) }}
                 </p>
                 <ul v-if="(status.keys?.length ?? 0) > 1" class="flex flex-col gap-1" data-testid="archive-keys">
@@ -459,9 +459,9 @@ async function exportKit() {
                 <p v-if="(status.keys?.length ?? 0) > 1" class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.retireHelp') }}</p>
             </template>
             <p v-else class="text-xs text-muted-foreground">{{ t('settingsServerBackup.archiveKey.none') }}</p>
-            <p v-if="rotateMessage" class="text-xs text-emerald-600 dark:text-emerald-400">{{ rotateMessage }}</p>
+            <p v-if="rotateMessage" class="text-xs text-status-healthy">{{ rotateMessage }}</p>
             <p v-if="rotateError" class="text-xs text-destructive">{{ rotateError }}</p>
-            <p v-if="retireMessage" class="text-xs text-emerald-600 dark:text-emerald-400">{{ retireMessage }}</p>
+            <p v-if="retireMessage" class="text-xs text-status-healthy">{{ retireMessage }}</p>
             <p v-if="retireError" class="text-xs text-destructive" data-testid="retire-error">{{ retireError }}</p>
             <div v-if="retireNeedsForce && lastRetired">
                 <Button variant="outline" size="sm" data-testid="retire-force" @click="retireKey(lastRetired, true)">
@@ -479,7 +479,7 @@ async function exportKit() {
                 <p class="mt-1 text-sm text-muted-foreground">{{ t('settingsServerBackup.kit.description') }}</p>
             </div>
 
-            <p v-if="kit && !kit.generated" class="text-sm text-amber-600 dark:text-amber-400" data-testid="kit-never">
+            <p v-if="kit && !kit.generated" class="text-sm text-status-warning" data-testid="kit-never">
                 {{ t('settingsServerBackup.kit.never') }}
             </p>
             <p v-else-if="kit" class="text-sm" data-testid="kit-generated">
@@ -492,7 +492,7 @@ async function exportKit() {
                 <AlertDescription>{{ t('settingsServerBackup.kit.stale') }}</AlertDescription>
             </Alert>
 
-            <Alert v-if="kitDownloaded" class="border-emerald-500/30 bg-emerald-500/5 text-emerald-600 dark:text-emerald-400">
+            <Alert v-if="kitDownloaded" variant="success">
                 <AlertDescription>{{ t('settingsServerBackup.kit.downloaded', { name: kitDownloaded }) }}</AlertDescription>
             </Alert>
 
