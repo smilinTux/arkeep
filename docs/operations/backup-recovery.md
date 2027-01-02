@@ -770,6 +770,8 @@ therefore not enough. Either:
 A database of the fork releases before sk/release-7 numbered both in one
 line, up to 61. The first start of a newer server moves it to the two tables
 in one transaction (61 becomes upstream 54 and fork 6); those older releases
-cannot open it afterwards, so go back to them with option 1 only.
+cannot open it afterwards, so go back to them with option 1 only. The same holds for going back from
+sk/release-9 or newer to sk/release-7 or sk/release-8: those had the rolling
+check in the fork's migrations, newer ones have it in upstream's.
 
 Take a fresh backup before either, so the rollback itself can be undone.

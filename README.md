@@ -1,8 +1,8 @@
 # skbackup
 
 **One place to see, run and restore the backups of every machine you own.** skbackup is the SKWorld build of [Arkeep](https://github.com/arkeep-io/arkeep): a central server and a small agent per machine, on top of plain [restic](https://restic.net/) and [rclone](https://rclone.org/).
-**Maturity tier:** T0, classical cryptography ([inventory](docs/crypto-architecture.md)) · **Version phase:** Active · **Current branch:** `sk/release-8` · **Base:** Arkeep v0.14.1
-**Status:** in daily use on our own machines since December 2026 (our server runs `sk/release-7`; `sk/release-8` goes live after the full live test).
+**Maturity tier:** T0, classical cryptography ([inventory](docs/crypto-architecture.md)) · **Version phase:** Active · **Current branch:** `sk/release-9` · **Base:** Arkeep v0.14.1 plus upstream's `develop`
+**Status:** in daily use on our own machines since December 2026 (our server runs `sk/release-7`; `sk/release-9` goes live after the full live test).
 
 ![Dashboard: fleet health, what needs attention, and the backup calendar](docs/skbackup/images/dashboard-light.png)
 
@@ -17,6 +17,7 @@
 | Did something encrypt or empty my files? | [Unusual backup alarm](docs/skbackup/features.md#3-unusual-backups): retention stops until you have looked |
 | Can a hacked machine delete its backups? | [Separate keys](docs/skbackup/features.md#4-keys-that-cannot-delete) and a [destination test](docs/skbackup/features.md#5-test-a-destination) that shows what a key can do |
 | How do I get a file back? | [Browse, compare versions, restore](docs/skbackup/features.md#6-find-and-restore) with a preview first |
+| Can I really restore it? | [Automatic restore tests](docs/skbackup/features.md#restore-tests) on a schedule |
 | What if the backup server itself is gone? | [Self-backup and recovery kit](docs/skbackup/features.md#8-the-server-itself): opens every repository without Arkeep |
 | Can my AI agent run it? | [Yes](docs/ai-agents.md): `/llms.txt`, an OpenAPI document and tokens that read, operate or write |
 
@@ -27,7 +28,7 @@ Your repositories stay normal restic repositories. Stop using skbackup tomorrow 
 One server and one agent, on a Linux machine with Docker:
 
 ```bash
-git clone -b sk/release-8 https://github.com/smilinTux/arkeep.git && cd arkeep
+git clone -b sk/release-9 https://github.com/smilinTux/arkeep.git && cd arkeep
 scripts/build-skbackup-images.sh .          # images skbackup:<commit>-server and -agent
 ```
 
@@ -37,7 +38,7 @@ Then follow [docs/skbackup/setup.md](docs/skbackup/setup.md): server, first agen
 
 - **Encryption:** restic encrypts on the machine being backed up, so storage providers only hold ciphertext. The server holds the repository passwords, encrypted with its master key. Whoever has the server and that key can read the backups.
 - **Not post-quantum.** Agent connections use classical TLS (ECDSA P-256 certificates). See the [inventory](docs/crypto-architecture.md).
-- **Restore tests:** we restore and compare by hand and by script today. Automatic restore tests are being built with upstream ([#503](https://github.com/arkeep-io/arkeep/issues/503)) and are not in this branch yet.
+- **Restore tests:** a policy can restore a random sample on a schedule and check it ([how](docs/skbackup/features.md#restore-tests)). New policies do it weekly, older ones when you turn it on. It tests a sample, not the whole backup. Built with upstream ([#503](https://github.com/arkeep-io/arkeep/issues/503)), and new here: not live on our own server yet.
 - **Tested how:** unit and race tests in each Go module, GUI tests, and a 223-check run against a live server with real agents before a release goes live ([SOP, section 4](SOP.md#4-test)).
 
 ## Docs

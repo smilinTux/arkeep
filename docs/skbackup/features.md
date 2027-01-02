@@ -1,8 +1,8 @@
 # What you get, in pictures
 
-`Applies to:` `sk/release-8` · Every picture comes from a demo with invented machines and random files.
+`Applies to:` `sk/release-9` · Every picture comes from a demo with invented machines and random files.
 
-Contents: [1. The dashboard](#1-the-dashboard) · [2. Alerts](#2-alerts-for-what-did-not-happen) · [3. Unusual backups](#3-unusual-backups) · [4. Keys](#4-keys-that-cannot-delete) · [5. Test a destination](#5-test-a-destination) · [6. Find and restore](#6-find-and-restore) · [7. Every day](#7-every-day) · [8. The server itself](#8-the-server-itself) · [9. AI agents](#9-ai-agents-and-scripts) · [10. On a phone](#10-on-a-phone)
+Contents: [1. The dashboard](#1-the-dashboard) · [2. Alerts](#2-alerts-for-what-did-not-happen) · [3. Unusual backups](#3-unusual-backups) · [4. Keys](#4-keys-that-cannot-delete) · [5. Test a destination](#5-test-a-destination) · [6. Find and restore](#6-find-and-restore) · [Restore tests](#restore-tests) · [7. Every day](#7-every-day) · [8. The server itself](#8-the-server-itself) · [9. AI agents](#9-ai-agents-and-scripts) · [10. On a phone](#10-on-a-phone)
 
 ## 1. The dashboard
 
@@ -71,6 +71,18 @@ What changed between two snapshots:
 The restore wizard shows what it would do before it does it, and can check the files after writing:
 
 ![Restore wizard, review step](images/restore.png)
+
+### Restore tests
+
+A backup is only good if it can be restored. So a policy tests that by itself. The agent takes the newest snapshot on each destination, picks files at random up to a size you set (1 GiB at first), restores them to a temporary folder and deletes that again.
+
+- **Restore** checks that every chosen file arrives with the right size. **Restore and verify** also reads the files back and compares their content.
+- A new policy tests once a week. A policy that existed before the upgrade stays **off** until you turn it on.
+- It never writes into your own folders, and it skips the test when the disk has too little room.
+- It tests a sample, not the whole backup. The page says how much that was, and what did not fit the limit.
+- You get an alert when a test fails or could not test everything. The policy page and the dashboard also say when no test has passed for too long.
+
+The result is on the policy, on the job page and on the dashboard. Needs an agent of `sk/release-9` or newer. The reasons behind it: [ADR 0033](../adr/0033-test-restores-on-a-schedule-with-a-capped-random-sample.md).
 
 ## 7. Every day
 

@@ -1,6 +1,6 @@
 # Setting it up
 
-`Status:` based on our own running setup, with example names · `Applies to:` `sk/release-8`
+`Status:` based on our own running setup, with example names · `Applies to:` `sk/release-9`
 
 The steps and files we use, plus what we recommend to add. [What we run ourselves](#what-we-run-ourselves) says which is which. For every option, see [arkeep.io/docs](https://arkeep.io/docs/).
 

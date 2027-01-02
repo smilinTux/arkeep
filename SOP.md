@@ -2,7 +2,7 @@
 
 skbackup is the SKWorld build of Arkeep: a Go server with a Vue GUI, and a Go agent per machine that runs restic and rclone. People use it in the browser, programs over the REST API.
 
-`Status:` Active · `Version:` 0.14.1+sk&lt;commit&gt; · `Maturity-tier:` T0 · `Canonical-home:` branch `sk/release-8` of [smilinTux/arkeep](https://github.com/smilinTux/arkeep) · `Standard:` [SK_REPO_DOC_STANDARD](https://github.com/smilinTux/sk-standards/blob/main/standards/SK_REPO_DOC_STANDARD.md)
+`Status:` Active · `Version:` 0.14.1+sk&lt;commit&gt; · `Maturity-tier:` T0 · `Canonical-home:` branch `sk/release-9` of [smilinTux/arkeep](https://github.com/smilinTux/arkeep) · `Standard:` [SK_REPO_DOC_STANDARD](https://github.com/smilinTux/sk-standards/blob/main/standards/SK_REPO_DOC_STANDARD.md)
 
 ## 1. Overview
 
@@ -82,7 +82,7 @@ The script refuses uncommitted changes, stamps the version `<upstream>+sk<commit
 
 ## 5. Release / Deploy
 
-A release branch `sk/release-N` is the newest upstream release plus our features.
+A release branch `sk/release-N` is the newest upstream release, or a later state of its `develop`, plus our features.
 
 **Deploy** ([setup](docs/skbackup/setup.md#1-the-server)):
 
@@ -94,7 +94,7 @@ A release branch `sk/release-N` is the newest upstream release plus our features
    docker cp <server>:/tmp/pre.db ./arkeep-before-upgrade.db
    ```
 3. Update the server image. Wait for `GET /health/ready` to answer 200.
-4. Update the agents. An agent refuses a server older than itself, so never the other way around.
+4. Update the agents. An agent refuses a server older than itself, so never the other way around. Agents from before `sk/release-9` keep working, without restore tests.
 5. Run the live check.
 
 **Roll back:** stop the server, put the saved database back, delete `arkeep.db-wal` and `arkeep.db-shm` next to it, start the old image. An old version cannot open a database that a newer one has upgraded, so the image alone is not enough.

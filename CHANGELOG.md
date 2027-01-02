@@ -11,6 +11,23 @@ Work that upstream has merged is listed in [docs/skbackup/upstream.md](docs/skba
 - `deploy/skbackup/`: Swarm stack, settings example, read-only agent unit, `sqlite-stream`.
 - `scripts/build-skbackup-images.sh` and a docs gate in CI.
 
+## [0.14.1+develop.0e55f7fb] - 2027-01-01 (`sk/release-9`)
+
+Based on Arkeep v0.14.1 plus upstream's `develop` up to `0e55f7fb`. Not live on our own server yet.
+
+### Added
+- Automatic restore tests. On a schedule, the agent restores a random sample of a policy's newest snapshots to a temporary folder, reads it back and deletes it. The result is on the dashboard, the policy and the job page, and a failed or incomplete test sends an alert. New policies start with a weekly test, existing ones stay off.
+- The AI agent documents describe every field of the routes they cover. A test compares them with the code.
+
+### Changed
+- Upstream's reviewed versions replace ours: rolling check, delete guard, snapshot sources, status colours, provider presets, date and size formats, AI agent guide. The coverage of a rolling check starts over when the repository is replaced.
+- Our own numbers in the agent protocol now start at 100, and our decision records at 0100, so that upstream's next ones never collide with ours. The server still understands agents of `sk/release` to `sk/release-8`. It offers them no restore tests until they are updated.
+- **Update the server first, then the agents.** Copy the database before: older versions cannot open it afterwards.
+
+### Fixed
+- "60m ago" and "24h ago" are now "1h ago" and "1d ago".
+- Colours, borders and focus rings meet WCAG AA contrast on our own pages too.
+
 ## [0.14.1+sk9333258] - 2026-12-29 (`sk/release-8`)
 
 Based on Arkeep v0.14.1. Not live on our own server yet.
@@ -86,7 +103,8 @@ Based on Arkeep v0.14.0, which contains the first seven features we sent upstrea
 - Overdue alerts, separate maintenance keys, upload limits, scoped API tokens, retention for imported snapshots, metrics per policy.
 - Destination test, S3 provider presets, rolling integrity check, alert for vanished snapshots, keep-within and keep-tag rules, separate prune schedule.
 
-[Unreleased]: https://github.com/smilinTux/arkeep/tree/sk/release-8
+[Unreleased]: https://github.com/smilinTux/arkeep/tree/sk/release-9
+[0.14.1+develop.0e55f7fb]: https://github.com/smilinTux/arkeep/tree/sk/release-9
 [0.14.1+sk9333258]: https://github.com/smilinTux/arkeep/commit/93332586
 [0.14.0+sk5ec1e7a]: https://github.com/smilinTux/arkeep/tree/sk/release-7
 [0.13.2+skddd7265]: https://github.com/smilinTux/arkeep/tree/sk/release-6

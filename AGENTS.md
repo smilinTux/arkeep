@@ -59,7 +59,7 @@ Never put these in code, docs, tests, screenshots or commits: host names, IP add
 
 - **Losing the database copy before an upgrade:** an older version cannot open an upgraded database. Copy first.
 - **A new upstream migration rebuilds a table** and drops our columns. `forkColumns` in `server/internal/db/fork_migrations.go` catches it at start. Never add a column newer than fork migration 6 to that list.
-- **Numbers taken twice:** upstream may use a job type, capability or ADR number that we also use. Check `agent.proto` and `docs/adr/` at every merge, and renumber ours.
+- **Numbers taken twice:** our capabilities and job types in `agent.proto` start at 100, our ADRs at 0100. Never take upstream's next free number. Older agents of this fork did: `server/internal/grpc/fork_agents.go` translates for them, keep it until none is left.
 - **An agent in a container** sees the container's disk, not the host's. It refuses a local repository there on purpose.
 - **Migration tests need minutes under `-race`.** Keep the 40 minute limit.
 
