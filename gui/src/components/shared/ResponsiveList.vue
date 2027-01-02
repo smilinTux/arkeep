@@ -319,7 +319,8 @@ const sortValue = computed({
                                 </TableCell>
                             </TableRow>
                             <TableRow v-if="expanded?.(item) && $slots.detail" class="hover:bg-transparent">
-                                <TableCell :colspan="tableColumnCount" class="bg-muted/30 p-0">
+                                <!-- Cells do not wrap by default: a long detail would push the other columns out of view -->
+                                <TableCell :colspan="tableColumnCount" class="bg-muted/30 p-0 whitespace-normal">
                                     <slot name="detail" :item="item" />
                                 </TableCell>
                             </TableRow>

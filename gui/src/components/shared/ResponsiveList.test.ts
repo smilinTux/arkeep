@@ -114,6 +114,8 @@ describe('ResponsiveList', () => {
       await row.trigger('click')
       await settle()
       expect(wrapper.get('pre').text()).toBe('details of Web server files')
+      // Cells do not wrap by default: a long error here would push the other columns out of view.
+      expect(wrapper.get('td:has(pre)').classes()).toContain('whitespace-normal')
     })
   })
 
