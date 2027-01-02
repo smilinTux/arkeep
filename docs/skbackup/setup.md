@@ -143,9 +143,11 @@ Files that changed since the backup show up as different. That is fine, as long 
 
 **Nothing is sent until you add a channel.** Until then failures show only in the bell and on the dashboard.
 
-1. Settings, Notifications: add mail, a webhook or a chat service, and send a test.
-2. Put a [Healthchecks](https://healthchecks.io) address on each important policy. Healthchecks also notices when the whole server is down, which the server cannot report itself.
-3. Set the overdue limit per policy when the automatic one does not fit, for example 72 hours for a laptop.
+1. Settings, Notifications: turn "job succeeded" messages off first. A backup every 15 minutes is otherwise 96 messages a day.
+2. On the same page, add mail, a webhook or a chat service, and send a test.
+3. Put a [Healthchecks](https://healthchecks.io) address on each important policy. Healthchecks also notices when the whole server is down, which the server cannot report itself.
+4. For a policy that runs every few minutes, set its failure messages to Never and give it an overdue limit. You get one message when it stays broken, not one per run.
+5. Set the overdue limit per policy when the automatic one does not fit, for example 72 hours for a laptop.
 
 Prometheus can read `/metrics` with the token from `server.env`.
 
@@ -172,8 +174,9 @@ With the kit you can open every repository with plain restic, even if the server
 | Integrity | Rolling check: everything read in 7 runs near, in 30 runs far |
 | Databases | `sqlite-stream` as a command source |
 | Overdue limits | 1 hour for the quarter-hourly jobs, 36 hours for a server, 72 hours for a laptop |
+| Alerts | Telegram, for failures and overdue backups only |
 | Proof | Each machine: files restored and compared, databases opened and checked |
-| Still to do | Separate maintenance keys, alert channels, self-backup with recovery kit |
+| Still to do | Separate maintenance keys, self-backup with recovery kit |
 
 ## What we learned
 
