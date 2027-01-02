@@ -365,6 +365,16 @@ type policyHealthResponse struct {
 	// Unusual is its newest unusual backup no admin has reviewed yet; null
 	// when there is none.
 	Unusual *unusualHealthResponse `json:"unusual"`
+	// FailedRestoreTest is the destination whose last restore test failed, the
+	// oldest first; null when there is none.
+	FailedRestoreTest *failedRestoreTestResponse `json:"failed_restore_test"`
+}
+
+type failedRestoreTestResponse struct {
+	DestinationID string  `json:"destination_id"`
+	Name          string  `json:"name"`
+	JobID         *string `json:"job_id"`
+	At            *string `json:"at"`
 }
 
 type unusualHealthResponse struct {
@@ -464,6 +474,15 @@ func (h *DashboardHandler) Health(w http.ResponseWriter, r *http.Request) {
 					SnapshotID: p.Unusual.ID.String(),
 					CreatedAt:  p.Unusual.SnapshotAt.UTC().Format(time.RFC3339),
 					Finding:    unusual.Parse(p.Unusual.Finding),
+				}
+			}
+			if f := p.FailedRestoreTest; f != nil {
+				pr.FailedRestoreTest = &failedRestoreTestResponse{
+					DestinationID: f.DestinationID.String(), Name: f.Name, At: rfc3339(f.At),
+				}
+				if f.JobID != nil {
+					id := f.JobID.String()
+					pr.FailedRestoreTest.JobID = &id
 				}
 			}
 			if p.LastJob != nil {

@@ -998,6 +998,7 @@ const zhCN: MessageSchema = {
         retrying: '正在备份。{reason}',
         retryingPercent: '正在备份，{percent}%。{reason}',
         unusual: '不寻常的备份：{what}',
+        restoreTestFailed: '{name} 上的最近一次恢复测试失败',
         notRunYet: '首次备份尚未到期',
         disabled: '备份已关闭',
         noPolicies: '没有备份策略',

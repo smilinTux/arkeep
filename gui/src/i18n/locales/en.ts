@@ -1021,6 +1021,7 @@ const en = {
         retrying: 'Backing up now. {reason}',
         retryingPercent: 'Backing up now, {percent}%. {reason}',
         unusual: 'Unusual backup. {what}',
+        restoreTestFailed: 'Last restore test on {name} failed',
         notRunYet: 'First backup not due yet',
         disabled: 'Backups turned off',
         noPolicies: 'No backup policy',

@@ -11,6 +11,7 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 )
 
 // Fleet health: for every machine, whether its backups are in good shape,
@@ -205,6 +206,19 @@ type PolicyHealth struct {
 	// Unusual is its newest unusual snapshot no admin has reviewed yet, nil
 	// when there is none (see internal/unusual).
 	Unusual *UnusualSnapshot
+	// FailedRestoreTest is the destination whose last restore test failed, the
+	// oldest one when there are several, nil when there is none or the
+	// policy's restore tests are off.
+	FailedRestoreTest *FailedRestoreTest
+}
+
+// FailedRestoreTest is a destination a policy's backups could not be restored
+// from at its last restore test. Only a later test clears it, not a backup.
+type FailedRestoreTest struct {
+	DestinationID uuid.UUID
+	Name          string
+	JobID         *uuid.UUID
+	At            *time.Time
 }
 
 // UnusualSnapshot is a snapshot that looks very different from the usual ones
@@ -255,7 +269,7 @@ func judgePolicy(p *PolicyHealth, now time.Time) string {
 	if p.StaleSince != nil && (p.LastSuccessAt == nil || p.LastSuccessAt.Before(*p.StaleSince)) {
 		return HealthStale
 	}
-	if (p.LastJob != nil && p.LastJob.Partial) || p.Unusual != nil {
+	if (p.LastJob != nil && p.LastJob.Partial) || p.Unusual != nil || p.FailedRestoreTest != nil {
 		return HealthWarning
 	}
 	if p.Running {
@@ -448,6 +462,25 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 		return nil, fmt.Errorf("dashboard: health unusual: %w", err)
 	}
 
+	var failedTests []struct {
+		PolicyID      uuid.UUID
+		DestinationID uuid.UUID
+		Name          string
+		JobID         *uuid.UUID
+		At            *time.Time
+	}
+	if err := d.Raw(`
+		SELECT pd.policy_id, pd.destination_id, d.name,
+		       pd.last_restore_test_job_id AS job_id, pd.last_restore_test_at AS at
+		FROM policy_destinations pd
+		JOIN policies p ON p.id = pd.policy_id AND p.deleted_at IS NULL
+		JOIN destinations d ON d.id = pd.destination_id AND d.deleted_at IS NULL AND d.enabled = ?
+		WHERE p.restore_test_mode <> ? AND pd.last_restore_test_status = ?
+		ORDER BY pd.last_restore_test_at, d.name`, true, restoretest.ModeOff, restoretest.StatusFailed).
+		Scan(&failedTests).Error; err != nil {
+		return nil, fmt.Errorf("dashboard: health restore tests: %w", err)
+	}
+
 	days, err := r.backupDaysByAgent(ctx, now)
 	if err != nil {
 		return nil, err
@@ -499,6 +532,11 @@ func (r *gormDashboardRepository) GetHealth(ctx context.Context, now time.Time, 
 	for _, u := range unusual {
 		if ph := byPolicy[u.PolicyID]; ph != nil {
 			ph.Unusual = &UnusualSnapshot{ID: u.ID, SnapshotAt: u.SnapshotAt, Finding: u.Unusual}
+		}
+	}
+	for _, f := range failedTests {
+		if ph := byPolicy[f.PolicyID]; ph != nil && ph.FailedRestoreTest == nil {
+			ph.FailedRestoreTest = &FailedRestoreTest{DestinationID: f.DestinationID, Name: f.Name, JobID: f.JobID, At: f.At}
 		}
 	}
 

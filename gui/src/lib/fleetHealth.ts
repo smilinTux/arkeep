@@ -38,6 +38,14 @@ export interface HealthJob {
     ended_at: string | null
 }
 
+/** Mirrors failedRestoreTestResponse. */
+export interface FailedRestoreTest {
+    destination_id: string
+    name: string
+    job_id: string | null
+    at: string | null
+}
+
 /** Mirrors policyHealthResponse. */
 export interface PolicyHealth {
     policy_id: string
@@ -54,6 +62,8 @@ export interface PolicyHealth {
     failing_destinations: FailingDestination[]
     /** Its newest unusual backup nobody has reviewed yet; null when none. */
     unusual?: (UnusualFinding & { snapshot_id: string; created_at: string }) | null
+    /** The destination whose last restore test failed, oldest first; null when none. */
+    failed_restore_test?: FailedRestoreTest | null
 }
 
 export type MaintenanceKind = 'retention' | 'check'
@@ -204,10 +214,11 @@ export function policyReason(p: PolicyHealth, now: number = Date.now(), percent:
 
 /**
  * True when a policy needs attention and one of its backups runs or waits. An
- * unusual backup is not mended by the next one: somebody has to look at it.
+ * unusual backup or a failed restore test is not mended by the next one:
+ * somebody has to look at it.
  */
 export function isRetrying(p: PolicyHealth): boolean {
-    return p.running && needsAttention(p.health) && !toReview(p)
+    return p.running && needsAttention(p.health) && !toReview(p) && !failedRestoreTest(p)
 }
 
 /** The unusual backup a policy waits for a review of, unless something worse is wrong. */
@@ -215,11 +226,18 @@ export function toReview(p: PolicyHealth): PolicyHealth['unusual'] {
     return p.health === 'warning' ? p.unusual ?? null : null
 }
 
+/** The failed restore test a policy warns about, unless something else comes first. */
+export function failedRestoreTest(p: PolicyHealth): FailedRestoreTest | null {
+    return p.health === 'warning' && !toReview(p) ? p.failed_restore_test ?? null : null
+}
+
 function troubleReason(p: PolicyHealth, now: number): string | null {
     const { t } = i18n.global
     const failing = p.failing_destinations
     const unusual = toReview(p)
     if (unusual) return t('dashboard.fleet.reason.unusual', { what: unusualReasons(unusual).join('; ') })
+    const restoreTest = failedRestoreTest(p)
+    if (restoreTest) return t('dashboard.fleet.reason.restoreTestFailed', { name: restoreTest.name })
     switch (p.health) {
         case 'failing':
         case 'warning':
@@ -318,9 +336,9 @@ export interface AttentionItem {
     reason: string
     /** When the trouble began, for a tooltip; null when unknown. */
     since: string | null
-    /** The latest finished backup, to open; null when none finished. */
+    /** The latest finished backup, or the failed restore test, to open; null when none. */
     jobId: string | null
-    /** The one failing destination of a partial success, to open. */
+    /** The one failing destination of a partial success or restore test, to open. */
     destinationId: string | null
 }
 
@@ -373,9 +391,10 @@ export function attentionItems(
         for (const policy of machine.policies) {
             if (!policy.enabled || !needsAttention(policy.health)) continue
             const failing = policy.failing_destinations
+            const restoreTest = failedRestoreTest(policy)
             const since = policy.health === 'stale'
                 ? policy.last_success_at ?? policy.created_at
-                : toReview(policy)?.created_at ?? failing[0]?.since ?? policy.last_job?.ended_at ?? null
+                : toReview(policy)?.created_at ?? restoreTest?.at ?? failing[0]?.since ?? policy.last_job?.ended_at ?? null
             items.push({
                 key: `${machine.agent_id}:${policy.policy_id}`,
                 machine,
@@ -385,8 +404,9 @@ export function attentionItems(
                 status: policy.health,
                 reason: policyReason(policy, now) ?? '',
                 since,
-                jobId: policy.health === 'stale' ? null : policy.last_job?.id ?? null,
-                destinationId: policy.health === 'warning' && failing.length === 1 ? failing[0]!.destination_id : null,
+                jobId: policy.health === 'stale' ? null : restoreTest ? restoreTest.job_id : policy.last_job?.id ?? null,
+                destinationId: restoreTest?.destination_id
+                    ?? (policy.health === 'warning' && failing.length === 1 ? failing[0]!.destination_id : null),
             })
         }
     }

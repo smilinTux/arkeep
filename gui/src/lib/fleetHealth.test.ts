@@ -108,6 +108,19 @@ describe('reasons', () => {
     expect(policyReason({ ...p, health: 'failing', running: false }, NOW)).toBe('Last backup failed')
   })
 
+  it('says which restore test failed, which a new backup does not mend', () => {
+    const p = policy({
+      health: 'warning', running: true,
+      failed_restore_test: { destination_id: 'd1', name: 'Offsite S3', job_id: 'rt', at: hoursAgo(30) },
+    })
+    expect(policyReason(p, NOW)).toBe('Last restore test on Offsite S3 failed')
+    expect(policyReason({ ...p, health: 'failing', running: false }, NOW)).toBe('Last backup failed')
+    // The test is the job to open, not the good backup after it.
+    expect(attentionItems([machine('a', 'warning', [p])], NOW)).toMatchObject([
+      { status: 'warning', jobId: 'rt', destinationId: 'd1', since: hoursAgo(30) },
+    ])
+  })
+
   it('says how long a stale policy has gone without a good backup', () => {
     expect(policyReason(policy({ health: 'stale', last_success_at: hoursAgo(5 * 24) }), NOW)).toBe('No good backup for 5 days')
     expect(policyReason(policy({ health: 'stale', last_success_at: null }), NOW)).toBe('No good backup yet')

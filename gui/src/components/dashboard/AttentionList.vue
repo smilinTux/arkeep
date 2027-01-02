@@ -9,7 +9,7 @@
  * settings, its failed job, and can run now. A policy that is being backed
  * up again right now says so, with its progress, and opens that job. An
  * unusual backup is compared with the one before, then marked as reviewed
- * (admins).
+ * (admins). A failed restore test opens that test and its destination.
  */
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'

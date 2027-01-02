@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 )
 
 func TestStaleLimit(t *testing.T) {
@@ -45,6 +46,7 @@ func TestJudgePolicy(t *testing.T) {
 		{"no copy within the limit", PolicyHealth{Enabled: true, LastSuccessAt: ago(49), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}}, HealthStale},
 		{"never backed up, created long ago", PolicyHealth{Enabled: true, ExpectedSince: now.Add(-72 * time.Hour), StaleLimit: 48 * time.Hour}, HealthStale},
 		{"partial success", PolicyHealth{Enabled: true, LastSuccessAt: ago(1), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "failed", Partial: true}}, HealthWarning},
+		{"last restore test failed", PolicyHealth{Enabled: true, Running: true, LastSuccessAt: ago(1), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}, FailedRestoreTest: &FailedRestoreTest{}}, HealthWarning},
 		{"running after a success", PolicyHealth{Enabled: true, Running: true, LastSuccessAt: ago(20), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}}, HealthRunning},
 		{"recent success", PolicyHealth{Enabled: true, LastSuccessAt: ago(20), StaleLimit: 48 * time.Hour, LastJob: &HealthJob{Status: "succeeded"}}, HealthHealthy},
 		{"new, nothing due yet", PolicyHealth{Enabled: true, ExpectedSince: now.Add(-time.Hour), StaleLimit: 48 * time.Hour}, HealthIdle},
@@ -143,6 +145,88 @@ func TestGetHealthHonoursThePolicyOverdueLimit(t *testing.T) {
 	}
 	if p := got[reported.ID]; p.Health != HealthStale || p.StaleSince == nil {
 		t.Errorf("reported = %q, stale since %v; want stale", p.Health, p.StaleSince)
+	}
+}
+
+// TestGetHealthReportsFailedRestoreTests: a policy whose last restore test
+// failed on a destination needs attention until a test passes there, unless
+// its restore tests are turned off.
+func TestGetHealthReportsFailedRestoreTests(t *testing.T) {
+	gdb := newTestDB(t)
+	repo := NewDashboardRepository(gdb)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	hourAgo, dayAgo := now.Add(-time.Hour), now.Add(-24*time.Hour)
+
+	a := &db.Agent{Name: "host", Status: "online"}
+	if err := gdb.Create(a).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	var dests []*db.Destination
+	for _, name := range []string{"nas", "offsite", "usb"} {
+		d := &db.Destination{Name: name, Type: "local", Config: "{}", Enabled: true}
+		if err := gdb.Create(d).Error; err != nil {
+			t.Fatalf("create destination: %v", err)
+		}
+		dests = append(dests, d)
+	}
+	p := &db.Policy{Name: "web", AgentID: a.ID, Schedule: "0 2 * * *", Enabled: true, Sources: `["/data"]`, RestoreTestMode: restoretest.ModeRestore}
+	if err := gdb.Create(p).Error; err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+	j := &db.Job{PolicyID: &p.ID, AgentID: a.ID, Type: "backup", Status: "succeeded", StartedAt: &hourAgo, EndedAt: &hourAgo}
+	if err := gdb.Create(j).Error; err != nil {
+		t.Fatalf("create job: %v", err)
+	}
+	if err := gdb.Create(&db.JobDestination{JobID: j.ID, DestinationID: dests[0].ID, Status: "succeeded", EndedAt: &hourAgo}).Error; err != nil {
+		t.Fatalf("create job destination: %v", err)
+	}
+	test := uuid.New()
+	for i, pd := range []db.PolicyDestination{
+		{LastRestoreTestStatus: restoretest.StatusFailed, LastRestoreTestAt: &hourAgo},
+		{LastRestoreTestStatus: restoretest.StatusFailed, LastRestoreTestAt: &dayAgo, LastRestoreTestJobID: &test},
+		{LastRestoreTestStatus: restoretest.StatusPassed, LastRestoreTestAt: &dayAgo},
+	} {
+		pd.PolicyID, pd.DestinationID = p.ID, dests[i].ID
+		if err := gdb.Create(&pd).Error; err != nil {
+			t.Fatalf("create policy destination: %v", err)
+		}
+	}
+	judge := func() PolicyHealth {
+		t.Helper()
+		health, err := repo.GetHealth(ctx, now, time.UTC)
+		if err != nil {
+			t.Fatalf("GetHealth: %v", err)
+		}
+		if got := health.Machines[0]; got.Health != got.Policies[0].Health {
+			t.Errorf("machine = %q, its policy = %q", got.Health, got.Policies[0].Health)
+		}
+		return health.Machines[0].Policies[0]
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if err := gdb.Exec(sql, args...).Error; err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+
+	got := judge()
+	if f := got.FailedRestoreTest; got.Health != HealthWarning || f == nil || f.Name != "offsite" ||
+		f.JobID == nil || *f.JobID != test || f.At == nil || !f.At.Equal(dayAgo) {
+		t.Errorf("failed tests: health %q, %+v; want warning, the oldest failure (offsite)", got.Health, f)
+	}
+	exec(`UPDATE destinations SET enabled = ? WHERE name = ?`, false, "offsite")
+	if got := judge(); got.Health != HealthWarning || got.FailedRestoreTest == nil || got.FailedRestoreTest.Name != "nas" {
+		t.Errorf("offsite disabled: health %q, %+v; want warning, nas", got.Health, got.FailedRestoreTest)
+	}
+	exec(`UPDATE policies SET restore_test_mode = ?`, restoretest.ModeOff)
+	if got := judge(); got.Health != HealthHealthy || got.FailedRestoreTest != nil {
+		t.Errorf("tests off: health %q, %+v; want healthy, none", got.Health, got.FailedRestoreTest)
+	}
+	exec(`UPDATE policies SET restore_test_mode = ?`, restoretest.ModeRestore)
+	exec(`UPDATE policy_destinations SET last_restore_test_status = ?`, restoretest.StatusPassed)
+	if got := judge(); got.Health != HealthHealthy || got.FailedRestoreTest != nil {
+		t.Errorf("tests passed: health %q, %+v; want healthy, none", got.Health, got.FailedRestoreTest)
 	}
 }
 
