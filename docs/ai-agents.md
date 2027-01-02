@@ -37,24 +37,25 @@ An API token has one of three scopes (see
   dashboard and fleet health. This covers monitoring and reporting: "which
   backups failed this week", "when did this policy last succeed", "how much
   space does this destination use".
-- `operate` (admins only): also run a policy, a retention sweep or an
-  integrity check, sync a destination, cancel a job and preview a retention
-  scope. It changes no configuration.
+- `operate` (admins only): also run a policy or its restore tests, a
+  retention sweep or an integrity check, sync a destination, cancel a job and
+  preview a retention scope. It changes no configuration.
 - `write` (admins only): also create and change destinations and policies,
-  browse and restore snapshots. Setting a destination's credentials, and
-  everything about accounts and tokens, still needs a session.
+  restore and delete. Setting a destination's credentials, and everything
+  about accounts and tokens, still needs a session.
 
 Give an agent the smallest scope for the task at hand, with an expiry, and
 prefer reviewing its plan before it changes anything. Every change made with
-a token is in the audit log, with the token's name.
+a token is in the audit log with the token's name.
 
 ## Safety
 
 `/llms.txt` tells agents to:
 
-- use the smallest token scope, and ask before any change;
-- preview what a retention rule would remove before enabling, tightening or
-  widening it, since retention cannot be undone;
+- use the smallest token scope;
+- check which snapshots a retention rule would remove before enabling or
+  tightening it, and preview it before it covers a whole repository, since
+  retention cannot be undone;
 - never delete a destination that policies still use, and never delete
   snapshots, policies or destinations, or restore in place, unless asked;
 - never print credentials, repository passwords or tokens.
@@ -66,6 +67,8 @@ the agent does.
 
 ## Keeping the description accurate
 
-The files live in `server/internal/api/agentdocs/`. A test walks the server's
-routes and fails when either document names an endpoint that does not exist,
-so a change to the API that breaks the guide fails the build.
+The files live in `server/internal/api/agentdocs/`. The tests in
+`agentdocs_test.go` compare them with the code: every endpoint either document
+names must be a route, the fields in the OpenAPI document must be the ones the
+handlers read and write, and the operations it marks as open to an `operate`
+token must be the ones the server lets such a token make.

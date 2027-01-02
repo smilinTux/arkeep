@@ -3,7 +3,9 @@ package api
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"testing/fstest"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/arkeep-io/arkeep/server/internal/jobprogress"
 )
 
 // TestAgentDocsServedWithoutAuth checks that /llms.txt and the OpenAPI
@@ -181,35 +185,147 @@ func TestOpenAPISpecCoversLLMsTxt(t *testing.T) {
 }
 
 // TestOpenAPISpecOperateScopeMatchesTokens checks that the operations the
-// OpenAPI document says an operate token may call are exactly the routes
-// Authenticate lets an operate token through (apiTokenOperateRoutes, ADR
-// 0032), so the documented scopes cannot drift from the enforced ones.
+// OpenAPI document says an operate token may call are exactly
+// apiTokenOperateRoutes (ADR 0030).
 func TestOpenAPISpecOperateScopeMatchesTokens(t *testing.T) {
 	var spec struct {
-		Paths map[string]map[string]json.RawMessage `json:"paths"`
+		Paths map[string]map[string]struct {
+			Description string `json:"description"`
+		} `json:"paths"`
 	}
 	if err := json.Unmarshal(openAPISpec, &spec); err != nil {
 		t.Fatalf("openapi.json does not parse: %v", err)
 	}
 	documented := make(map[string]bool)
 	for path, item := range spec.Paths {
-		for method, raw := range item {
-			var op struct {
-				Description string `json:"description"`
-			}
-			if json.Unmarshal(raw, &op) == nil && strings.Contains(op.Description, "operate or write API token") {
+		for method, op := range item {
+			if strings.Contains(op.Description, "operate or write API token") {
 				documented[strings.ToUpper(method)+" "+path] = true
 			}
 		}
 	}
-	for route := range apiTokenOperateRoutes {
-		if !documented[route] {
-			t.Errorf("an operate token may call %s, but openapi.json does not say so", route)
+	if !maps.Equal(documented, apiTokenOperateRoutes) {
+		t.Errorf("openapi.json opens %v to an operate token, the server %v", documented, apiTokenOperateRoutes)
+	}
+}
+
+// openAPISchema is the part of a JSON Schema the OpenAPI document uses to
+// describe the shape of a value.
+type openAPISchema struct {
+	Ref        string                    `json:"$ref"`
+	Properties map[string]*openAPISchema `json:"properties"`
+	Items      *openAPISchema            `json:"items"`
+}
+
+// TestOpenAPISpecFieldsMatchHandlers checks that each schema of the OpenAPI
+// document has exactly the fields of the struct its handler encodes or
+// decodes, nested ones included.
+func TestOpenAPISpecFieldsMatchHandlers(t *testing.T) {
+	var spec struct {
+		Components struct {
+			Schemas map[string]*openAPISchema `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(openAPISpec, &spec); err != nil {
+		t.Fatalf("openapi.json does not parse: %v", err)
+	}
+	schemas := spec.Components.Schemas
+	types := map[string]any{
+		"Agent":                 agentResponse{},
+		"Destination":           destinationResponse{},
+		"DestinationCreate":     createDestinationRequest{},
+		"DestinationUpdate":     updateDestinationRequest{},
+		"DestinationEntry":      destinationEntryRequest{},
+		"PolicyRef":             destinationUsageRef{},
+		"RetentionScopeRequest": retentionScopeRequest{},
+		"RetentionPreview":      retentionPreviewResponse{},
+		"Policy":                policyResponse{},
+		"PolicyDestination":     policyDestinationResponse{},
+		"PolicyCreate":          createPolicyRequest{},
+		"PolicyUpdate":          updatePolicyRequest{},
+		"Job":                   jobResponse{},
+		"JobDestination":        jobDestinationResponse{},
+		"JobProgress":           jobprogress.Progress{},
+		"UploadEstimate":        jobprogress.UploadEstimate{},
+		"JobLog":                jobLogResponse{},
+		"Snapshot":              snapshotResponse{},
+		"RestoreRequest":        restoreRequest{},
+		"Dashboard":             dashboardResponse{},
+		"LoginRequest":          loginRequest{},
+		"LoginResponse":         loginResponse{},
+		"APITokenCreate":        createAPITokenRequest{},
+		"APITokenCreated":       createdAPITokenResponse{},
+	}
+	for name := range schemas {
+		// Written with a map (Error) or wrapped in one (DestinationInUse).
+		if name == "Error" || name == "DestinationInUse" {
+			continue
+		}
+		if _, ok := types[name]; !ok {
+			t.Errorf("schema %s is not compared with a handler struct: add it to this test", name)
 		}
 	}
-	for route := range documented {
-		if !apiTokenOperateRoutes[route] {
-			t.Errorf("openapi.json says an operate token may call %s, but it needs write", route)
+
+	// Filled in by the admin's list of all tokens only, which neither
+	// document describes.
+	undocumented := []string{"APITokenCreated.user_id", "APITokenCreated.user_email"}
+
+	var compare func(path string, schema *openAPISchema, typ reflect.Type)
+	compare = func(path string, schema *openAPISchema, typ reflect.Type) {
+		for schema != nil && schema.Ref != "" {
+			schema = schemas[strings.TrimPrefix(schema.Ref, "#/components/schemas/")]
+		}
+		if schema == nil {
+			t.Errorf("%s: no schema", path)
+			return
+		}
+		for typ.Kind() == reflect.Pointer {
+			typ = typ.Elem()
+		}
+		switch {
+		case typ.Kind() == reflect.Slice && typ.Elem().Kind() == reflect.Struct:
+			compare(path+"[]", schema.Items, typ.Elem())
+		case typ.Kind() == reflect.Struct:
+			fields := jsonFields(typ)
+			for name, field := range fields {
+				if slices.Contains(undocumented, path+"."+name) {
+					continue
+				}
+				if property, ok := schema.Properties[name]; !ok {
+					t.Errorf("openapi.json lacks %s.%s", path, name)
+				} else {
+					compare(path+"."+name, property, field)
+				}
+			}
+			for name := range schema.Properties {
+				if _, ok := fields[name]; !ok {
+					t.Errorf("openapi.json has %s.%s, which the handler does not", path, name)
+				}
+			}
 		}
 	}
+	for name, v := range types {
+		compare(name, schemas[name], reflect.TypeOf(v))
+	}
+}
+
+// jsonFields returns the fields encoding/json uses for a struct, by name,
+// with those of embedded structs.
+func jsonFields(typ reflect.Type) map[string]reflect.Type {
+	fields := make(map[string]reflect.Type)
+	for i := range typ.NumField() {
+		f := typ.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch {
+		case f.Anonymous && name == "":
+			embedded := f.Type
+			if embedded.Kind() == reflect.Pointer {
+				embedded = embedded.Elem()
+			}
+			maps.Copy(fields, jsonFields(embedded))
+		case name != "" && name != "-":
+			fields[name] = f.Type
+		}
+	}
+	return fields
 }

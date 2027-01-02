@@ -47,7 +47,7 @@ See [SOP, section 2](SOP.md#2-architecture). For the GUI: `gui/src/router/`, the
 - **Migrations:** `.up.sql` and `.down.sql`, both. SQLite and PostgreSQL must both work. SQLite runs without a surrounding transaction: see CONTRIBUTING.md for table rebuilds, and add a test for anything that moves data.
 - **Go:** `uuid.NewV7()` for ids, no `gorm.Preload`, no soft delete on new models, lowercase error strings, table tests with the standard library, databases from `dbtest.New(t)`.
 - **GUI:** `<script setup>`, typed code, `api<T>()` for HTTP, vee-validate `useField()` with zod, Tailwind classes only. Every text goes through `t()`, in both `en.ts` and `zh-CN.ts` (ADR 0029). Tests sit next to the component.
-- **A new endpoint** also goes into `server/internal/api/agentdocs/` (`llms.txt`, `openapi.json`) when it is one they describe. A test fails on a route that does not exist.
+- **A new endpoint** also goes into `server/internal/api/agentdocs/` (`llms.txt`, `openapi.json`) when it is one they describe. The tests fail on a route that does not exist and on OpenAPI fields that differ from the handler's JSON. A new route that changes something needs a `write` token unless it is in `apiTokenOperateRoutes`.
 
 ## Privacy
 

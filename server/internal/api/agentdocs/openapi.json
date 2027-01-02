@@ -48,6 +48,9 @@
           },
           "401": {
             "$ref": "#/components/responses/E401"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
           }
         },
         "description": "Returns a session access token valid for expires_in seconds, or a two-factor challenge. Rate limited to 5 requests per minute per client.",
@@ -92,6 +95,9 @@
           },
           "401": {
             "$ref": "#/components/responses/E401"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
           }
         },
         "requestBody": {
@@ -117,7 +123,8 @@
             }
           }
         },
-        "security": []
+        "security": [],
+        "description": "Rate limited to 10 requests per minute per client."
       }
     },
     "/api/v1/users/me/api-tokens": {
@@ -151,9 +158,15 @@
           },
           "403": {
             "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
           }
         },
-        "description": "Session only: an API token cannot create tokens.",
+        "description": "Session only: an API token cannot create tokens. An operate or write scope needs an admin. 409 when the account has too many tokens.",
         "requestBody": {
           "required": true,
           "content": {
@@ -363,6 +376,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -476,7 +492,34 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/Destination"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Destination"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "import": {
+                              "type": "object",
+                              "description": "Only when import_agent_id was sent",
+                              "properties": {
+                                "found": {
+                                  "type": "integer"
+                                },
+                                "imported": {
+                                  "type": "integer"
+                                },
+                                "skipped": {
+                                  "type": "integer"
+                                },
+                                "failed": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -495,11 +538,17 @@
           "403": {
             "$ref": "#/components/responses/E403"
           },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
           "422": {
             "$ref": "#/components/responses/E422"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
         },
-        "description": "Needs an admin's write API token, or an admin session. Non-blank credentials or maintenance_credentials need a session: a token gets 403 api_token_forbidden.",
+        "description": "Needs an admin's write API token, or an admin session. Non-blank credentials or maintenance_credentials need a session.",
         "requestBody": {
           "required": true,
           "content": {
@@ -539,6 +588,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
           },
           "401": {
             "$ref": "#/components/responses/E401"
@@ -599,7 +651,7 @@
             "$ref": "#/components/responses/E404"
           }
         },
-        "description": "Needs an admin's write API token, or an admin session. Only the fields sent are changed. Non-blank credentials or maintenance_credentials need a session: a token gets 403 api_token_forbidden.",
+        "description": "Needs an admin's write API token, or an admin session. Only the fields sent are changed. Setting or removing credentials needs a session.",
         "parameters": [
           {
             "name": "id",
@@ -634,6 +686,9 @@
           "204": {
             "description": "Deleted"
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -644,10 +699,17 @@
             "$ref": "#/components/responses/E404"
           },
           "409": {
-            "$ref": "#/components/responses/E409"
+            "description": "Policies still use the destination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinationInUse"
+                }
+              }
+            }
           }
         },
-        "description": "Needs an admin's write API token, or an admin session. While policies use the destination it answers 409 destination_in_use, naming them, unless force=true. The repository data is not deleted.",
+        "description": "Needs an admin's write API token, or an admin session. The repository data is not deleted. Refused with 409 destination_in_use while policies use it, unless force is true: the policies then lose this destination.",
         "parameters": [
           {
             "name": "id",
@@ -661,13 +723,213 @@
           {
             "name": "force",
             "in": "query",
-            "required": false,
             "schema": {
               "type": "boolean"
-            },
-            "description": "Delete even though policies use it, detaching it from them. Only when explicitly asked."
+            }
           }
         ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/destinations/{id}/usage": {
+      "get": {
+        "summary": "List the policies that use a destination",
+        "operationId": "getDestinationUsage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "policies": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PolicyRef"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        },
+        "description": "Admin only: a read API token gets 403 forbidden, an admin's token of a larger scope works.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/destinations/{id}/retention-scope": {
+      "put": {
+        "summary": "Set which snapshots retention covers",
+        "operationId": "setRetentionScope",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Destination"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        },
+        "description": "Needs an admin's write API token, or an admin session. Switching to the repository scope, or changing its settings, lets the sweeps delete every snapshot of the repository the keep rules do not keep, also those Arkeep did not make: preview it first, and send the name of the destination in confirm.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionScopeRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/destinations/{id}/retention-scope/preview": {
+      "post": {
+        "summary": "Preview a retention sweep of the whole repository",
+        "operationId": "previewRetentionScope",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/RetentionPreview"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "description": "Needs an admin's operate or write API token, or an admin session. A dry run on the maintenance agent with the saved keep rules of the destination. Nothing is changed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionScopeRequest"
+              }
+            }
+          }
+        },
         "security": [
           {
             "bearer": []
@@ -708,14 +970,14 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
           "403": {
             "$ref": "#/components/responses/E403"
-          },
-          "404": {
-            "$ref": "#/components/responses/E404"
           },
           "409": {
             "$ref": "#/components/responses/E409"
@@ -773,14 +1035,14 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
           "403": {
             "$ref": "#/components/responses/E403"
-          },
-          "404": {
-            "$ref": "#/components/responses/E404"
           },
           "409": {
             "$ref": "#/components/responses/E409"
@@ -842,6 +1104,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
           },
           "401": {
             "$ref": "#/components/responses/E401"
@@ -1020,6 +1285,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -1114,6 +1382,9 @@
           "204": {
             "description": "Deleted"
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -1176,6 +1447,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -1190,117 +1464,6 @@
           }
         },
         "description": "Needs an admin's operate or write API token, or an admin session. 409 when the policy is disabled or a run is already queued.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/v1/policies/{id}/trigger-restore-test": {
-      "post": {
-        "summary": "Run the restore tests now",
-        "operationId": "triggerPolicyRestoreTest",
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "jobs": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "destination_id": {
-                                "type": "string",
-                                "format": "uuid"
-                              },
-                              "destination_name": {
-                                "type": "string"
-                              },
-                              "job_id": {
-                                "type": "string",
-                                "format": "uuid"
-                              }
-                            },
-                            "required": [
-                              "destination_id",
-                              "destination_name",
-                              "job_id"
-                            ]
-                          }
-                        },
-                        "skipped": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "destination_id": {
-                                "type": "string",
-                                "format": "uuid"
-                              },
-                              "destination_name": {
-                                "type": "string"
-                              },
-                              "reason": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "destination_id",
-                              "destination_name",
-                              "reason"
-                            ]
-                          }
-                        }
-                      },
-                      "required": [
-                        "jobs",
-                        "skipped"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/E401"
-          },
-          "403": {
-            "$ref": "#/components/responses/E403"
-          },
-          "404": {
-            "$ref": "#/components/responses/E404"
-          },
-          "409": {
-            "$ref": "#/components/responses/E409"
-          },
-          "503": {
-            "$ref": "#/components/responses/E503"
-          }
-        },
-        "description": "Needs an admin's operate or write API token, or an admin session. Tests every enabled destination of the policy and answers with a job for each, or why it has none. 409 when no test could be started, for example because the tests are off or the agent is offline.",
         "parameters": [
           {
             "name": "id",
@@ -1357,11 +1520,11 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
-          },
-          "404": {
-            "$ref": "#/components/responses/E404"
           }
         },
         "parameters": [
@@ -1553,6 +1716,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -1604,11 +1770,11 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
-          },
-          "404": {
-            "$ref": "#/components/responses/E404"
           }
         },
         "parameters": [
@@ -1660,6 +1826,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
           },
           "401": {
             "$ref": "#/components/responses/E401"
@@ -1813,6 +1982,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -1843,6 +2015,9 @@
         "responses": {
           "204": {
             "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
           },
           "401": {
             "$ref": "#/components/responses/E401"
@@ -1921,6 +2096,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
           "401": {
             "$ref": "#/components/responses/E401"
           },
@@ -1930,11 +2108,20 @@
           "404": {
             "$ref": "#/components/responses/E404"
           },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "502": {
+            "$ref": "#/components/responses/E502"
+          },
           "503": {
             "$ref": "#/components/responses/E503"
+          },
+          "504": {
+            "$ref": "#/components/responses/E504"
           }
         },
-        "description": "Needs an admin's write API token, or an admin session.",
+        "description": "Admin only: a read API token gets 403 forbidden, an admin's token of a larger scope works.",
         "parameters": [
           {
             "name": "id",
@@ -2051,22 +2238,10 @@
         ]
       }
     },
-    "/api/v1/destinations/{id}/usage": {
-      "get": {
-        "summary": "List the policies that use a destination",
-        "operationId": "destinationUsage",
-        "description": "Admin only.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
+    "/api/v1/policies/{id}/trigger-restore-test": {
+      "post": {
+        "summary": "Run the restore tests now",
+        "operationId": "triggerPolicyRestoreTest",
         "responses": {
           "200": {
             "description": "OK",
@@ -2078,135 +2253,58 @@
                     "data": {
                       "type": "object",
                       "properties": {
-                        "policies": {
+                        "jobs": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
-                              "id": {
+                              "destination_id": {
                                 "type": "string",
                                 "format": "uuid"
                               },
-                              "name": {
+                              "destination_name": {
                                 "type": "string"
+                              },
+                              "job_id": {
+                                "type": "string",
+                                "format": "uuid"
                               }
-                            }
+                            },
+                            "required": [
+                              "destination_id",
+                              "destination_name",
+                              "job_id"
+                            ]
                           }
-                        }
-                      }
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/E401"
-          },
-          "403": {
-            "$ref": "#/components/responses/E403"
-          },
-          "404": {
-            "$ref": "#/components/responses/E404"
-          }
-        }
-      }
-    },
-    "/api/v1/destinations/{id}/retention-scope/preview": {
-      "post": {
-        "summary": "Preview a repository-wide retention sweep",
-        "operationId": "previewRetentionScope",
-        "description": "Needs an admin's operate or write API token, or an admin session. A dry run (restic forget --dry-run) with the destination's saved keep rules; nothing is removed. The agent must be online.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "scope": {
-                    "type": "string",
-                    "enum": [
-                      "policies",
-                      "repository"
-                    ]
-                  },
-                  "group_by": {
-                    "type": "string",
-                    "enum": [
-                      "host,paths,tags",
-                      "host,paths"
-                    ]
-                  },
-                  "hosts": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "tags": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "confirm": {
-                    "type": "string",
-                    "description": "The destination's name; required to switch to the repository scope."
-                  }
-                },
-                "required": [
-                  "scope"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "keep_count": {
-                          "type": "integer"
                         },
-                        "remove_count": {
-                          "type": "integer"
-                        },
-                        "remove_policy_count": {
-                          "type": "integer"
-                        },
-                        "truncated": {
-                          "type": "boolean"
-                        },
-                        "groups": {
+                        "skipped": {
                           "type": "array",
                           "items": {
-                            "type": "object"
+                            "type": "object",
+                            "properties": {
+                              "destination_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "destination_name": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "destination_id",
+                              "destination_name",
+                              "reason"
+                            ]
                           }
                         }
-                      }
+                      },
+                      "required": [
+                        "jobs",
+                        "skipped"
+                      ]
                     }
                   },
                   "required": [
@@ -2215,9 +2313,6 @@
                 }
               }
             }
-          },
-          "400": {
-            "$ref": "#/components/responses/E400"
           },
           "401": {
             "$ref": "#/components/responses/E401"
@@ -2234,14 +2329,8 @@
           "503": {
             "$ref": "#/components/responses/E503"
           }
-        }
-      }
-    },
-    "/api/v1/destinations/{id}/retention-scope": {
-      "put": {
-        "summary": "Set the retention scope of a destination",
-        "operationId": "setRetentionScope",
-        "description": "Needs an admin's write API token, or an admin session. Switching to the repository scope needs confirm set to the destination's name and lets retention remove snapshots Arkeep did not make: preview first.",
+        },
+        "description": "Needs an admin's operate or write API token, or an admin session. Tests every enabled destination of the policy and answers with a job for each, or why it has none. 409 when no test could be started, for example because the tests are off or the agent is offline.",
         "parameters": [
           {
             "name": "id",
@@ -2253,87 +2342,11 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "scope": {
-                    "type": "string",
-                    "enum": [
-                      "policies",
-                      "repository"
-                    ]
-                  },
-                  "group_by": {
-                    "type": "string",
-                    "enum": [
-                      "host,paths,tags",
-                      "host,paths"
-                    ]
-                  },
-                  "hosts": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "tags": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "confirm": {
-                    "type": "string",
-                    "description": "The destination's name; required to switch to the repository scope."
-                  }
-                },
-                "required": [
-                  "scope"
-                ],
-                "additionalProperties": false
-              }
-            }
+        "security": [
+          {
+            "bearer": []
           }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/Destination"
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/E400"
-          },
-          "401": {
-            "$ref": "#/components/responses/E401"
-          },
-          "403": {
-            "$ref": "#/components/responses/E403"
-          },
-          "404": {
-            "$ref": "#/components/responses/E404"
-          },
-          "409": {
-            "$ref": "#/components/responses/E409"
-          }
-        }
+        ]
       }
     },
     "/api/v1/destinations/{id}/external-removal/acknowledge": {
@@ -3748,12 +3761,12 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "An API token (ark_...) or a session access token from POST /api/v1/auth/login (carries the account's role). A token has a scope: read (GET requests with the user role), operate (also runs, cancels, syncs and retention previews, with its owner's role) or write (also every other change its owner's role allows, except accounts, tokens and destination credentials, which take a session). See /llms.txt."
+        "description": "An API token (ark_...) or a session access token from POST /api/v1/auth/login (carries the account's role). A token has a scope: read (GET requests, with the user role), operate (also runs, syncs, cancels and previews retention, with its owner's role) or write (also every other change its owner's role allows, except what takes a session: accounts, tokens and destination credentials). See /llms.txt."
       }
     },
     "responses": {
       "E400": {
-        "description": "Invalid request",
+        "description": "Invalid request, including an id that is not a UUID",
         "content": {
           "application/json": {
             "schema": {
@@ -3773,7 +3786,7 @@
         }
       },
       "E403": {
-        "description": "Role too low, or an API token on a write",
+        "description": "Role too low (forbidden), or an API token that may not make the request: api_token_read_only, api_token_scope, api_token_forbidden",
         "content": {
           "application/json": {
             "schema": {
@@ -3812,8 +3825,46 @@
           }
         }
       },
+      "E429": {
+        "description": "Rate limit exceeded. Plain text, not the JSON error format.",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Seconds to wait"
+          }
+        },
+        "content": {
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "E502": {
+        "description": "The agent could not read the snapshot (agent_error)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "E503": {
-        "description": "Agent not connected",
+        "description": "The agent is not connected, did not answer in time or could not read the repository",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E504": {
+        "description": "The agent did not answer in time (gateway_timeout)",
         "content": {
           "application/json": {
             "schema": {
@@ -3957,6 +4008,10 @@
           "has_repo_password": {
             "type": "boolean"
           },
+          "has_maintenance_credentials": {
+            "type": "boolean",
+            "description": "Whether the maintenance agent has its own credentials"
+          },
           "retention_last": {
             "type": "integer",
             "minimum": 0
@@ -3981,6 +4036,59 @@
             "type": "integer",
             "minimum": 0
           },
+          "retention_within": {
+            "type": "string",
+            "description": "Also keep every snapshot newer than this, counted from the latest one. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_hourly": {
+            "type": "string",
+            "description": "Keep the hourly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_daily": {
+            "type": "string",
+            "description": "Keep the daily snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_weekly": {
+            "type": "string",
+            "description": "Keep the weekly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_monthly": {
+            "type": "string",
+            "description": "Keep the monthly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_yearly": {
+            "type": "string",
+            "description": "Keep the yearly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_keep_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Snapshots with one of these tags are always kept."
+          },
+          "prune_schedule": {
+            "type": "string",
+            "description": "Cron expression of a separate prune job; \"\" frees the space with every retention sweep."
+          },
+          "prune_max_unused": {
+            "type": "string",
+            "description": "Unused space a prune may leave, as restic's --max-unused, e.g. 5%; \"\" for restic's default."
+          },
+          "last_prune_at": {
+            "type": "string",
+            "description": "Last finished prune job, \"\" for none"
+          },
+          "last_prune_status": {
+            "type": "string"
+          },
+          "last_prune_job_id": {
+            "type": "string"
+          },
+          "retention_options_available": {
+            "type": "boolean",
+            "description": "The maintenance agent applies the keep-within, keep-tag and prune settings."
+          },
           "retention_schedule": {
             "type": "string",
             "description": "Cron expression of the retention sweep"
@@ -3995,11 +4103,47 @@
           "append_only": {
             "type": "boolean"
           },
+          "external_prune_expected": {
+            "type": "boolean",
+            "description": "Snapshots are removed outside Arkeep on purpose: raise no alert and do not hold retention."
+          },
           "retention_agent_name": {
             "type": "string"
           },
           "retention_needs_review": {
             "type": "boolean"
+          },
+          "retention_scope": {
+            "type": "string",
+            "enum": [
+              "policies",
+              "repository"
+            ],
+            "description": "policies: the snapshots of the attached policies. repository: every snapshot of the repository. Changed with PUT /api/v1/destinations/{id}/retention-scope."
+          },
+          "retention_group_by": {
+            "type": "string",
+            "enum": [
+              "host,paths,tags",
+              "host,paths"
+            ],
+            "description": "Grouping of the repository scope"
+          },
+          "retention_hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "retention_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "repository_retention_available": {
+            "type": "boolean",
+            "description": "Whether the maintenance agent supports the repository scope"
           },
           "check_enabled": {
             "type": "boolean"
@@ -4012,7 +4156,8 @@
             "enum": [
               "structure",
               "subset",
-              "full"
+              "full",
+              "rolling"
             ]
           },
           "check_subset_percent": {
@@ -4028,6 +4173,50 @@
           },
           "last_check_job_id": {
             "type": "string"
+          },
+          "retention_stale_after_hours": {
+            "type": "integer",
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
+          },
+          "retention_stale_limit_hours": {
+            "type": "integer",
+            "description": "The limit in effect, 0 when not watched"
+          },
+          "retention_stale_since": {
+            "type": "string",
+            "description": "When the retention sweep was reported overdue, \"\" when it is not"
+          },
+          "check_stale_after_hours": {
+            "type": "integer",
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
+          },
+          "check_stale_limit_hours": {
+            "type": "integer",
+            "description": "The limit in effect, 0 when not watched"
+          },
+          "check_stale_since": {
+            "type": "string",
+            "description": "When the integrity check was reported overdue, \"\" when it is not"
+          },
+          "retention_healthcheck_url": {
+            "type": "string",
+            "description": "Ping URL of the retention sweeps; \"\" unless the caller is an admin"
+          },
+          "check_healthcheck_url": {
+            "type": "string",
+            "description": "Ping URL of the integrity checks; \"\" unless the caller is an admin"
+          },
+          "check_rolling_parts": {
+            "type": "integer",
+            "description": "Mode rolling: how many parts the repository data is split into"
+          },
+          "check_rolling_next": {
+            "type": "integer",
+            "description": "Mode rolling: the part the next check reads"
+          },
+          "last_full_coverage_at": {
+            "type": "string",
+            "description": "When all data was last read without an error, \"\" if never"
           },
           "policy_count": {
             "type": "integer",
@@ -4058,44 +4247,57 @@
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "description": "Set while the destination is in maintenance mode",
+            "properties": {
+              "since": {
+                "type": "string"
+              },
+              "by": {
+                "type": "string"
+              },
+              "repair_job_id": {
+                "type": "string"
+              },
+              "effective": {
+                "type": "boolean",
+                "description": "false while a job that started before still runs"
+              }
+            }
           },
           "repair_available": {
             "type": "boolean"
           },
-          "retention_scope": {
-            "type": "string",
-            "enum": [
-              "policies",
-              "repository"
-            ]
-          },
-          "retention_group_by": {
-            "type": "string"
-          },
-          "retention_stale_after_hours": {
-            "type": "integer"
-          },
-          "retention_stale_limit_hours": {
-            "type": "integer"
-          },
-          "retention_stale_since": {
-            "type": "string",
-            "description": "When the retention sweep was reported overdue, \"\" when it is not."
-          },
-          "check_stale_after_hours": {
-            "type": "integer"
-          },
-          "check_stale_limit_hours": {
-            "type": "integer"
-          },
-          "check_stale_since": {
-            "type": "string",
-            "description": "When the integrity check was reported overdue, \"\" when it is not."
-          },
           "external_removal_at": {
             "type": "string",
             "description": "Snapshots were removed outside Arkeep and not acknowledged yet (retention is held); \"\" otherwise."
+          },
+          "probe_results": {
+            "type": "object",
+            "description": "Latest capability test per credential role (backup, maintenance), empty before the first one.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "agent_id": {
+                  "type": "string"
+                },
+                "agent_name": {
+                  "type": "string"
+                },
+                "probed_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "result": {
+                  "type": "object",
+                  "description": "What the credentials can do: reachable, list, read, write and delete, each with a status and a detail, plus what the storage reports about versions, retention and space."
+                },
+                "stale": {
+                  "type": "boolean",
+                  "description": "The destination changed after the test."
+                }
+              }
+            }
           }
         }
       },
@@ -4121,13 +4323,19 @@
           },
           "credentials": {
             "type": "string",
-            "description": "JSON document as a string, \"\" when the type needs none. Write-only."
+            "description": "JSON document as a string, \"\" when the type needs none. Write-only. Needs a session unless blank."
+          },
+          "maintenance_credentials": {
+            "type": "string",
+            "description": "Credentials for the maintenance agent only, s3 and rest. JSON document as a string, write-only. Needs a session."
           },
           "import_agent_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Import the snapshots of an existing repository through this agent"
           },
           "import_repo_password": {
-            "type": "string"
+            "type": "string",
+            "description": "Password of the repository to import"
           },
           "retention_last": {
             "type": "integer",
@@ -4153,6 +4361,45 @@
             "type": "integer",
             "minimum": 0
           },
+          "retention_within": {
+            "type": "string",
+            "description": "Also keep every snapshot newer than this, counted from the latest one. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_hourly": {
+            "type": "string",
+            "description": "Keep the hourly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_daily": {
+            "type": "string",
+            "description": "Keep the daily snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_weekly": {
+            "type": "string",
+            "description": "Keep the weekly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_monthly": {
+            "type": "string",
+            "description": "Keep the monthly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_yearly": {
+            "type": "string",
+            "description": "Keep the yearly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_keep_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Snapshots with one of these tags are always kept."
+          },
+          "prune_schedule": {
+            "type": "string",
+            "description": "Cron expression of a separate prune job; \"\" frees the space with every retention sweep."
+          },
+          "prune_max_unused": {
+            "type": "string",
+            "description": "Unused space a prune may leave, as restic's --max-unused, e.g. 5%; \"\" for restic's default."
+          },
           "retention_schedule": {
             "type": "string",
             "description": "Cron expression of the retention sweep"
@@ -4167,6 +4414,10 @@
           "append_only": {
             "type": "boolean"
           },
+          "external_prune_expected": {
+            "type": "boolean",
+            "description": "Snapshots are removed outside Arkeep on purpose: raise no alert and do not hold retention."
+          },
           "check_enabled": {
             "type": "boolean"
           },
@@ -4178,7 +4429,8 @@
             "enum": [
               "structure",
               "subset",
-              "full"
+              "full",
+              "rolling"
             ]
           },
           "check_subset_percent": {
@@ -4189,12 +4441,26 @@
           "retention_stale_after_hours": {
             "type": "integer",
             "minimum": -1,
-            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
           },
           "check_stale_after_hours": {
             "type": "integer",
             "minimum": -1,
-            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
+          },
+          "retention_healthcheck_url": {
+            "type": "string",
+            "description": "Healthchecks.io ping URL of the retention sweeps"
+          },
+          "check_healthcheck_url": {
+            "type": "string",
+            "description": "Healthchecks.io ping URL of the integrity checks"
+          },
+          "check_rolling_parts": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 256,
+            "description": "Mode rolling: how many parts the repository data is split into (default 30)"
           }
         },
         "required": [
@@ -4211,7 +4477,16 @@
             "type": "string"
           },
           "credentials": {
-            "type": "string"
+            "type": "string",
+            "description": "JSON document as a string, write-only. Blank keeps the stored one, anything else needs a session."
+          },
+          "maintenance_credentials": {
+            "type": "string",
+            "description": "Credentials for the maintenance agent only, s3 and rest. JSON document as a string, write-only. Needs a session."
+          },
+          "remove_maintenance_credentials": {
+            "type": "boolean",
+            "description": "Delete the maintenance credentials. Needs a session."
           },
           "config": {
             "type": "string"
@@ -4243,6 +4518,45 @@
             "type": "integer",
             "minimum": 0
           },
+          "retention_within": {
+            "type": "string",
+            "description": "Also keep every snapshot newer than this, counted from the latest one. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_hourly": {
+            "type": "string",
+            "description": "Keep the hourly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_daily": {
+            "type": "string",
+            "description": "Keep the daily snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_weekly": {
+            "type": "string",
+            "description": "Keep the weekly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_monthly": {
+            "type": "string",
+            "description": "Keep the monthly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_within_yearly": {
+            "type": "string",
+            "description": "Keep the yearly snapshots within this time. The value is a restic duration such as 30d or 1y6m; \"\" turns the rule off."
+          },
+          "retention_keep_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Snapshots with one of these tags are always kept."
+          },
+          "prune_schedule": {
+            "type": "string",
+            "description": "Cron expression of a separate prune job; \"\" frees the space with every retention sweep."
+          },
+          "prune_max_unused": {
+            "type": "string",
+            "description": "Unused space a prune may leave, as restic's --max-unused, e.g. 5%; \"\" for restic's default."
+          },
           "retention_schedule": {
             "type": "string",
             "description": "Cron expression of the retention sweep"
@@ -4257,6 +4571,10 @@
           "append_only": {
             "type": "boolean"
           },
+          "external_prune_expected": {
+            "type": "boolean",
+            "description": "Snapshots are removed outside Arkeep on purpose: raise no alert and do not hold retention."
+          },
           "check_enabled": {
             "type": "boolean"
           },
@@ -4268,7 +4586,8 @@
             "enum": [
               "structure",
               "subset",
-              "full"
+              "full",
+              "rolling"
             ]
           },
           "check_subset_percent": {
@@ -4279,12 +4598,26 @@
           "retention_stale_after_hours": {
             "type": "integer",
             "minimum": -1,
-            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
           },
           "check_stale_after_hours": {
             "type": "integer",
             "minimum": -1,
-            "description": "Hours without a success before an overdue alert; -1 derives it from the schedule, 0 turns the alert off."
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
+          },
+          "retention_healthcheck_url": {
+            "type": "string",
+            "description": "Healthchecks.io ping URL of the retention sweeps"
+          },
+          "check_healthcheck_url": {
+            "type": "string",
+            "description": "Healthchecks.io ping URL of the integrity checks"
+          },
+          "check_rolling_parts": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 256,
+            "description": "Mode rolling: how many parts the repository data is split into (default 30)"
           }
         },
         "additionalProperties": false
@@ -4380,14 +4713,28 @@
             "description": "JSON array as a string"
           },
           "hook_pre_backup": {
-            "type": "string"
+            "type": "string",
+            "description": "\"\" unless the caller is an admin"
           },
           "hook_post_backup": {
-            "type": "string"
+            "type": "string",
+            "description": "\"\" unless the caller is an admin"
           },
           "exclude_patterns": {
             "type": "string",
             "description": "JSON array as a string"
+          },
+          "exclude_caches": {
+            "type": "boolean",
+            "description": "Skip directories with a CACHEDIR.TAG"
+          },
+          "exclude_if_present": {
+            "type": "string",
+            "description": "JSON array as a string, entries \"filename\" or \"filename:header\": skip directories that contain such a file"
+          },
+          "one_file_system": {
+            "type": "boolean",
+            "description": "Stay on the file system of each source"
           },
           "resume_interrupted": {
             "type": "boolean"
@@ -4399,7 +4746,34 @@
             "type": "string"
           },
           "healthcheck_url": {
-            "type": "string"
+            "type": "string",
+            "description": "\"\" unless the caller is an admin"
+          },
+          "limit_upload_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default"
+          },
+          "limit_download_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default"
+          },
+          "stale_after_hours": {
+            "type": "integer",
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
+          },
+          "stale_limit_hours": {
+            "type": "integer",
+            "description": "The limit in effect, 0 when not watched"
+          },
+          "stale_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the policy was reported overdue"
           },
           "destinations": {
             "type": "array",
@@ -4450,39 +4824,29 @@
                     "string",
                     "null"
                   ]
+                },
+                "destination_results": {
+                  "type": "object",
+                  "description": "Results per destination, absent for a job without destinations.",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "succeeded": {
+                      "type": "integer"
+                    },
+                    "failed": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "partial": {
+                  "type": "boolean",
+                  "description": "The job failed, but at least one destination succeeded."
                 }
               }
-            }
-          },
-          "exclude_caches": {
-            "type": "boolean"
-          },
-          "exclude_if_present": {
-            "type": "string",
-            "description": "JSON array as a string, entries filename or filename:header."
-          },
-          "one_file_system": {
-            "type": "boolean"
-          },
-          "limit_upload_kib": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "KiB/s, 0 takes the agent default."
-          },
-          "limit_download_kib": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "KiB/s, 0 takes the agent default."
-          },
-          "stale_after_hours": {
-            "type": "integer"
-          },
-          "stale_since": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            },
+            "description": "Latest runs, newest first. Only in the list."
           },
           "restore_test_mode": {
             "type": "string",
@@ -4554,7 +4918,7 @@
           "repo_password": {
             "type": "string",
             "minLength": 8,
-            "description": "restic repository password. Write-only."
+            "description": "restic repository password, at least 8 characters. Write-only, cannot be changed later."
           },
           "use_destination_password": {
             "type": "boolean"
@@ -4568,6 +4932,18 @@
           "exclude_patterns": {
             "type": "string",
             "description": "JSON array of restic exclude patterns, as a string"
+          },
+          "exclude_caches": {
+            "type": "boolean",
+            "description": "Skip directories with a CACHEDIR.TAG"
+          },
+          "exclude_if_present": {
+            "type": "string",
+            "description": "JSON array as a string, entries \"filename\" or \"filename:header\": skip directories that contain such a file"
+          },
+          "one_file_system": {
+            "type": "boolean",
+            "description": "Stay on the file system of each source"
           },
           "resume_interrupted": {
             "type": "boolean"
@@ -4591,31 +4967,26 @@
           "healthcheck_url": {
             "type": "string"
           },
+          "limit_upload_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default"
+          },
+          "limit_download_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default"
+          },
+          "stale_after_hours": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
+          },
           "destinations": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DestinationEntry"
             }
-          },
-          "exclude_caches": {
-            "type": "boolean"
-          },
-          "exclude_if_present": {
-            "type": "string",
-            "description": "JSON array as a string, entries filename or filename:header."
-          },
-          "one_file_system": {
-            "type": "boolean"
-          },
-          "limit_upload_kib": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "KiB/s, 0 takes the agent default."
-          },
-          "limit_download_kib": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "KiB/s, 0 takes the agent default."
           },
           "restore_test_mode": {
             "type": "string",
@@ -4670,7 +5041,8 @@
           },
           "repo_password": {
             "type": "string",
-            "minLength": 8
+            "minLength": 8,
+            "description": "Cannot be changed: a value is refused with 400"
           },
           "hook_pre_backup": {
             "type": "string"
@@ -4680,6 +5052,18 @@
           },
           "exclude_patterns": {
             "type": "string"
+          },
+          "exclude_caches": {
+            "type": "boolean",
+            "description": "Skip directories with a CACHEDIR.TAG"
+          },
+          "exclude_if_present": {
+            "type": "string",
+            "description": "JSON array as a string, entries \"filename\" or \"filename:header\": skip directories that contain such a file"
+          },
+          "one_file_system": {
+            "type": "boolean",
+            "description": "Stay on the file system of each source"
           },
           "resume_interrupted": {
             "type": "boolean"
@@ -4693,31 +5077,26 @@
           "healthcheck_url": {
             "type": "string"
           },
+          "limit_upload_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default"
+          },
+          "limit_download_kib": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "KiB/s, 0 takes the agent default"
+          },
+          "stale_after_hours": {
+            "type": "integer",
+            "minimum": -1,
+            "description": "Hours without a success before an overdue alert: -1 derives it from the schedule, 0 turns the alert off."
+          },
           "destinations": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DestinationEntry"
             }
-          },
-          "exclude_caches": {
-            "type": "boolean"
-          },
-          "exclude_if_present": {
-            "type": "string",
-            "description": "JSON array as a string, entries filename or filename:header."
-          },
-          "one_file_system": {
-            "type": "boolean"
-          },
-          "limit_upload_kib": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "KiB/s, 0 takes the agent default."
-          },
-          "limit_download_kib": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "KiB/s, 0 takes the agent default."
           },
           "restore_test_mode": {
             "type": "string",
@@ -4876,21 +5255,85 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/JobDestination"
-            }
-          },
-          "progress": {
-            "$ref": "#/components/schemas/JobProgress"
+            },
+            "description": "Only when getting one job"
           },
           "command_sources": {
             "type": "array",
+            "description": "Result of each command source per destination. Only when getting one job.",
             "items": {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "destination_id": {
+                  "type": "string"
+                },
+                "destination_name": {
+                  "type": "string"
+                },
+                "source_name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "type": "integer"
+                },
+                "started_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ended_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
             }
           },
           "retention_tags": {
             "type": "array",
+            "description": "Result per policy tag of a retention sweep. Only when getting one job.",
             "items": {
-              "type": "object"
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "started_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ended_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
             }
           },
           "created_at": {
@@ -4900,81 +5343,28 @@
           "params": {},
           "requested_by": {
             "type": "string"
-          }
-        }
-      },
-      "JobProgress": {
-        "type": "object",
-        "description": "The last progress the agent reported for a running job; absent on other jobs. For a backup the counts are of what restic has read, not uploaded.",
-        "properties": {
-          "destination_id": {
-            "type": "string"
           },
-          "source": {
-            "type": "string",
-            "description": "The command source being run, empty for the regular sources."
+          "progress": {
+            "$ref": "#/components/schemas/JobProgress"
           },
-          "percent_done": {
-            "type": "number",
-            "description": "Share done, 0 to 1."
+          "destination_results": {
+            "type": "object",
+            "description": "Results per destination, absent for a job without destinations.",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "succeeded": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              }
+            }
           },
-          "bytes_done": {
-            "type": "integer"
-          },
-          "total_bytes": {
-            "type": "integer",
-            "description": "0 for a command backup, whose output has no known size."
-          },
-          "files_done": {
-            "type": "integer"
-          },
-          "total_files": {
-            "type": "integer"
-          },
-          "seconds_elapsed": {
-            "type": "integer"
-          },
-          "seconds_remaining": {
-            "type": "integer",
-            "description": "restic's estimate of the reading, absent while it has none."
-          },
-          "phase": {
-            "type": "string",
-            "enum": [
-              "index",
-              "packs",
-              "structure",
-              "data"
-            ],
-            "description": "Integrity checks only."
-          },
-          "upload_estimate": {
-            "$ref": "#/components/schemas/UploadEstimate"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "UploadEstimate": {
-        "type": "object",
-        "description": "The agent's estimate of the upload of a backup that runs with an upload limit: restic reports the bytes it reads, not the bytes it uploads. It assumes the upload runs at the limit; every figure is an estimate.",
-        "properties": {
-          "limit_bytes_per_second": {
-            "type": "integer"
-          },
-          "total_bytes": {
-            "type": "integer",
-            "description": "Bytes to upload, as far as restic has read."
-          },
-          "bytes_done": {
-            "type": "integer",
-            "description": "Estimated part of total_bytes sent."
-          },
-          "seconds_remaining": {
-            "type": "integer",
-            "description": "Estimated time the rest needs at the limit."
+          "partial": {
+            "type": "boolean",
+            "description": "The job failed, but at least one destination succeeded."
           }
         }
       },
@@ -5051,6 +5441,13 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Absolute paths the snapshot was taken of"
           },
           "summary": {
             "type": [
@@ -5180,6 +5577,24 @@
           "repo_password": {
             "type": "string",
             "description": "Only when the snapshot's destination was deleted"
+          },
+          "overwrite": {
+            "type": "string",
+            "enum": [
+              "always",
+              "if-changed",
+              "if-newer",
+              "never"
+            ],
+            "description": "Which existing files to replace, always by default"
+          },
+          "delete": {
+            "type": "boolean",
+            "description": "Remove files the snapshot does not hold from the restored folders. In place it needs include_paths."
+          },
+          "verify": {
+            "type": "boolean",
+            "description": "Read every restored file back and check it"
           }
         },
         "required": [
@@ -5237,6 +5652,10 @@
                 },
                 "failed": {
                   "type": "integer"
+                },
+                "partial": {
+                  "type": "integer",
+                  "description": "Jobs in failed that succeeded on at least one destination."
                 }
               },
               "additionalProperties": false
@@ -5315,6 +5734,16 @@
           "name": {
             "type": "string"
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "read",
+              "operate",
+              "write"
+            ],
+            "default": "read",
+            "description": "operate and write need an admin (403 api_token_scope_forbidden otherwise)"
+          },
           "expires_in_days": {
             "type": [
               "integer",
@@ -5326,16 +5755,6 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
-          },
-          "scope": {
-            "type": "string",
-            "enum": [
-              "read",
-              "operate",
-              "write"
-            ],
-            "default": "read",
-            "description": "operate and write need an admin (403 api_token_scope_forbidden otherwise)."
           }
         },
         "required": [
@@ -5381,6 +5800,265 @@
           "token": {
             "type": "string",
             "description": "Shown only in this answer"
+          }
+        }
+      },
+      "DestinationInUse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "destination_in_use"
+                ]
+              },
+              "policies": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PolicyRef"
+                }
+              }
+            },
+            "required": [
+              "message",
+              "code",
+              "policies"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "PolicyRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "RetentionScopeRequest": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "policies",
+              "repository"
+            ]
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "host,paths,tags",
+              "host,paths"
+            ],
+            "description": "Required for the repository scope and the preview"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only the snapshots of these hosts; empty for all"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only the snapshots with one of these tags; empty for all"
+          },
+          "confirm": {
+            "type": "string",
+            "description": "The destination's name, to switch to or change the repository scope"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RetentionPreview": {
+        "type": "object",
+        "properties": {
+          "group_by": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keep_count": {
+            "type": "integer"
+          },
+          "remove_count": {
+            "type": "integer"
+          },
+          "remove_policy_count": {
+            "type": "integer",
+            "description": "How many of them an Arkeep policy made"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Only part of the snapshots to remove is listed; the counts are complete"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "keep_count": {
+                  "type": "integer"
+                },
+                "remove_count": {
+                  "type": "integer"
+                },
+                "remove_policy_count": {
+                  "type": "integer",
+                  "description": "How many of them an Arkeep policy made"
+                },
+                "remove": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "time": {
+                        "type": "string"
+                      },
+                      "hostname": {
+                        "type": "string"
+                      },
+                      "paths": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "policy_snapshot": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "JobProgress": {
+        "type": "object",
+        "description": "The last progress the agent reported for a running job; absent on other jobs. For a backup the counts are of what restic has read, not uploaded.",
+        "properties": {
+          "destination_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "description": "The command source being run, empty for the regular sources."
+          },
+          "percent_done": {
+            "type": "number",
+            "description": "Share done, 0 to 1."
+          },
+          "bytes_done": {
+            "type": "integer"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "description": "0 for a command backup, whose output has no known size."
+          },
+          "files_done": {
+            "type": "integer"
+          },
+          "total_files": {
+            "type": "integer"
+          },
+          "seconds_elapsed": {
+            "type": "integer"
+          },
+          "seconds_remaining": {
+            "type": "integer",
+            "description": "restic's estimate of the reading, absent while it has none."
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "index",
+              "packs",
+              "structure",
+              "data"
+            ],
+            "description": "Integrity checks only."
+          },
+          "upload_estimate": {
+            "$ref": "#/components/schemas/UploadEstimate"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "UploadEstimate": {
+        "type": "object",
+        "description": "The agent's estimate of the upload of a backup that runs with an upload limit: restic reports the bytes it reads, not the bytes it uploads. It assumes the upload runs at the limit; every figure is an estimate.",
+        "properties": {
+          "limit_bytes_per_second": {
+            "type": "integer"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "description": "Bytes to upload, as far as restic has read."
+          },
+          "bytes_done": {
+            "type": "integer",
+            "description": "Estimated part of total_bytes sent."
+          },
+          "seconds_remaining": {
+            "type": "integer",
+            "description": "Estimated time the rest needs at the limit."
           }
         }
       }
