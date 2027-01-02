@@ -20,6 +20,7 @@ export const ERROR_KINDS = [
     'rateLimited',
     'agentOffline',
     'wrongPassword',
+    'repoDamaged',
     'repoNotFound',
     'locked',
     'connectionRefused',
@@ -47,7 +48,9 @@ export interface HumaneError {
 // Most specific first: a failed restic run often carries several of these.
 const PATTERNS: [RegExp, ErrorKind][] = [
     [/agent is not connected|agent (is )?offline/i, 'agentOffline'],
-    [/wrong password|no key found|ciphertext verification failed/i, 'wrongPassword'],
+    [/wrong password|no key found/i, 'wrongPassword'],
+    // The password opened the repository, but stored data does not decrypt: damage, not a wrong password.
+    [/ciphertext verification failed/i, 'repoDamaged'],
     [/repository does not exist|unable to open config file|is there a repository at the following location/i, 'repoNotFound'],
     [/repository is already locked|unable to create lock|already locked/i, 'locked'],
     [/no space left on device|quota exceeded|insufficient storage/i, 'noSpace'],

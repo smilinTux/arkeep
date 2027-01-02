@@ -13,6 +13,8 @@ describe('errorKind', () => {
   it.each([
     ['agent is not connected - ensure the agent is online and try again', 'agentOffline'],
     ['Fatal: wrong password or no key found', 'wrongPassword'],
+    ['decrypting blob <data/7c33ffc5> from pack 49413c31 failed: ciphertext verification failed', 'repoDamaged'],
+    ['config or key 1f2e is damaged: ciphertext verification failed', 'repoDamaged'],
     ['Fatal: unable to open config file: Stat: stat /srv/repo/config: no such file or directory\nIs there a repository at the following location?', 'repoNotFound'],
     ['unable to create lock in backend: repository is already locked by PID 1234', 'locked'],
     ['dial tcp 10.0.0.9:22: connect: connection refused', 'connectionRefused'],

@@ -464,6 +464,7 @@ const en = {
     rateLimited: { summary: 'Too many requests.', hint: 'Wait a moment, then try again.' },
     agentOffline: { summary: 'The agent is offline.', hint: 'Start the agent or check its connection to the server, then try again.' },
     wrongPassword: { summary: 'The repository password is wrong.', hint: 'Check the password saved with the destination.' },
+    repoDamaged: { summary: 'The repository is damaged.', hint: 'Some of the stored data cannot be read back. Run an integrity check that reads all data, then see Maintenance & Repair in the settings of the destination.' },
     repoNotFound: { summary: 'No repository was found at this location.', hint: 'Check the destination address and path, or let Arkeep create the repository.' },
     locked: { summary: 'The repository is locked by another operation.', hint: 'Wait for it to finish. A stale lock can be removed with Repair, Unlock.' },
     connectionRefused: { summary: 'The storage refused the connection.', hint: 'Check the address and port, and that the service is running.' },

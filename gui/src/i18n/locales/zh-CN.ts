@@ -456,6 +456,7 @@ const zhCN: MessageSchema = {
     rateLimited: { summary: '请求过多。', hint: '请稍候再试。' },
     agentOffline: { summary: '代理离线。', hint: '请启动代理或检查它与服务器的连接，然后重试。' },
     wrongPassword: { summary: '仓库密码错误。', hint: '请检查目标中保存的密码。' },
+    repoDamaged: { summary: '仓库已损坏。', hint: '部分已存储的数据无法读取。请运行读取全部数据的完整性检查，然后查看目标设置中的维护与修复。' },
     repoNotFound: { summary: '在此位置未找到仓库。', hint: '请检查目标地址和路径，或让 Arkeep 创建仓库。' },
     locked: { summary: '仓库被另一个操作锁定。', hint: '请等待其完成。过期的锁可以通过“修复”中的“解锁”移除。' },
     connectionRefused: { summary: '存储拒绝了连接。', hint: '请检查地址和端口，以及服务是否在运行。' },
