@@ -8,6 +8,7 @@ import {
   formatDateTime,
   formatDuration,
   formatElapsed,
+  formatLongDate,
   formatPercent,
   formatRate,
   formatRelative,
@@ -33,13 +34,19 @@ describe('formatRelative', () => {
     expect(formatRelative(ago(5 * 86400), NOW)).toBe('5d ago')
   })
 
+  it('moves to the next unit when rounding reaches it', () => {
+    expect(formatRelative(ago(59.7), NOW)).toBe('1m ago')
+    expect(formatRelative(ago(59 * 60 + 40), NOW)).toBe('1h ago')
+    expect(formatRelative(ago(23 * 3600 + 50 * 60), NOW)).toBe('yesterday')
+  })
+
   it('reads a future time forward', () => {
     expect(formatRelative(new Date(NOW + 2 * 3600 * 1000), NOW)).toBe('in 2h')
     expect(formatRelative(new Date(NOW + 90 * 1000), NOW)).toBe('in 2m')
   })
 
-  it('reads a time just ahead of a ticking clock as now', () => {
-    // A heartbeat newer than the shared clock, which ticks every 10 s.
+  it('reads a time just ahead of the clock as now', () => {
+    // A heartbeat stamped by a server whose clock is a little ahead.
     expect(formatRelative(new Date(NOW + 6 * 1000), NOW)).toBe('now')
     expect(formatRelative(new Date(NOW + 59 * 1000), NOW)).toBe('now')
   })
@@ -59,9 +66,10 @@ describe('formatRelative', () => {
 describe('absolute dates', () => {
   const at = '2026-12-03T14:41:35Z'
 
-  it('formats date and time, date only and time with seconds', () => {
+  it('formats date and time, a long date and time with seconds', () => {
     expect(formatDateTime(at)).toMatch(/Dec 3, 2026/)
     expect(formatDate(at)).toMatch(/^Dec 3, 2026$/)
+    expect(formatLongDate(at)).toBe('December 3, 2026')
     expect(formatTime(at, { seconds: true })).toMatch(/:\d\d:35/)
   })
 
@@ -74,6 +82,7 @@ describe('absolute dates', () => {
   it('shows the placeholder for a missing date', () => {
     expect(formatDateTime(undefined)).toBe(EMPTY_VALUE)
     expect(formatDate('')).toBe(EMPTY_VALUE)
+    expect(formatLongDate('')).toBe(EMPTY_VALUE)
   })
 })
 

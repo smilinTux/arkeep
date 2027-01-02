@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { i18n } from '@/i18n'
-import { NOW_INTERVAL_MS } from '@/composables/useNow'
 import TimeAgo from './TimeAgo.vue'
 
 const NOW = new Date('2026-12-03T12:00:00Z')
@@ -42,7 +41,7 @@ describe('TimeAgo', () => {
   it('keeps counting on the shared clock', async () => {
     const w = render({ value: '2026-12-03T11:59:30Z' })
     expect(w.text()).toBe('30s ago')
-    vi.advanceTimersByTime(NOW_INTERVAL_MS * 3)
+    vi.advanceTimersByTime(30_000)
     await nextTick()
     expect(w.text()).toBe('1m ago')
   })

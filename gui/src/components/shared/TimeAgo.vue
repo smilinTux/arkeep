@@ -3,7 +3,7 @@
  * TimeAgo shows a timestamp in a <time> element. By default it reads as a
  * relative time ("3h ago") with the absolute date and time as its tooltip, as
  * tables do; mode="absolute" swaps them, as detail pages do. Relative times
- * follow one shared clock (useNow), so they stay current on a page left open.
+ * follow the page's one clock (useNow), so they stay current on a page left open.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -22,13 +22,13 @@ const props = withDefaults(defineProps<{
 
 // The locale is read so a language change re-renders the text.
 const { locale } = useI18n()
-const now = useNow()
 
 const date = computed(() => {
     if (props.value === null || props.value === undefined || props.value === '') return null
     const d = props.value instanceof Date ? props.value : new Date(props.value)
     return Number.isNaN(d.getTime()) ? null : d
 })
+const now = useNow(computed(() => date.value !== null))
 const absolute = computed(() => (locale.value, formatDateTime(date.value)))
 const relative = computed(() => (locale.value, formatRelative(date.value, now.value)))
 </script>

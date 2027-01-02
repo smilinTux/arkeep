@@ -1,6 +1,6 @@
 // Automatic restore tests (ADR 0033): wording and status of their results.
 import { i18n } from '@/i18n'
-import { formatBytes } from '@/lib/format'
+import { formatBytes, formatDate } from '@/lib/format'
 import type { Status } from '@/lib/status'
 import { splitBytes } from '@/lib/validation'
 import type { Job, Policy, RestoreTestMode, RestoreTestStatus } from '@/types'
@@ -33,10 +33,7 @@ export function policyRestoreTestBadge(
 
 /** "Not tested since Dec 1, 2026", from when a test last passed. */
 export function notTestedSince(passedAt: string | null): string {
-  const { t, locale } = i18n.global
-  return t('restoreTest.notTestedSince', {
-    date: passedAt ? new Date(passedAt).toLocaleDateString(locale.value, { dateStyle: 'medium' }) : '',
-  })
+  return i18n.global.t('restoreTest.notTestedSince', { date: formatDate(passedAt) })
 }
 
 /** "Restore and verify, up to 1 GiB per snapshot", '' for any other job. */
