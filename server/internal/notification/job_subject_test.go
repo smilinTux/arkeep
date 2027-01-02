@@ -70,3 +70,12 @@ func TestJobSubjectFrom(t *testing.T) {
 		}
 	}
 }
+
+// restic spreads an error over several lines: the words of two lines must not run together.
+func TestOneLine(t *testing.T) {
+	got := oneLine("stat /repo/config: no such file or directory\r\nIs there a repository at the following location?\n/repo\n")
+	want := "stat /repo/config: no such file or directory Is there a repository at the following location? /repo"
+	if got != want {
+		t.Errorf("oneLine = %q, want %q", got, want)
+	}
+}

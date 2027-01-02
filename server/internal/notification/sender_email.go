@@ -204,6 +204,12 @@ func sanitizeHeader(s string) string {
 	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
 }
 
+// oneLine puts a message of several lines, as restic prints them, on one line
+// with a space between them. Like sanitizeHeader it leaves no CR or LF.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 // buildEmail composes an RFC 5322 email message. When fromName is set the
 // From header uses the "Name <address>" form (encoded/quoted via net/mail);
 // otherwise it falls back to the bare address.

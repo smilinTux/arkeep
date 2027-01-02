@@ -254,7 +254,7 @@ func (s *NotificationService) NotifyJobSucceeded(ctx context.Context, job JobSub
 
 func (s *NotificationService) NotifyJobFailed(ctx context.Context, job JobSubject, errMsg string) error {
 	operation, name, subject := job.describe()
-	errMsg = sanitizeHeader(errMsg)
+	errMsg = oneLine(errMsg)
 	payload := job.payload()
 	payload["error"] = errMsg
 	var override string
@@ -274,7 +274,7 @@ func (s *NotificationService) NotifyJobFailed(ctx context.Context, job JobSubjec
 // follows the settings of a failed job, the policy's override included.
 func (s *NotificationService) NotifyRestoreTestIncomplete(ctx context.Context, job JobSubject, reason string) error {
 	operation, name, subject := job.describe()
-	reason = sanitizeHeader(reason)
+	reason = oneLine(reason)
 	payload := job.payload()
 	payload["reason"] = reason
 	var override string
