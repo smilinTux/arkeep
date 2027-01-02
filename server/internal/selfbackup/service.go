@@ -1,4 +1,4 @@
-// Package selfbackup backs up the Arkeep server itself (ADR 0033).
+// Package selfbackup backs up the Arkeep server itself (ADR 0100).
 //
 // On its schedule, the service creates a "server_backup" job for the
 // configured destination and dispatches it as JOB_TYPE_SERVER_BACKUP to the

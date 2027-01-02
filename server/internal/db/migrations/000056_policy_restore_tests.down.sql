@@ -1,0 +1,12 @@
+ALTER TABLE agents DROP COLUMN restore_test_available;
+ALTER TABLE job_destinations DROP COLUMN restore_test_bytes;
+ALTER TABLE job_destinations DROP COLUMN restore_test_files;
+ALTER TABLE job_destinations DROP COLUMN restore_test_status;
+ALTER TABLE policy_destinations DROP COLUMN last_restore_test_passed_at;
+ALTER TABLE policy_destinations DROP COLUMN last_restore_test_job_id;
+ALTER TABLE policy_destinations DROP COLUMN last_restore_test_status;
+ALTER TABLE policy_destinations DROP COLUMN last_restore_test_at;
+ALTER TABLE policies DROP COLUMN restore_test_healthcheck_url;
+ALTER TABLE policies DROP COLUMN restore_test_max_bytes;
+ALTER TABLE policies DROP COLUMN restore_test_schedule;
+ALTER TABLE policies DROP COLUMN restore_test_mode;

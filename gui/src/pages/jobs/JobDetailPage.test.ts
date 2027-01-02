@@ -63,6 +63,22 @@ async function mountJob() {
   return wrapper
 }
 
+// mountTestJob shows a job with one destination, overridden by dest.
+async function mountTestJob(fields: Record<string, unknown>, dest: Record<string, unknown>) {
+  const at = '2026-12-27T05:00:00Z'
+  vi.mocked(api).mockImplementation(async (url: string) => String(url).includes('/logs')
+    ? { data: [] }
+    : {
+        data: {
+          id: 'j1', policy_name: 'web', agent_name: 'web-01', status: 'succeeded', error: '', params: null,
+          created_at: at, started_at: at, ended_at: at, command_sources: [], ...fields,
+          destinations: [{ id: 'jd1', destination_name: 'nas', status: 'succeeded', size_bytes: 2048, error: '', started_at: at, ended_at: at, ...dest }],
+        },
+      })
+  const { wrapper } = await mountPage(JobDetailPage, { path: '/jobs/j1' })
+  return wrapper
+}
+
 describe('JobDetailPage', () => {
   beforeEach(() => vi.mocked(api).mockReset())
 
@@ -77,5 +93,35 @@ describe('JobDetailPage', () => {
     const alert = wrapper.get('[role="alert"]')
     expect(alert.text()).toContain('No repository was found at this location.')
     expect(alert.get('[data-testid="error-details"]').text()).toContain('backup to destination usb-disk failed')
+  })
+
+  it('shows what a restore test restored and each snapshot it could not test', async () => {
+    const wrapper = await mountTestJob(
+      { type: 'restore_test', params: { mode: 'restore_verify', max_bytes: 2 ** 30 } },
+      {
+        error: 'snapshot 1a2b3c4d: no file of /srv/media fits; command source "app-db" (snapshot 5e6f7a8b): dump.sql is larger than the limit',
+        restore_test: { status: 'skipped_size', files: 12, bytes: 1536 },
+      },
+    )
+    expect(wrapper.get('[data-testid="job-params"]').text()).toBe('Restore test: Restore and verify, up to 1 GiB per snapshot')
+    expect(wrapper.text()).toContain('Tested')
+    expect(wrapper.text()).toContain('Partly tested')
+    expect(wrapper.text()).toContain('12 files, 1.5 KB')
+    expect(wrapper.findAll('[data-testid="restore-test-problem"]').map(p => p.text())).toEqual([
+      'snapshot 1a2b3c4d: no file of /srv/media fits',
+      'command source "app-db" (snapshot 5e6f7a8b): dump.sql is larger than the limit',
+    ])
+  })
+
+  it('shows the state of a restore test without a result yet', async () => {
+    const wrapper = await mountTestJob({ type: 'restore_test', status: 'cancelled' }, { status: 'cancelled' })
+    expect(wrapper.find('tbody [data-status]').text()).toBe('Cancelled')
+    expect(wrapper.text()).not.toContain('2 KB')
+  })
+
+  it('still shows the size a backup added', async () => {
+    const wrapper = await mountTestJob({ type: 'backup' }, {})
+    expect(wrapper.text()).toContain('Added')
+    expect(wrapper.text()).toContain('2 KB')
   })
 })

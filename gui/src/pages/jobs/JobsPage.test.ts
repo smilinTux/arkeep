@@ -70,6 +70,16 @@ describe('JobsPage', () => {
     expect(wrapper.text()).not.toContain('stale-page-1')
   })
 
+  it('names and filters restore tests', async () => {
+    list.mockResolvedValue({ data: { items: [{ id: 'j1', policy_name: 'web', status: 'succeeded', type: 'restore_test', created_at: '2026-01-01T00:00:00Z' }], total: 1 } })
+    const { wrapper } = await mountPage(JobsPage, { path: '/jobs' })
+    expect(wrapper.get('tbody').text()).toContain('Restore test')
+
+    wrapper.findAllComponents({ name: 'Select' }).find((s) => s.find('[data-testid="type-filter"]').exists())!.vm.$emit('update:modelValue', 'restore_test')
+    await settle()
+    expect(list.mock.lastCall![0]).toContain('type=restore_test')
+  })
+
   it('keeps an earlier answer when a later request fails', async () => {
     list.mockResolvedValueOnce(jobsResponse('first'))
     const { wrapper } = await mountPage(JobsPage, { path: '/jobs' })

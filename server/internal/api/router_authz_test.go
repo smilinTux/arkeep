@@ -44,6 +44,7 @@ func TestRouter_UserRoleIsReadOnly(t *testing.T) {
 		{http.MethodGet, "/api/v1/destinations/" + id + "/usage"},
 		{http.MethodPost, "/api/v1/policies"},
 		{http.MethodPatch, "/api/v1/policies/" + id},
+		{http.MethodPost, "/api/v1/policies/" + id + "/trigger-restore-test"},
 		{http.MethodPost, "/api/v1/jobs/" + id + "/cancel"},
 		{http.MethodGet, "/api/v1/snapshots/" + id + "/browse"},
 		{http.MethodPost, "/api/v1/settings/smtp/test"},
@@ -109,6 +110,7 @@ var publicRoutes = []string{
 // purpose: a route added there changes this test too.
 var operateRoutes = []string{
 	"POST /api/v1/policies/{id}/trigger",
+	"POST /api/v1/policies/{id}/trigger-restore-test",
 	"POST /api/v1/destinations/{id}/trigger-retention",
 	"POST /api/v1/destinations/{id}/trigger-check",
 	"POST /api/v1/destinations/{id}/sync",
@@ -119,7 +121,7 @@ var operateRoutes = []string{
 // sessionOnly reports whether a route manages accounts or credentials, and
 // so refuses every API token, whatever its scope (ADR 0030), or is one of the
 // server self-backup and recovery kit routes, which refuse them too, GET
-// included (ADR 0033).
+// included (ADR 0100).
 func sessionOnly(method, pattern string) bool {
 	switch {
 	case strings.HasPrefix(pattern, "/api/v1/users/me/api-tokens"),

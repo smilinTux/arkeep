@@ -34,6 +34,7 @@ import (
 // that every entry is a route.
 var apiTokenOperateRoutes = map[string]bool{
 	"POST /api/v1/policies/{id}/trigger":               true,
+	"POST /api/v1/policies/{id}/trigger-restore-test":  true,
 	"POST /api/v1/destinations/{id}/trigger-retention": true,
 	"POST /api/v1/destinations/{id}/trigger-check":     true,
 	"POST /api/v1/destinations/{id}/sync":              true,

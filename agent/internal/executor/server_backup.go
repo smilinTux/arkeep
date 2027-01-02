@@ -34,7 +34,7 @@ type ServerBackupOpener interface {
 	OpenServerBackup(ctx context.Context, jobID string) (io.ReadCloser, error)
 }
 
-// executeServerBackup backs up the Arkeep server (ADR 0033): it streams the
+// executeServerBackup backs up the Arkeep server (ADR 0100): it streams the
 // archive the server produces straight into restic, without a temporary file
 // on this host, then forgets all but the newest KeepLast self-backups.
 func (e *Executor) executeServerBackup(ctx context.Context, job JobAssignment, sink LogSink, reporter StatusReporter) {

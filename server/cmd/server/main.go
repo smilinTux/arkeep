@@ -39,6 +39,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/prunescheduler"
 	"github.com/arkeep-io/arkeep/server/internal/recoverykit"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/restoretestscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
 	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
@@ -397,6 +398,24 @@ func run(ctx context.Context, cfg *config) error {
 		}
 	}()
 
+	// --- Restore test scheduler ---
+	// Has a sample of each policy's latest snapshots restored and checked on
+	// its own schedule (ADR 0033, issue #503).
+	restoreTestSched, err := restoretestscheduler.New(policyRepo, destinationRepo, snapshotRepo, jobRepo, agentRepo, agentMgr, logger)
+	if err != nil {
+		return fmt.Errorf("failed to create restore test scheduler: %w", err)
+	}
+	restoreTestSched.SetQueue(destQueue)
+	destQueue.RegisterStarter(db.JobTypeRestoreTest, restoreTestSched)
+	if err := restoreTestSched.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start restore test scheduler: %w", err)
+	}
+	defer func() {
+		if err := restoreTestSched.Stop(); err != nil {
+			logger.Warn("restore test scheduler shutdown error", zap.Error(err))
+		}
+	}()
+
 	// --- Prune scheduler ---
 	// Prunes each destination with its own prune schedule; its retention
 	// sweeps then only forget.
@@ -417,7 +436,7 @@ func run(ctx context.Context, cfg *config) error {
 
 	// --- Server self-backup ---
 	// Backs up the server's own database and data directory to a destination
-	// on a schedule, through that destination's maintenance agent (ADR 0033).
+	// on a schedule, through that destination's maintenance agent (ADR 0100).
 	// It runs only with auto-PKI, where the archive's recipient agent is
 	// identified by its certificate; the archive must then hold the CA, or a
 	// restored server could not recognise its agents.
@@ -493,6 +512,7 @@ func run(ctx context.Context, cfg *config) error {
 	sched.SetPinger(hcPinger)
 	retentionSched.SetPinger(hcPinger)
 	checkSched.SetPinger(hcPinger)
+	restoreTestSched.SetPinger(hcPinger)
 
 	// The queue reports a job that timed out waiting like any failed backup.
 	destQueue.SetNotificationService(notifService)
@@ -664,6 +684,7 @@ func run(ctx context.Context, cfg *config) error {
 		UpdateCheck:        cfg.updateCheck,
 
 		NotificationProviders: notificationProviderRepo,
+		RestoreTestScheduler:  restoreTestSched,
 	})
 	api.MountGUI(router, guiFS())
 

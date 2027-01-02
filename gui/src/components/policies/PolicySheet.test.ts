@@ -54,6 +54,51 @@ async function openAdvanced(wrapper: Awaited<ReturnType<typeof openCreate>>) {
   })
 }
 
+// fillValid fills every required field of a new policy.
+async function fillValid(wrapper: Awaited<ReturnType<typeof openCreate>>) {
+  await wrapper.find('#policy-name').setValue('Nightly')
+  wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'a1')
+  await wrapper.find('#source-path-0').setValue('/var/lib/data')
+  const dest = wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('Dest 1'))!
+  await dest.trigger('click')
+  await wrapper.find('#repo_password').setValue('long-enough')
+  await wrapper.find('#repo_password_confirm').setValue('long-enough')
+}
+
+// setUnit picks an option of the select whose trigger has the given id.
+async function setUnit(wrapper: Awaited<ReturnType<typeof openCreate>>, triggerId: string, unit: string) {
+  const select = wrapper.findAllComponents({ name: 'Select' }).find((s) => s.find(`#${triggerId}`).exists())!
+  select.vm.$emit('update:modelValue', unit)
+  await wrapper.vm.$nextTick()
+}
+
+// laptop is a policy from before restore tests existed.
+const laptop = {
+  id: 'p1', name: 'Laptop', agent_id: 'a1', agent_name: 'laptop', schedule: '0 2 * * *',
+  sources: '[{"type":"directory","path":"/home"}]', hook_pre_backup: '', hook_post_backup: '',
+  exclude_patterns: '[]', exclude_caches: false, exclude_if_present: '[]', one_file_system: false, enabled: true, resume_interrupted: true,
+  notify_on_success: 'inherit', notify_on_failure: 'inherit', healthcheck_url: '',
+  restore_test_mode: 'off', restore_test_schedule: '', restore_test_max_bytes: 2 ** 30, restore_test_healthcheck_url: '',
+  last_restore_test_at: null, last_restore_test_status: '', last_restore_test_passed_at: null, restore_test_overdue: false,
+  limit_upload_kib: 1536, limit_download_kib: 10240,
+  stale_after_hours: 0, stale_limit_hours: 0, stale_since: null,
+  destinations: [], last_run_at: null, next_run_at: null, created_at: '', updated_at: '',
+} satisfies Policy
+
+// openFrom mounts the sheet to edit or clone a stored policy. It reloads the
+// full record when it opens.
+async function openFrom(policy: Policy, prop: 'policy' | 'cloneFrom' = 'policy') {
+  const fallback = vi.mocked(api).getMockImplementation()!
+  vi.mocked(api).mockImplementation(async (url: string, opts?: unknown) =>
+    url === '/api/v1/policies/p1' ? { data: policy } : fallback(url, opts as never))
+  const { wrapper } = await mountPage(PolicySheet, {
+    props: { open: true, policy: null, [prop]: policy },
+    stubs: { AsyncCombobox: true },
+  })
+  await flushPromises()
+  return wrapper
+}
+
 describe('PolicySheet', () => {
   beforeEach(mockApi)
 
@@ -152,17 +197,6 @@ describe('PolicySheet', () => {
   })
 
   describe('exclude options', () => {
-    // fillValid fills every required field of a new policy.
-    async function fillValid(wrapper: Awaited<ReturnType<typeof openCreate>>) {
-      await wrapper.find('#policy-name').setValue('Nightly')
-      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'a1')
-      await wrapper.find('#source-path-0').setValue('/var/lib/data')
-      const dest = wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('Dest 1'))!
-      await dest.trigger('click')
-      await wrapper.find('#repo_password').setValue('long-enough')
-      await wrapper.find('#repo_password_confirm').setValue('long-enough')
-    }
-
     it('sends them off by default', async () => {
       const wrapper = await openCreate()
       await fillValid(wrapper)
@@ -311,24 +345,6 @@ describe('PolicySheet', () => {
   })
 
   describe('bandwidth limits', () => {
-    // fillValid fills every required field of a new policy.
-    async function fillValid(wrapper: Awaited<ReturnType<typeof openCreate>>) {
-      await wrapper.find('#policy-name').setValue('Nightly')
-      wrapper.findComponent({ name: 'AsyncCombobox' }).vm.$emit('update:model-value', 'a1')
-      await wrapper.find('#source-path-0').setValue('/var/lib/data')
-      const dest = wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('Dest 1'))!
-      await dest.trigger('click')
-      await wrapper.find('#repo_password').setValue('long-enough')
-      await wrapper.find('#repo_password_confirm').setValue('long-enough')
-    }
-
-    // setUnit picks a unit in the select whose trigger has the given id.
-    async function setUnit(wrapper: Awaited<ReturnType<typeof openCreate>>, triggerId: string, unit: string) {
-      const select = wrapper.findAllComponents({ name: 'Select' }).find((s) => s.find(`#${triggerId}`).exists())!
-      select.vm.$emit('update:modelValue', unit)
-      await wrapper.vm.$nextTick()
-    }
-
     it('sends no limit by default', async () => {
       const wrapper = await openCreate()
       await fillValid(wrapper)
@@ -367,24 +383,7 @@ describe('PolicySheet', () => {
     })
 
     it('shows a stored limit in the largest whole unit', async () => {
-      const policy = {
-        id: 'p1', name: 'Laptop', agent_id: 'a1', agent_name: 'laptop', schedule: '0 2 * * *',
-        sources: '[{"type":"directory","path":"/home"}]', hook_pre_backup: '', hook_post_backup: '',
-        exclude_patterns: '[]', exclude_caches: false, exclude_if_present: '[]', one_file_system: false, enabled: true, resume_interrupted: true,
-        notify_on_success: 'inherit', notify_on_failure: 'inherit', healthcheck_url: '',
-        limit_upload_kib: 1536, limit_download_kib: 10240,
-        stale_after_hours: -1, stale_limit_hours: 48, stale_since: null,
-        destinations: [], last_run_at: null, next_run_at: null, created_at: '', updated_at: '',
-      } satisfies Policy
-      // The sheet reloads the full record when it opens.
-      const fallback = vi.mocked(api).getMockImplementation()!
-      vi.mocked(api).mockImplementation(async (url: string, opts?: unknown) =>
-        url === '/api/v1/policies/p1' ? { data: policy } : fallback(url, opts as never))
-      const { wrapper } = await mountPage(PolicySheet, {
-        props: { open: true, policy },
-        stubs: { AsyncCombobox: true },
-      })
-      await flushPromises()
+      const wrapper = await openFrom({ ...laptop, stale_after_hours: -1, stale_limit_hours: 48 })
       await openAdvanced(wrapper)
 
       expect((wrapper.find('#limit-upload').element as HTMLInputElement).value).toBe('1536')
@@ -413,7 +412,7 @@ describe('PolicySheet', () => {
         stubs: { AsyncCombobox: true },
       })
       const links = wrapper.findAll('[data-testid^="section-link-"]').map((l) => l.text())
-      expect(links).toEqual(['General', 'Sources', 'Schedule', 'Destinations', 'Advanced'])
+      expect(links).toEqual(['General', 'Sources', 'Schedule', 'Destinations', 'Restore test', 'Advanced'])
       expect(wrapper.find('#repo_password').exists()).toBe(false)
     })
 
@@ -451,6 +450,109 @@ describe('PolicySheet', () => {
       await area.setValue('*.log\n# a comment\n**/.cache')
       await excludes.trigger('click')
       await vi.waitFor(() => expect(excludes.text()).toContain('2 patterns'))
+    })
+  })
+
+  describe('restore tests', () => {
+    const tested = {
+      ...laptop, restore_test_mode: 'restore_verify', restore_test_schedule: '0 6 1 * *',
+      restore_test_max_bytes: 300 * 2 ** 20, destinations: [{
+        destination_id: 'd1', destination_name: 'Dest 1', priority: 1, last_restore_test_at: null,
+        last_restore_test_status: '', last_restore_test_job_id: '', last_restore_test_passed_at: null,
+      }],
+    } satisfies Policy
+
+    // signIn sets the role of the user of the sheet mounted last.
+    function signIn(role: 'admin' | 'user') {
+      useAuthStore().user = { id: 'u1', email: 'jane@example.com', display_name: 'Jane', role } as User
+    }
+
+    function restoreTestFields(body: Record<string, unknown> | undefined) {
+      return Object.fromEntries(Object.entries(body ?? {}).filter(([key]) => key.startsWith('restore_test_')))
+    }
+
+    it('tests a new policy every Sunday by default', async () => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await submitForm(wrapper)
+      expect(restoreTestFields(createBody())).toEqual({
+        restore_test_mode: 'restore', restore_test_schedule: '0 5 * * 0', restore_test_max_bytes: 2 ** 30,
+      })
+    })
+
+    it('sends the values an admin set', async () => {
+      const wrapper = await openCreate()
+      signIn('admin')
+      await fillValid(wrapper)
+      await setUnit(wrapper, 'restore-test-mode', 'restore_verify')
+      await wrapper.find('#restore-test-schedule').setValue('30 4 * * *')
+      await wrapper.find('#restore-test-size').setValue('500')
+      await setUnit(wrapper, 'restore-test-size-unit', 'MiB')
+      await wrapper.find('#restore-test-healthcheck-url').setValue('https://hc.example.com/abc')
+      await submitForm(wrapper)
+      expect(restoreTestFields(createBody())).toEqual({
+        restore_test_mode: 'restore_verify', restore_test_schedule: '30 4 * * *',
+        restore_test_max_bytes: 500 * 2 ** 20, restore_test_healthcheck_url: 'https://hc.example.com/abc',
+      })
+    })
+
+    it('hides and ignores the details while the tests are off', async () => {
+      const wrapper = await openCreate()
+      await fillValid(wrapper)
+      await wrapper.find('#restore-test-size').setValue('')
+      await setUnit(wrapper, 'restore-test-mode', 'off')
+      expect(wrapper.find('#restore-test-schedule').exists()).toBe(false)
+      await submitForm(wrapper)
+      expect(restoreTestFields(createBody())).toEqual({ restore_test_mode: 'off' })
+    })
+
+    it.each([
+      ['no schedule', 'restore-test-schedule', '', 'Schedule is required'],
+      ['no size', 'restore-test-size', '', 'A value is required'],
+      ['a size above 1 TiB', 'restore-test-size', '1025', 'Must be a whole number between 1 and 1024'],
+      ['a fractional size', 'restore-test-size', '1.5', 'Must be a whole number between 1 and 1024'],
+      ['a ping URL that is no URL', 'restore-test-healthcheck-url', 'hc-ping.com/abc', 'http'],
+    ])('rejects %s', async (_, field, value, message) => {
+      const wrapper = await openCreate()
+      signIn('admin')
+      await fillValid(wrapper)
+      await wrapper.find(`#${field}`).setValue(value)
+      await submitForm(wrapper)
+      expect(wrapper.find('[data-testid="restore-test-section"] [data-slot="field-error"]').text()).toContain(message)
+      expect(createBody()).toBeUndefined()
+    })
+
+    it('leaves an existing policy off, with the defaults ready', async () => {
+      const wrapper = await openFrom(laptop)
+      expect(wrapper.find('#restore-test-schedule').exists()).toBe(false)
+      await setUnit(wrapper, 'restore-test-mode', 'restore')
+      expect((wrapper.find('#restore-test-schedule').element as HTMLInputElement).value).toBe('0 5 * * 0')
+      expect((wrapper.find('#restore-test-size').element as HTMLInputElement).value).toBe('1')
+    })
+
+    it.each<[string, Policy, Record<string, unknown>]>([
+      ['the settings of the source', tested, {
+        restore_test_mode: 'restore_verify', restore_test_schedule: '0 6 1 * *', restore_test_max_bytes: 300 * 2 ** 20,
+      }],
+      ['tests that are off', { ...tested, restore_test_mode: 'off' }, { restore_test_mode: 'off' }],
+    ])('clones %s', async (_, source, want) => {
+      const wrapper = await openFrom(source, 'cloneFrom')
+      await wrapper.find('#repo_password').setValue('long-enough')
+      await wrapper.find('#repo_password_confirm').setValue('long-enough')
+      await submitForm(wrapper)
+      expect(restoreTestFields(createBody())).toEqual(want)
+    })
+
+    it('warns when the agent is too old, unless the tests are off', async () => {
+      const wrapper = await openCreate()
+      const warning = '[data-testid="restore-test-agent-warning"]'
+      const agents = wrapper.findComponent({ name: 'AsyncCombobox' })
+      agents.vm.$emit('update:item', { id: 'a1', name: 'web-01', restore_test_available: false })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find(warning).text()).toContain('web-01')
+
+      await setUnit(wrapper, 'restore-test-mode', 'off')
+      expect(wrapper.find(warning).exists()).toBe(false)
     })
   })
 })

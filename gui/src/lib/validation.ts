@@ -43,6 +43,22 @@ export function splitRateKiB(kib: number): { amount: number; unit: RateUnit } {
   return { amount: kib, unit: 'KiB' }
 }
 
+// MAX_RESTORE_TEST_BYTES mirrors restoretestscheduler.MaxMaxBytes on the
+// server: the largest size limit of a restore test (1 TiB). The smallest is
+// 1 MiB.
+export const MAX_RESTORE_TEST_BYTES = 2 ** 40
+
+// SIZE_UNITS are the units that limit is typed in, with their size in bytes.
+export const SIZE_UNITS = { MiB: 2 ** 20, GiB: 2 ** 30 } as const
+export type SizeUnit = keyof typeof SIZE_UNITS
+
+// splitBytes shows a stored size in the largest unit that keeps it a whole
+// number. One set through the API that is no whole number of MiB is rounded.
+export function splitBytes(bytes: number): { amount: number; unit: SizeUnit } {
+  if (bytes > 0 && bytes % SIZE_UNITS.GiB === 0) return { amount: bytes / SIZE_UNITS.GiB, unit: 'GiB' }
+  return { amount: Math.round(bytes / SIZE_UNITS.MiB), unit: 'MiB' }
+}
+
 // MAX_RETENTION_KEEP mirrors maxRetentionKeep on the server: the largest
 // keep-last/hourly/daily/weekly/monthly/yearly value of a retention.
 export const MAX_RETENTION_KEEP = 1000

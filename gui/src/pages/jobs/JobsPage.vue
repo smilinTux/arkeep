@@ -87,7 +87,7 @@ const page = ref(Number(route.query.page) || 1)
 
 // The statuses and types offered, in the order they are shown.
 const STATUSES: JobStatus[] = ['running', 'pending', 'waiting', 'succeeded', 'failed', 'interrupted', 'cancelled']
-const TYPES: JobType[] = ['backup', 'restore', 'retention', 'check', 'repair', 'prune']
+const TYPES: JobType[] = ['backup', 'restore', 'retention', 'check', 'repair', 'prune', 'restore_test']
 
 function dayFromQuery(day: unknown): string {
     return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : ''

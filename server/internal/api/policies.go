@@ -19,8 +19,10 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/healthcheck"
 	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/restoretestscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
 	"github.com/arkeep-io/arkeep/server/internal/staleness"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 )
 
 // PolicyHandler groups all policy-related HTTP handlers.
@@ -30,22 +32,26 @@ type PolicyHandler struct {
 	jobRepo   repositories.JobRepository
 	destRepo  repositories.DestinationRepository
 	scheduler *scheduler.Scheduler
-	pinger    *healthcheck.Pinger // may be nil
-	auditRepo repositories.AuditRepository
-	logger    *zap.Logger
+	// restoreTests may be nil: restore tests then cannot be run.
+	restoreTests *restoretestscheduler.RestoreTestScheduler
+	pinger       *healthcheck.Pinger // may be nil
+	auditRepo    repositories.AuditRepository
+	logger       *zap.Logger
 }
 
 // NewPolicyHandler creates a new PolicyHandler.
-func NewPolicyHandler(repo repositories.PolicyRepository, agentRepo repositories.AgentRepository, jobRepo repositories.JobRepository, destRepo repositories.DestinationRepository, sched *scheduler.Scheduler, pinger *healthcheck.Pinger, auditRepo repositories.AuditRepository, logger *zap.Logger) *PolicyHandler {
+func NewPolicyHandler(repo repositories.PolicyRepository, agentRepo repositories.AgentRepository, jobRepo repositories.JobRepository, destRepo repositories.DestinationRepository, sched *scheduler.Scheduler, restoreTests *restoretestscheduler.RestoreTestScheduler, pinger *healthcheck.Pinger, auditRepo repositories.AuditRepository, logger *zap.Logger) *PolicyHandler {
 	return &PolicyHandler{
 		repo:      repo,
 		agentRepo: agentRepo,
 		jobRepo:   jobRepo,
 		destRepo:  destRepo,
 		scheduler: sched,
-		pinger:    pinger,
-		auditRepo: auditRepo,
-		logger:    logger.Named("policy_handler"),
+
+		restoreTests: restoreTests,
+		pinger:       pinger,
+		auditRepo:    auditRepo,
+		logger:       logger.Named("policy_handler"),
 	}
 }
 
@@ -59,6 +65,13 @@ type policyDestinationResponse struct {
 	DestinationID   string `json:"destination_id"`
 	DestinationName string `json:"destination_name"`
 	Priority        int    `json:"priority"`
+	// LastRestoreTest* describe the last restore test of the policy on this
+	// destination (ADR 0033): the status is passed, skipped_size,
+	// skipped_disk or failed, "" when there was none.
+	LastRestoreTestAt       *string `json:"last_restore_test_at"`
+	LastRestoreTestStatus   string  `json:"last_restore_test_status"`
+	LastRestoreTestJobID    string  `json:"last_restore_test_job_id"`
+	LastRestoreTestPassedAt *string `json:"last_restore_test_passed_at"`
 }
 
 // policyResponse is the JSON representation of a policy.
@@ -93,13 +106,31 @@ type policyResponse struct {
 	// else hours), StaleLimitHours the limit in effect in hours (0 when the
 	// policy is not watched) and StaleSince when the current breach was
 	// reported (null if none).
-	StaleAfterHours int                         `json:"stale_after_hours"`
-	StaleLimitHours int                         `json:"stale_limit_hours"`
-	StaleSince      *string                     `json:"stale_since"`
-	Destinations    []policyDestinationResponse `json:"destinations"`
-	LastRunAt       *string                     `json:"last_run_at"`
-	NextRunAt       *string                     `json:"next_run_at"`
-	CreatedAt       string                      `json:"created_at"`
+	StaleAfterHours int     `json:"stale_after_hours"`
+	StaleLimitHours int     `json:"stale_limit_hours"`
+	StaleSince      *string `json:"stale_since"`
+	// RestoreTestMode (off, restore or restore_verify), RestoreTestSchedule
+	// (cron), RestoreTestMaxBytes (size limit of the sample restored from each
+	// snapshot) and RestoreTestHealthcheckURL are the settings of the
+	// automatic restore tests (ADR 0033).
+	RestoreTestMode           string `json:"restore_test_mode"`
+	RestoreTestSchedule       string `json:"restore_test_schedule"`
+	RestoreTestMaxBytes       int64  `json:"restore_test_max_bytes"`
+	RestoreTestHealthcheckURL string `json:"restore_test_healthcheck_url"`
+	// LastRestoreTestStatus is the worst of the last results of the policy's
+	// enabled destinations ("" when there is none), LastRestoreTestAt the end
+	// of the most recent test, and LastRestoreTestPassedAt since when every
+	// one of them has a test that passed (null while one never did).
+	LastRestoreTestAt       *string `json:"last_restore_test_at"`
+	LastRestoreTestStatus   string  `json:"last_restore_test_status"`
+	LastRestoreTestPassedAt *string `json:"last_restore_test_passed_at"`
+	// RestoreTestOverdue is true when that is longer ago than the schedule
+	// allows, with one missed run tolerated.
+	RestoreTestOverdue bool                        `json:"restore_test_overdue"`
+	Destinations       []policyDestinationResponse `json:"destinations"`
+	LastRunAt          *string                     `json:"last_run_at"`
+	NextRunAt          *string                     `json:"next_run_at"`
+	CreatedAt          string                      `json:"created_at"`
 	// RecentJobs holds the policy's latest backup runs, newest first. Only
 	// the list endpoint fills it; it is omitted elsewhere.
 	RecentJobs []policyRecentJobResponse `json:"recent_jobs,omitempty"`
@@ -175,8 +206,13 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 		LimitDownloadKiB:  p.LimitDownloadKiB,
 		StaleAfterHours:   p.StaleAfterHours,
 		StaleSince:        formatOptionalTime(p.StaleSince),
-		Destinations:      make([]policyDestinationResponse, len(destinations)),
-		CreatedAt:         p.CreatedAt.UTC().Format(time.RFC3339),
+
+		RestoreTestMode:           p.RestoreTestMode,
+		RestoreTestSchedule:       p.RestoreTestSchedule,
+		RestoreTestMaxBytes:       p.RestoreTestMaxBytes,
+		RestoreTestHealthcheckURL: p.RestoreTestHealthcheckURL,
+		Destinations:              make([]policyDestinationResponse, len(destinations)),
+		CreatedAt:                 p.CreatedAt.UTC().Format(time.RFC3339),
 	}
 	if p.Enabled {
 		resp.StaleLimitHours = hours(staleness.Limit(p.StaleAfterHours, p.Schedule, time.Local, time.Now()))
@@ -188,8 +224,14 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 			DestinationID:   pd.DestinationID.String(),
 			DestinationName: pd.DestinationName,
 			Priority:        pd.Priority,
+
+			LastRestoreTestAt:       formatOptionalTime(pd.LastRestoreTestAt),
+			LastRestoreTestStatus:   pd.LastRestoreTestStatus,
+			LastRestoreTestJobID:    uuidString(pd.LastRestoreTestJobID),
+			LastRestoreTestPassedAt: formatOptionalTime(pd.LastRestoreTestPassedAt),
 		}
 	}
+	resp.setRestoreTests(p, destinations, time.Now())
 
 	if p.LastRunAt != nil {
 		s := p.LastRunAt.UTC().Format(time.RFC3339)
@@ -205,8 +247,21 @@ func policyToResponse(p *db.Policy, destinations []repositories.PolicyDestinatio
 	return resp
 }
 
+// setRestoreTests fills in what the last restore tests of the policy's
+// destinations say about the policy as a whole.
+func (resp *policyResponse) setRestoreTests(p *db.Policy, destinations []repositories.PolicyDestinationWithName, now time.Time) {
+	sum := restoretestscheduler.Summarize(destinations)
+	resp.LastRestoreTestStatus = sum.Status
+	resp.LastRestoreTestAt = formatOptionalTime(sum.TestedAt)
+	resp.LastRestoreTestPassedAt = formatOptionalTime(sum.PassedAt)
+	if restoretestscheduler.Scheduled(p) && sum.PassedAt != nil {
+		limit := staleness.Limit(db.StaleAuto, p.RestoreTestSchedule, time.Local, now)
+		resp.RestoreTestOverdue = limit > 0 && now.Sub(*sum.PassedAt) > limit
+	}
+}
+
 // forReader removes from a policy response what only admins may read: the
-// hook commands, the commands of command sources and the healthcheck URL.
+// hook commands, the commands of command sources and the healthcheck URLs.
 // Hooks and command sources often carry database passwords inline, and the
 // Healthchecks.io ping URL is itself the credential that reports a backup's
 // outcome. The read-only user role still sees which sources a policy has.
@@ -217,6 +272,7 @@ func (resp policyResponse) forReader(r *http.Request) policyResponse {
 	resp.HookPreBackup = ""
 	resp.HookPostBackup = ""
 	resp.HealthcheckURL = ""
+	resp.RestoreTestHealthcheckURL = ""
 	resp.Sources = policyutil.WithoutCommands(resp.Sources)
 	return resp
 }
@@ -232,7 +288,8 @@ type listPoliciesResponse struct {
 // -----------------------------------------------------------------------------
 
 // List handles GET /api/v1/policies.
-// Destinations are not preloaded in list view to keep the query lightweight.
+// Destinations are left out of the list; only the summary of their restore
+// tests is in it.
 // Use GET /api/v1/policies/{id} to retrieve a single policy with destinations.
 // Supports ?sort= (name, agent, status) with ?order=desc.
 func (h *PolicyHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -287,9 +344,18 @@ func (h *PolicyHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	destinations, err := h.repo.ListDestinationsByPolicies(r.Context(), policyIDs)
+	if err != nil {
+		h.logger.Error("failed to list the destinations of policies", zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	now := time.Now()
 	items := make([]policyResponse, len(policies))
 	for i := range policies {
 		items[i] = policyToResponse(&policies[i], nil, agentNameByID[policies[i].AgentID.String()]).forReader(r)
+		items[i].setRestoreTests(&policies[i], destinations[policies[i].ID], now)
 		jobs := recentJobs[policies[i].ID]
 		items[i].RecentJobs = make([]policyRecentJobResponse, len(jobs))
 		for k := range jobs {
@@ -338,6 +404,58 @@ type createPolicyRequest struct {
 	// derived from the schedule.
 	StaleAfterHours *int                      `json:"stale_after_hours"`
 	Destinations    []destinationEntryRequest `json:"destinations"`
+	restoreTestRequest
+}
+
+// restoreTestRequest holds the restore test settings of a create or update
+// request. All are optional: on create, an omitted mode means
+// restoretest.ModeRestore, so that a new policy is tested weekly; on update,
+// omitted means unchanged.
+type restoreTestRequest struct {
+	Mode     *string `json:"restore_test_mode"`
+	Schedule *string `json:"restore_test_schedule"`
+	MaxBytes *int64  `json:"restore_test_max_bytes"`
+	// HealthcheckURL is an optional Healthchecks.io ping URL (admin only).
+	HealthcheckURL *string `json:"restore_test_healthcheck_url"`
+}
+
+// applyRestoreTests validates the settings and writes them to p. Turning the
+// tests on without a schedule gives them restoretestscheduler.DefaultSchedule.
+func (req restoreTestRequest) applyRestoreTests(p *db.Policy) error {
+	if req.Mode != nil {
+		p.RestoreTestMode = *req.Mode
+	}
+	if req.Schedule != nil {
+		p.RestoreTestSchedule = *req.Schedule
+	}
+	if req.MaxBytes != nil {
+		p.RestoreTestMaxBytes = *req.MaxBytes
+	}
+	if req.HealthcheckURL != nil {
+		if *req.HealthcheckURL != "" {
+			if err := healthcheck.ValidateURL(*req.HealthcheckURL); err != nil {
+				return fmt.Errorf("restore_test_healthcheck_url: %w", err)
+			}
+		}
+		p.RestoreTestHealthcheckURL = *req.HealthcheckURL
+	}
+
+	switch p.RestoreTestMode {
+	case restoretest.ModeOff:
+	case restoretest.ModeRestore, restoretest.ModeRestoreVerify:
+		p.RestoreTestSchedule = cmp.Or(p.RestoreTestSchedule, restoretestscheduler.DefaultSchedule)
+	default:
+		return fmt.Errorf("restore_test_mode must be one of %q, %q, %q", restoretest.ModeOff, restoretest.ModeRestore, restoretest.ModeRestoreVerify)
+	}
+	if p.RestoreTestSchedule != "" {
+		if err := validateSchedule(p.RestoreTestSchedule); err != nil {
+			return fmt.Errorf("restore_test_schedule: %w", err)
+		}
+	}
+	if p.RestoreTestMaxBytes < restoretestscheduler.MinMaxBytes || p.RestoreTestMaxBytes > restoretestscheduler.MaxMaxBytes {
+		return fmt.Errorf("restore_test_max_bytes must be between %d and %d", restoretestscheduler.MinMaxBytes, restoretestscheduler.MaxMaxBytes)
+	}
+	return nil
 }
 
 // destinationEntryRequest represents a single destination entry in a create/update request.
@@ -385,7 +503,7 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// The server sends requests to the ping URL, from inside the network it runs
 	// in — only admins may point it somewhere.
-	if req.HealthcheckURL != "" && !isAdmin(r) {
+	if (req.HealthcheckURL != "" || req.restoreTestRequest.HealthcheckURL != nil) && !isAdmin(r) {
 		ErrForbidden(w)
 		return
 	}
@@ -431,6 +549,13 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		LimitUploadKiB:    req.LimitUploadKiB,
 		LimitDownloadKiB:  req.LimitDownloadKiB,
 		StaleAfterHours:   db.StaleAuto,
+
+		RestoreTestMode:     restoretest.ModeRestore,
+		RestoreTestMaxBytes: restoretest.DefaultMaxBytes,
+	}
+	if err := req.applyRestoreTests(policy); err != nil {
+		ErrBadRequest(w, err.Error())
+		return
 	}
 	if req.StaleAfterHours != nil {
 		policy.StaleAfterHours = *req.StaleAfterHours
@@ -461,12 +586,28 @@ func (h *PolicyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.syncRestoreTests(full)
+
 	agentName := ""
 	if agent, err := h.agentRepo.GetByID(r.Context(), policy.AgentID); err == nil {
 		agentName = agent.Name
 	}
 	logAudit(r, h.auditRepo, h.logger, "policy.create", "policy", policy.ID.String(), map[string]any{"name": policy.Name, "schedule": policy.Schedule, "enabled": policy.Enabled})
 	Created(w, policyToResponse(full, destinations, agentName))
+}
+
+// syncRestoreTests makes the restore test scheduler follow a policy that was
+// saved. Non-fatal, as for the backup scheduler.
+func (h *PolicyHandler) syncRestoreTests(p *db.Policy) {
+	if h.restoreTests == nil {
+		return
+	}
+	if err := h.restoreTests.UpdatePolicy(p); err != nil {
+		h.logger.Error("failed to sync the restore test scheduler",
+			zap.String("policy_id", p.ID.String()),
+			zap.Error(err),
+		)
+	}
 }
 
 // policyDestinations checks the destination entries of a create or update
@@ -585,6 +726,7 @@ type updatePolicyRequest struct {
 	LimitDownloadKiB  *int                      `json:"limit_download_kib"`
 	StaleAfterHours   *int                      `json:"stale_after_hours"`
 	Destinations      []destinationEntryRequest `json:"destinations"`
+	restoreTestRequest
 }
 
 // Update handles PATCH /api/v1/policies/{id}.
@@ -766,6 +908,16 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		policy.StaleAfterHours = *req.StaleAfterHours
 	}
 
+	// The server sends requests to the ping URL: only admins may change it.
+	if u := req.restoreTestRequest.HealthcheckURL; u != nil && *u != policy.RestoreTestHealthcheckURL && !isAdmin(r) {
+		ErrForbidden(w)
+		return
+	}
+	if err := req.applyRestoreTests(policy); err != nil {
+		ErrBadRequest(w, err.Error())
+		return
+	}
+
 	var dests []db.PolicyDestination // nil leaves the destinations unchanged
 	if len(req.Destinations) > 0 {
 		if dests, ok = h.policyDestinations(w, r, req.Destinations); !ok {
@@ -799,6 +951,8 @@ func (h *PolicyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
+	h.syncRestoreTests(policy)
+
 	logAudit(r, h.auditRepo, h.logger, "policy.update", "policy", id.String(), map[string]any{"name": policy.Name, "enabled": policy.Enabled})
 	Ok(w, policyToResponse(policy, destinations, ""))
 }
@@ -826,6 +980,10 @@ func (h *PolicyHandler) Delete(w http.ResponseWriter, r *http.Request) {
 			zap.String("policy_id", id.String()),
 			zap.Error(err),
 		)
+	}
+
+	if h.restoreTests != nil {
+		h.restoreTests.RemovePolicy(id)
 	}
 
 	logAudit(r, h.auditRepo, h.logger, "policy.delete", "policy", id.String(), map[string]any{})
@@ -894,6 +1052,74 @@ func (h *PolicyHandler) Trigger(w http.ResponseWriter, r *http.Request) {
 
 	logAudit(r, h.auditRepo, h.logger, "policy.trigger", "policy", id.String(), map[string]any{"job_id": job.ID.String()})
 	Ok(w, map[string]string{"job_id": job.ID.String()})
+}
+
+// restoreTestTriggerResponse lists what became of each enabled destination of
+// the policy: the job that tests it, or why there is none.
+type restoreTestTriggerResponse struct {
+	Jobs    []restoreTestTriggerJob     `json:"jobs"`
+	Skipped []restoreTestTriggerSkipped `json:"skipped"`
+}
+
+type restoreTestTriggerJob struct {
+	DestinationID   string `json:"destination_id"`
+	DestinationName string `json:"destination_name"`
+	JobID           string `json:"job_id"`
+}
+
+type restoreTestTriggerSkipped struct {
+	DestinationID   string `json:"destination_id"`
+	DestinationName string `json:"destination_name"`
+	Reason          string `json:"reason"`
+}
+
+// TriggerRestoreTest handles POST /api/v1/policies/{id}/trigger-restore-test
+// (admin only). It tests every enabled destination of the policy now,
+// bypassing the schedule of the restore tests. It answers 409 when no test
+// could be started.
+func (h *PolicyHandler) TriggerRestoreTest(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	if h.restoreTests == nil {
+		ErrServiceUnavailable(w, "restore tests are not available")
+		return
+	}
+
+	results, err := h.restoreTests.TriggerNow(r.Context(), id)
+	switch {
+	case errors.Is(err, repositories.ErrNotFound):
+		ErrNotFound(w)
+		return
+	case errors.Is(err, restoretestscheduler.ErrOff):
+		ErrConflict(w, "Restore tests are off for this policy. Turn them on to run one.")
+		return
+	case err != nil:
+		h.logger.Error("failed to trigger the restore tests", zap.String("policy_id", id.String()), zap.Error(err))
+		ErrInternal(w)
+		return
+	}
+
+	resp := restoreTestTriggerResponse{Jobs: []restoreTestTriggerJob{}, Skipped: []restoreTestTriggerSkipped{}}
+	jobIDs := []string{}
+	reasons := []string{}
+	for _, res := range results {
+		if res.Err != nil {
+			resp.Skipped = append(resp.Skipped, restoreTestTriggerSkipped{res.DestinationID.String(), res.DestinationName, res.Err.Error()})
+			reasons = append(reasons, res.DestinationName+": "+res.Err.Error())
+			continue
+		}
+		resp.Jobs = append(resp.Jobs, restoreTestTriggerJob{res.DestinationID.String(), res.DestinationName, res.Job.ID.String()})
+		jobIDs = append(jobIDs, res.Job.ID.String())
+	}
+	if len(resp.Jobs) == 0 {
+		ErrConflict(w, cmp.Or(strings.Join(reasons, "; "), "The policy has no enabled destination."))
+		return
+	}
+
+	logAudit(r, h.auditRepo, h.logger, "policy.trigger_restore_test", "policy", id.String(), map[string]any{"job_ids": jobIDs})
+	Ok(w, resp)
 }
 
 // -----------------------------------------------------------------------------

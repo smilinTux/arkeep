@@ -33,7 +33,7 @@ const (
 // entry.
 const RecoveryKitTwoFactorCooloff = 24 * time.Hour
 
-// RecoveryKitHandler serves the break-glass recovery kit (ADR 0033). The kit
+// RecoveryKitHandler serves the break-glass recovery kit (ADR 0100). The kit
 // holds every repository password and the server key, so the export is
 // guarded more tightly than any other route: an admin, in an interactive
 // session (never an API token), with a local account, who types their current
@@ -172,7 +172,7 @@ func (h *RecoveryKitHandler) Export(w http.ResponseWriter, r *http.Request) {
 		logAuditDirect(r, h.audit, h.logger, user.ID, user.Email, "recovery_kit.export_failed", "settings", "recovery_kit", map[string]any{"reason": reason})
 	}
 	// An OIDC account has no password here to confirm, and Arkeep has no
-	// step-up through the identity provider (ADR 0033).
+	// step-up through the identity provider (ADR 0100).
 	if user.OIDCProvider != "" {
 		fail("oidc_account")
 		errJSON(w, http.StatusForbidden, "the recovery kit can only be exported by a local admin account, which confirms its password", "local_account_required")

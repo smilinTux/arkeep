@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // ServerBackupStatus is the dashboard line about Arkeep's own backup (ADR
-// 0033), for admins: last success, next run, and a warning when the
+// 0100), for admins: last success, next run, and a warning when the
 // self-backup is off or the recovery kit is missing or out of date. A failed
 // or overdue self-backup is on the fleet health's attention list instead,
 // with its actions. It hides itself when the status cannot be read.

@@ -45,6 +45,13 @@ interface DashboardData {
     // many of them failed their most recent check.
     checks_enabled: number
     checks_failed: number
+    // Restore tests (ADR 0033): policies with the tests on, and how many of
+    // them failed their last one, are overdue, or could not test everything.
+    // A policy counts once, in this order.
+    restore_tests_enabled: number
+    restore_tests_failed: number
+    restore_tests_overdue: number
+    restore_tests_incomplete: number
     // job_activity and size_activity (7 days) are not read here: the charts
     // fetch their own range (components/dashboard/ActivityCharts.vue).
 }
@@ -58,6 +65,16 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const data = ref<DashboardData | null>(null)
 const recentJobs = ref<Job[]>([])
+
+// The restore tests that did not fail but leave something untested.
+const restoreTestWarnings = computed(() => {
+    const overdue = data.value?.restore_tests_overdue ?? 0
+    const incomplete = data.value?.restore_tests_incomplete ?? 0
+    return [
+        ...(overdue > 0 ? [t('dashboard.restoreTestsOverdue', overdue)] : []),
+        ...(incomplete > 0 ? [t('dashboard.restoreTestsIncomplete', incomplete)] : []),
+    ]
+})
 
 // On a phone: policy and status on top, then type, agent, start and duration.
 const recentJobColumns = computed<ListColumn[]>(() => [
@@ -146,6 +163,25 @@ useLiveRefresh(['jobs', 'agents', 'policies', 'destinations', 'snapshots'], fetc
                     },
                 }) }}
                 <RouterLink to="/destinations" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewDestinations') }}</RouterLink>
+            </AlertDescription>
+        </Alert>
+
+        <!-- Restore tests (ADR 0033): a backup that could not be restored, or
+             that nothing tested lately -->
+        <Alert v-if="(data?.restore_tests_failed ?? 0) > 0" variant="destructive" data-testid="restore-tests-failed">
+            <AlertCircle class="size-4" />
+            <AlertDescription class="flex flex-wrap items-center gap-x-2">
+                {{ t('dashboard.restoreTestsFailed', data?.restore_tests_enabled ?? 0, {
+                    named: { failed: data?.restore_tests_failed },
+                }) }}
+                <RouterLink to="/policies" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewPolicies') }}</RouterLink>
+            </AlertDescription>
+        </Alert>
+        <Alert v-if="restoreTestWarnings.length" variant="warning" data-testid="restore-tests-warning">
+            <AlertTriangle class="size-4" />
+            <AlertDescription class="flex flex-wrap items-center gap-x-2">
+                <span v-for="warning in restoreTestWarnings" :key="warning">{{ warning }}</span>
+                <RouterLink to="/policies" class="underline underline-offset-4 font-medium">{{ t('dashboard.viewPolicies') }}</RouterLink>
             </AlertDescription>
         </Alert>
 

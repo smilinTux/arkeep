@@ -15,6 +15,7 @@
 package grpc
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"errors"
@@ -42,10 +43,12 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/notification"
 	"github.com/arkeep-io/arkeep/server/internal/policyutil"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/restoretestscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/selfbackup"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
 	"github.com/arkeep-io/arkeep/server/internal/websocket"
 	proto "github.com/arkeep-io/arkeep/shared/proto"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 	"github.com/google/uuid"
 )
 
@@ -90,13 +93,16 @@ type Server struct {
 	tlsKeyFile      string
 	autoCerts       *AutoCerts // non-nil when auto-PKI + mTLS is active
 
-	// capabilitiesMu guards capabilitiesCache.
+	// capabilitiesMu guards capabilitiesCache and oldForkAgents.
 	capabilitiesMu sync.Mutex
 	// capabilitiesCache stores the AgentCapabilities reported during Register,
 	// keyed by agent ID string. StreamJobs reads docker availability from here
 	// because StreamJobsRequest does not carry capability fields and the DB
 	// model does not persist them.
 	capabilitiesCache map[string]*proto.AgentCapabilities
+	// oldForkAgents holds the agents that use the numbers of this fork up to
+	// sk/release-8 (see fork_agents.go).
+	oldForkAgents map[string]bool
 
 	// serverBackup produces the server's self-backup archive and records the
 	// outcome of self-backup jobs. Nil until SetServerBackup is called: the
@@ -197,6 +203,7 @@ func New(
 		tlsKeyFile:          cfg.TLSKeyFile,
 		autoCerts:           cfg.AutoCerts,
 		capabilitiesCache:   make(map[string]*proto.AgentCapabilities),
+		oldForkAgents:       make(map[string]bool),
 		serverBackupTimeout: cfg.ServerBackupStreamTimeout,
 		serverBackupPoll:    cfg.ServerBackupJobPoll,
 	}
@@ -365,6 +372,7 @@ func (s *Server) validateToken(ctx context.Context) error {
 // as an identity key.
 func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*proto.RegisterResponse, error) {
 	logger := s.logger.With(zap.String("hostname", req.Hostname))
+	oldForkAgent := translateOldForkAgent(req)
 
 	// ── Reconnect: agent has a persisted agent_id ─────────────────────────────
 	if req.AgentId != "" {
@@ -408,6 +416,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			existing.DockerAvailable = req.Capabilities != nil && req.Capabilities.Docker
 			existing.RepairAvailable = req.Capabilities != nil && req.Capabilities.Repair
 			existing.RepositoryRetentionAvailable = req.Capabilities != nil && req.Capabilities.RepositoryRetention
+			existing.RestoreTestAvailable = req.Capabilities != nil && req.Capabilities.RestoreTest
 			existing.RetentionOptionsAvailable = req.Capabilities != nil && req.Capabilities.RetentionOptions
 			existing.ServerBackupAvailable = req.Capabilities != nil && req.Capabilities.ServerBackup
 			existing.SnapshotPinsAvailable = req.Capabilities != nil && req.Capabilities.SnapshotPins
@@ -418,6 +427,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 			}
 
 			s.cacheCapabilities(existing.ID.String(), req.Capabilities)
+			s.setOldForkAgent(existing.ID.String(), oldForkAgent)
 
 			logger.Info("agent re-registered",
 				zap.String("agent_id", existing.ID.String()),
@@ -454,6 +464,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 		DockerAvailable:              req.Capabilities != nil && req.Capabilities.Docker,
 		RepairAvailable:              req.Capabilities != nil && req.Capabilities.Repair,
 		RepositoryRetentionAvailable: req.Capabilities != nil && req.Capabilities.RepositoryRetention,
+		RestoreTestAvailable:         req.Capabilities != nil && req.Capabilities.RestoreTest,
 		RetentionOptionsAvailable:    req.Capabilities != nil && req.Capabilities.RetentionOptions,
 		ServerBackupAvailable:        req.Capabilities != nil && req.Capabilities.ServerBackup,
 		SnapshotPinsAvailable:        req.Capabilities != nil && req.Capabilities.SnapshotPins,
@@ -471,6 +482,7 @@ func (s *Server) Register(ctx context.Context, req *proto.RegisterRequest) (*pro
 	}
 
 	s.cacheCapabilities(agent.ID.String(), req.Capabilities)
+	s.setOldForkAgent(agent.ID.String(), oldForkAgent)
 
 	logger.Info("agent registered for the first time",
 		zap.String("agent_id", agent.ID.String()),
@@ -578,7 +590,7 @@ func (s *Server) StreamJobs(req *proto.StreamJobsRequest, stream proto.AgentServ
 	// watchdog. Returning then ends the RPC, and the agent reconnects.
 	streamCtx, closeStream := context.WithCancel(ctx)
 	defer closeStream()
-	session := s.agentManager.RegisterStream(req.AgentId, agent.Hostname, s.dockerAvailable(req.AgentId), stream, closeStream)
+	session := s.agentManager.RegisterStream(req.AgentId, agent.Hostname, s.dockerAvailable(req.AgentId), s.jobStream(req.AgentId, stream), closeStream)
 
 	if s.notifSvc != nil {
 		go func() {
@@ -803,7 +815,13 @@ func (s *Server) ReportJobStatus(ctx context.Context, req *proto.JobStatusReport
 		go s.recordCheckOutcome(context.WithoutCancel(ctx), jobID, dbStatus, now)
 	}
 
-	// Record the outcome of a server self-backup (ADR 0033), so its status
+	// Record a finished restore test on its policy's destination (ADR 0033).
+	// Non-fatal: goroutine, like the check outcome.
+	if s.policyRepo != nil && (dbStatus == "succeeded" || dbStatus == "failed") {
+		go s.recordRestoreTestOutcome(context.WithoutCancel(ctx), jobID, req.Message, now)
+	}
+
+	// Record the outcome of a server self-backup (ADR 0100), so its status
 	// outlives job-log retention. Non-fatal: goroutine.
 	if s.serverBackup != nil && (dbStatus == "succeeded" || dbStatus == "failed" || dbStatus == "cancelled") {
 		go s.serverBackup.RecordOutcome(context.WithoutCancel(ctx), jobID, dbStatus, req.Message, now)
@@ -847,6 +865,14 @@ func (s *Server) notifyJobTerminal(ctx context.Context, jobID uuid.UUID, st prot
 
 	switch st {
 	case proto.JobStatus_JOB_STATUS_COMPLETED:
+		// A restore test that could not test everything ends without an error,
+		// but it must not pass for one that did.
+		if job.Type == db.JobTypeRestoreTest && len(dests) == 1 && dests[0].RestoreTestStatus != restoretest.StatusPassed {
+			if err := s.notifSvc.NotifyRestoreTestIncomplete(ctx, subject, cmp.Or(dests[0].Error, "the agent did not report a result")); err != nil {
+				s.logger.Warn("failed to send restore test notification", zap.Error(err))
+			}
+			return
+		}
 		if err := s.notifSvc.NotifyJobSucceeded(ctx, subject); err != nil {
 			s.logger.Warn("failed to send job-succeeded notification", zap.Error(err))
 		}
@@ -924,6 +950,57 @@ func (s *Server) recordCheckCoverage(ctx context.Context, destinationID uuid.UUI
 			zap.Error(err),
 		)
 	}
+}
+
+// recordRestoreTestOutcome stores the outcome of a restore test on the policy's
+// destination it tested, and pings the policy's restore test check. Jobs of
+// any other type are ignored, and like a check, a cancelled or interrupted test
+// says nothing and is never recorded. Runs in a goroutine: errors are logged,
+// never propagated.
+func (s *Server) recordRestoreTestOutcome(ctx context.Context, jobID uuid.UUID, message string, at time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	logger := s.logger.With(zap.String("job_id", jobID.String()))
+
+	job, err := s.jobRepo.GetByID(ctx, jobID)
+	if err != nil {
+		logger.Warn("recordRestoreTestOutcome: could not fetch job", zap.Error(err))
+		return
+	}
+	if job.Type != db.JobTypeRestoreTest || job.PolicyID == nil {
+		return
+	}
+	params, err := restoretestscheduler.ParseParams(job.Params)
+	if err != nil {
+		logger.Warn("recordRestoreTestOutcome: unreadable job settings", zap.Error(err))
+		return
+	}
+	dests, err := s.jobRepo.ListDestinationsByJob(ctx, jobID)
+	if err != nil || len(dests) != 1 {
+		logger.Warn("recordRestoreTestOutcome: could not load the job's destination", zap.Int("destinations", len(dests)), zap.Error(err))
+		return
+	}
+	// A job that failed as a whole, or that ended without a result, proved
+	// nothing.
+	outcome := dests[0].RestoreTestStatus
+	if job.Status != "succeeded" || outcome == "" {
+		outcome = restoretest.StatusFailed
+	}
+	recorded, err := s.policyRepo.RecordRestoreTest(ctx, *job.PolicyID, dests[0].DestinationID, jobID, outcome, params.RepoEpoch, at)
+	if err != nil {
+		logger.Warn("recordRestoreTestOutcome: failed to update the policy's destination", zap.Error(err))
+		return
+	}
+	if !recorded || s.pinger == nil {
+		return
+	}
+	policy, destinations, err := s.policyRepo.GetByIDWithDestinations(ctx, *job.PolicyID)
+	if err != nil {
+		logger.Warn("recordRestoreTestOutcome: could not load policy", zap.Error(err))
+		return
+	}
+	s.pinger.ReportRestoreTest(ctx, policy, jobID, restoretestscheduler.Summarize(destinations).Status,
+		fmt.Sprintf("destination: %s\nresult: %s\n%s", dests[0].DestinationName, outcome, message))
 }
 
 // recordJobMetrics fetches the minimal job fields needed to record Prometheus
@@ -1193,13 +1270,34 @@ func (s *Server) ReportDestinationStatus(ctx context.Context, req *proto.Destina
 		startedAt = req.StartedAt.AsTime().UTC()
 	}
 
+	// A restore test reports its own outcomes (restoretest.Status*): they are
+	// stored next to the status they stand for. A skipped test succeeded as a
+	// job, its outcome and its error say what was not tested.
+	destStatus := req.Status
+	if rt := req.RestoreTest; rt != nil {
+		outcome := restoretest.StatusFailed
+		destStatus = "failed"
+		switch req.Status {
+		case restoretest.StatusPassed, restoretest.StatusSkippedSize, restoretest.StatusSkippedDisk:
+			outcome, destStatus = req.Status, "succeeded"
+		}
+		if err := s.jobRepo.SetDestinationRestoreTest(ctx, jobID, destID, outcome, rt.Files, rt.Bytes); err != nil {
+			s.logger.Error("ReportDestinationStatus: failed to store the restore test result",
+				zap.String("job_id", req.JobId),
+				zap.String("destination_id", req.DestinationId),
+				zap.Error(err),
+			)
+			return nil, status.Error(codes.Internal, "failed to store the restore test result")
+		}
+	}
+
 	// Anything that succeeded against the destination — a backup, a command
 	// source, a retention sweep, a check — proves its repository exists, so
 	// later backups must not create it again (db.Destination.RepoInitializedAt).
 	// So does a snapshot ID on a failed backup: restic exits 3 when it created
 	// the snapshot but could not read some files, and a destination that
 	// always does must not lose this protection (R-16). Non-fatal.
-	if (req.Status == "succeeded" || req.SnapshotId != "") && s.destRepo != nil {
+	if (destStatus == "succeeded" || req.SnapshotId != "") && s.destRepo != nil {
 		if err := s.destRepo.MarkRepoInitialized(ctx, destID, now); err != nil {
 			s.logger.Warn("ReportDestinationStatus: failed to mark destination repository initialized",
 				zap.String("destination_id", req.DestinationId),
@@ -1227,7 +1325,7 @@ func (s *Server) ReportDestinationStatus(ctx context.Context, req *proto.Destina
 		return s.reportRetentionTagStatus(ctx, req, jobID, destID, startedAt, now)
 	}
 
-	if err := s.jobRepo.UpdateDestinationStatus(ctx, jobID, destID, req.Status, &startedAt, &now, req.SnapshotId, req.SizeBytes, req.Error); err != nil {
+	if err := s.jobRepo.UpdateDestinationStatus(ctx, jobID, destID, destStatus, &startedAt, &now, req.SnapshotId, req.SizeBytes, req.Error); err != nil {
 		if errors.Is(err, repositories.ErrNotFound) {
 			s.logger.Error("ReportDestinationStatus: job_destinations row not found — was CreateDestination skipped?",
 				zap.String("job_id", req.JobId),
@@ -1310,7 +1408,7 @@ func (s *Server) createSnapshotRecord(ctx context.Context, jobID, destID uuid.UU
 		)
 		return
 	}
-	// A server self-backup snapshot (ADR 0033) is not a restore point of any
+	// A server self-backup snapshot (ADR 0100) is not a restore point of any
 	// policy: it stays out of the snapshot list, and so out of its browse,
 	// download and restore actions. The recovery kit is the way to it.
 	if job.Type == serverBackupJobType {

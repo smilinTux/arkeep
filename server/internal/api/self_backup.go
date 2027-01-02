@@ -23,7 +23,7 @@ type SelfBackupService interface {
 	RetireKey(ctx context.Context, fingerprint string, force bool) (selfbackup.Keyring, error)
 }
 
-// SelfBackupHandler serves the server self-backup settings (ADR 0033).
+// SelfBackupHandler serves the server self-backup settings (ADR 0100).
 type SelfBackupHandler struct {
 	svc       SelfBackupService
 	settings  repositories.SettingsRepository

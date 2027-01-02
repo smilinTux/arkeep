@@ -21,6 +21,9 @@ func TestIsEventEnabled(t *testing.T) {
 		{"inherit follows global off", off, "job_failure", db.NotifyInherit, false},
 		{"always beats global off", off, "job_success", db.NotifyAlways, true},
 		{"never beats global on", on, "job_failure", db.NotifyNever, false},
+		{"incomplete restore test follows job_failure on", NotificationEventsConfig{JobFailure: true}, EventRestoreTestIncomplete, db.NotifyInherit, true},
+		{"incomplete restore test follows job_failure off", NotificationEventsConfig{JobSuccess: true}, EventRestoreTestIncomplete, db.NotifyInherit, false},
+		{"incomplete restore test follows the override", on, EventRestoreTestIncomplete, db.NotifyNever, false},
 		{"agent event without override follows global", off, "agent_offline", "", false},
 	}
 	for _, tt := range tests {
@@ -29,5 +32,11 @@ func TestIsEventEnabled(t *testing.T) {
 				t.Errorf("isEventEnabled() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPriorityEvent_RestoreTestIncomplete(t *testing.T) {
+	if got := priorityEvent(EventRestoreTestIncomplete); got != "job_failure" {
+		t.Errorf("priorityEvent = %q, want job_failure", got)
 	}
 }

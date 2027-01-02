@@ -41,6 +41,7 @@ const dashboard = {
     agents_total: 1, agents_online: 1, policies_total: 1, policies_active: 1,
     jobs_today_total: 0, jobs_today_succeeded: 0, jobs_today_failed: 0,
     snapshots_total: 0, snapshots_total_size: 0, checks_enabled: 0, checks_failed: 0,
+    restore_tests_enabled: 0, restore_tests_failed: 0, restore_tests_overdue: 0, restore_tests_incomplete: 0,
     job_activity: days, size_activity: days,
   },
 }
@@ -75,6 +76,25 @@ describe('DashboardPage', () => {
     api.mockImplementation(route)
     pending.length = 0
     live.refresh = null
+  })
+
+  it.each([
+    ['nothing when every restore test passed', { restore_tests_enabled: 3 }, null, null],
+    ['failed restore tests', { restore_tests_enabled: 3, restore_tests_failed: 1 },
+      ['1 of 3 policies with restore tests failed their last one.'], null],
+    ['overdue and incomplete ones', { restore_tests_enabled: 3, restore_tests_overdue: 1, restore_tests_incomplete: 2 },
+      null, ['1 policy has an overdue restore test.', '2 policies could not test everything in their last restore test.']],
+  ])('warns about %s', async (_, counts, failed, warning) => {
+    api.mockImplementation((url: string) => url === '/api/v1/dashboard'
+      ? Promise.resolve({ data: { ...dashboard.data, ...counts } })
+      : route(url))
+    answer(recentJobs('job'))
+    const { wrapper } = await mountPage(DashboardPage, { path: '/' })
+    for (const [id, want] of [['restore-tests-failed', failed], ['restore-tests-warning', warning]] as const) {
+      const alert = wrapper.find(`[data-testid="${id}"]`)
+      expect(alert.exists()).toBe(want !== null)
+      for (const text of want ?? []) expect(alert.text()).toContain(text)
+    }
   })
 
   it('ignores a refresh that answers after a later one', async () => {

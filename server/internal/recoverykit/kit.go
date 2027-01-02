@@ -1,4 +1,4 @@
-// Package recoverykit builds the break-glass recovery kit (ADR 0033): one
+// Package recoverykit builds the break-glass recovery kit (ADR 0100): one
 // passphrase-encrypted file with everything needed to open every backup
 // repository with plain restic, and to restore the Arkeep server itself from
 // its self-backup, without a running Arkeep.

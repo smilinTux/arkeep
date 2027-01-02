@@ -12,7 +12,7 @@ What protects what, and where to check it. The program uses the Go standard libr
 | Browser and API (port 8080) | TLS of your reverse proxy. The server itself speaks plain HTTP. | [setup](skbackup/setup.md#1-the-server) |
 | Sessions | JWT signed with RSA, RS256 | `server/internal/auth/jwt.go`, [ADR 0008](adr/0008-short-lived-jwt-and-refresh-cookie-sessions.md) |
 | Passwords | Argon2id, 64 MiB, 2 passes, 2 threads | `server/internal/auth/local.go` |
-| Server self-backup archive | age, to a key pair of the server | `server/internal/selfbackup/`, [ADR 0033](adr/0033-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md) |
+| Server self-backup archive | age, to a key pair of the server | `server/internal/selfbackup/`, [ADR 0100](adr/0100-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md) |
 | Recovery kit | age with a passphrase | `server/internal/recoverykit/` |
 
 ## What this means

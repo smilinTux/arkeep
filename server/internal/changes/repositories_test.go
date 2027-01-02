@@ -74,6 +74,9 @@ func (f fakePolicies) AddDestination(context.Context, *db.PolicyDestination) err
 func (f fakePolicies) RemoveDestination(context.Context, uuid.UUID, uuid.UUID) error {
 	return f.err
 }
+func (f fakePolicies) RecordRestoreTest(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, int, time.Time) (bool, error) {
+	return f.done, f.err
+}
 func (f fakePolicies) DeleteDestinationAssociations(context.Context, uuid.UUID) error { return f.err }
 
 type fakeDestinations struct {
@@ -221,6 +224,9 @@ func TestDecorators(t *testing.T) {
 			{name: "UpdateWithDestinations", call: func() error { return policies.UpdateWithDestinations(ctx, &db.Policy{Base: db.Base{ID: id}}, nil) }, id: id.String()},
 			{name: "AddDestination", call: func() error { return policies.AddDestination(ctx, &db.PolicyDestination{PolicyID: id}) }, id: id.String()},
 			{name: "RemoveDestination", call: func() error { return policies.RemoveDestination(ctx, id, other) }, id: id.String()},
+			{name: "RecordRestoreTest", call: func() error {
+				return ignore(policies.RecordRestoreTest(ctx, id, other, other, "passed", 0, now))
+			}, id: id.String(), reports: true},
 			{name: "DeleteDestinationAssociations", call: func() error { return policies.DeleteDestinationAssociations(ctx, other) }, id: ""},
 		}},
 		{websocket.ChangeTypeDestinations, websocket.ChangesTopic, []write{

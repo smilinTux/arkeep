@@ -117,6 +117,9 @@ func TestJobRepository_PublishesEachWrite(t *testing.T) {
 		{"UpdateDestinationStatus", func() error {
 			return f.jobs.UpdateDestinationStatus(ctx, job.ID, f.destID, "succeeded", &now, &now, "snap", 10, "")
 		}},
+		{"SetDestinationRestoreTest", func() error {
+			return f.jobs.SetDestinationRestoreTest(ctx, job.ID, f.destID, "passed", 1, 2)
+		}},
 		{"UpsertDestinationCommandResult", func() error {
 			return f.jobs.UpsertDestinationCommandResult(ctx, job.ID, f.destID, "pgdump", "succeeded", &now, &now, "snap2", 5, "")
 		}},

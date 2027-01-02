@@ -38,6 +38,8 @@ interface TypeInfo {
 export const NOTIFICATION_TYPES: Record<string, TypeInfo> = {
     job_success: { status: 'healthy', icon: CircleCheck, resource: 'job' },
     job_failure: { status: 'failing', icon: CircleX, resource: 'job' },
+    // A restore test that could not test everything (ADR 0033).
+    restore_test_incomplete: { status: 'warning', icon: TriangleAlert, resource: 'job' },
     agent_offline: { status: 'warning', icon: WifiOff, resource: 'agent' },
     agent_online: { status: 'healthy', icon: Wifi, resource: 'agent' },
     // Staleness (no successful backup, retention or check within its limit).

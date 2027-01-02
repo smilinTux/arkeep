@@ -14,6 +14,7 @@ import (
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 )
 
 type fakeJobs struct {
@@ -293,4 +294,41 @@ func TestReportSkipped(t *testing.T) {
 
 	var nilPinger *Pinger
 	nilPinger.ReportSkipped(context.Background(), dest, "check", "x") // must not panic
+}
+
+// TestReportRestoreTest: only when every destination passed is it a success,
+// and nothing is sent without a URL.
+func TestReportRestoreTest(t *testing.T) {
+	ctx := context.Background()
+	rec := newPingRecorder(t)
+	p := NewPinger(&fakeJobs{}, &fakePolicies{}, &fakeDestinations{}, zap.NewNop())
+	policy := &db.Policy{Name: "nightly", HealthcheckURL: rec.srv.URL + "/backup"}
+	jobID := uuid.New()
+	p.ReportRestoreTest(ctx, policy, jobID, restoretest.StatusPassed, "")
+	p.ReportRestoreTestSkipped(ctx, policy, "nas", "agent offline")
+	if got := rec.all(); len(got) != 0 {
+		t.Fatalf("pings without a URL = %+v, want none", got)
+	}
+
+	policy.RestoreTestHealthcheckURL = rec.srv.URL + "/rt"
+	p.ReportRestoreTest(ctx, policy, jobID, restoretest.StatusPassed, "destination: nas")
+	p.ReportRestoreTest(ctx, policy, jobID, restoretest.StatusSkippedSize, "destination: nas")
+	p.ReportRestoreTest(ctx, policy, jobID, restoretest.StatusFailed, "destination: nas")
+	p.ReportRestoreTestSkipped(ctx, policy, "nas", "agent offline")
+	got := rec.all()
+	want := []string{"/rt", "/rt/fail", "/rt/fail", "/rt/fail"}
+	if len(got) != len(want) {
+		t.Fatalf("got %d pings, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].Path != want[i] || !strings.Contains(got[i].Body, "policy: nightly\n") || !strings.Contains(got[i].Body, "destination: nas") {
+			t.Errorf("ping %d = %+v, want %s naming the policy and the destination", i, got[i], want[i])
+		}
+	}
+	if !strings.Contains(got[3].Body, "reason: agent offline") {
+		t.Errorf("body of a skipped test = %q, want the reason", got[3].Body)
+	}
+
+	var nilPinger *Pinger
+	nilPinger.ReportRestoreTest(ctx, policy, jobID, restoretest.StatusPassed, "") // must not panic
 }

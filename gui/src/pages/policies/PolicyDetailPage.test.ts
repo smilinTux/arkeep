@@ -22,6 +22,7 @@ async function mountWithSources(sources: string, path = '/policies/p1', extra: P
   const policy = {
     id: 'p1', name: 'db-backup', agent_id: 'a1', agent_name: 'host', schedule: '0 3 * * *', enabled: true,
     sources, hook_pre_backup: '', hook_post_backup: '', exclude_patterns: '[]', healthcheck_url: '',
+    restore_test_mode: 'off',
     destinations: [], created_at: '2026-10-01T00:00:00Z', ...extra,
   } as unknown as Policy
   vi.mocked(api).mockImplementation(async (url: string) => {
@@ -99,5 +100,16 @@ describe('PolicyDetailPage', () => {
     expect(wrapper.find('[data-testid="policy-upload-limit"]').text()).toContain('10 MiB/s')
     expect(wrapper.text()).toContain('Unlimited')
     expect(wrapper.find('[data-testid="policy-overdue"]').text()).toContain('Automatic, after 48 hours')
+  })
+
+  it('shows the restore tests and tells their jobs from the backups', async () => {
+    const jobs = [{ id: 'j2', type: 'restore_test', status: 'failed' }, { id: 'j1', type: 'backup', status: 'succeeded' }]
+    const overview = await mountWithSources('[]', '/policies/p1', {}, jobs)
+    expect(overview.get('[data-testid="restore-test"]').text()).toContain('Restore tests are off')
+    // The summary is about the backups, not about the failed test after them.
+    expect(overview.get('[data-testid="policy-summary"]').text()).toContain('Last run succeeded')
+
+    const activity = await mountWithSources('[]', '/policies/p1?tab=activity', {}, jobs)
+    expect(activity.findAll('tbody tr').map(r => r.get('td').text())).toEqual(['Restore test', 'Backup'])
   })
 })

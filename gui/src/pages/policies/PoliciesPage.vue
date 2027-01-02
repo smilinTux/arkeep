@@ -56,6 +56,7 @@ import TimeAgo from '@/components/shared/TimeAgo.vue'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import ResponsiveList from '@/components/shared/ResponsiveList.vue'
 import type { ListColumn } from '@/components/shared/listColumns'
+import { policyRestoreTestBadge } from '@/lib/restoreTest'
 import { toast } from '@/composables/useToast'
 
 interface PolicyListResponse {
@@ -93,6 +94,7 @@ const columns = computed<ListColumn[]>(() => [
     { key: 'schedule', label: t('policies.colSchedule'), mobile: 'hidden' },
     { key: 'lastRun', label: t('policies.colLastRun'), class: 'text-sm text-muted-foreground whitespace-nowrap' },
     { key: 'recentRuns', label: t('policies.colRecentRuns'), from: 'lg' },
+    { key: 'restoreTest', label: t('policies.colRestoreTest'), from: 'xl', mobileLabel: true, class: 'text-xs text-muted-foreground whitespace-nowrap' },
     { key: 'status', label: t('policies.colStatus'), sort: 'status', sortFirst: 'desc', mobile: 'status' },
 ])
 
@@ -388,6 +390,15 @@ useLiveRefresh(['policies', 'jobs'], fetchPolicies)
                         <span v-else role="listitem" :aria-label="t('policies.noRun')" data-testid="run-dot-empty"
                             class="block size-2.5 rounded-full border border-dashed border-muted-foreground/40" />
                     </template>
+                </div>
+            </template>
+            <template #restoreTest="{ item: policy }">
+                <span v-if="policy.restore_test_mode === 'off'" data-testid="restore-test">{{ t('restoreTest.off') }}</span>
+                <div v-else class="flex flex-col items-start gap-1" data-testid="restore-test">
+                    <StatusBadge v-bind="policyRestoreTestBadge(policy)" />
+                    <!-- "Not tested since" has its date already -->
+                    <TimeAgo v-if="policy.last_restore_test_at && policyRestoreTestBadge(policy).status !== 'stale'"
+                        :value="policy.last_restore_test_at" />
                 </div>
             </template>
             <template #status="{ item: policy }">

@@ -20,6 +20,7 @@ import (
 	"github.com/arkeep-io/arkeep/server/internal/recoverykit"
 	"github.com/arkeep-io/arkeep/server/internal/repairs"
 	"github.com/arkeep-io/arkeep/server/internal/repositories"
+	"github.com/arkeep-io/arkeep/server/internal/restoretestscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/retentionscheduler"
 	"github.com/arkeep-io/arkeep/server/internal/scheduler"
 	"github.com/arkeep-io/arkeep/server/internal/snapshotsync"
@@ -40,7 +41,7 @@ type RouterConfig struct {
 	// PruneScheduler runs the prune of each destination with its own prune
 	// schedule. Optional, like RetentionScheduler.
 	PruneScheduler *prunescheduler.PruneScheduler
-	// SelfBackup schedules and runs the server's own backup (ADR 0033).
+	// SelfBackup schedules and runs the server's own backup (ADR 0100).
 	// Optional: its routes answer 503 when nil.
 	SelfBackup SelfBackupService
 	// SecretKey is ARKEEP_SECRET_KEY. Only the recovery kit reads it: the kit
@@ -52,9 +53,11 @@ type RouterConfig struct {
 	// RecoveryKitStore writes a kit export's audit entry and record in one
 	// transaction. The export answers 503 when it is nil.
 	RecoveryKitStore RecoveryKitCommitter
-	AgentManager     *agentmanager.Manager
-	Logger           *zap.Logger
-	Hub              *websocket.Hub
+	// RestoreTestScheduler runs the restore tests of the policies.
+	RestoreTestScheduler *restoretestscheduler.RestoreTestScheduler
+	AgentManager         *agentmanager.Manager
+	Logger               *zap.Logger
+	Hub                  *websocket.Hub
 	// Progress holds the last progress of running jobs, added to the jobs in
 	// the job responses. Optional: without it they carry none.
 	Progress *jobprogress.Tracker
@@ -196,7 +199,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	agentInstallHandler := NewAgentInstallHandler(cfg.AgentSecret, cfg.GRPCAddr, grpcTLSMode(cfg), cfg.PublicBaseURL, cfg.ServerVersion, cfg.Audit, cfg.Logger)
 	agentHandler := NewAgentHandler(cfg.Agents, cfg.Policies, cfg.Destinations, cfg.AgentManager, cfg.Audit, cfg.Logger)
 	destinationHandler := NewDestinationHandler(cfg.Destinations, cfg.Policies, cfg.Agents, cfg.AgentManager, cfg.RetentionScheduler, cfg.CheckScheduler, cfg.PruneScheduler, cfg.SnapshotSync, cfg.Audit, cfg.Logger)
-	policyHandler := NewPolicyHandler(cfg.Policies, cfg.Agents, cfg.Jobs, cfg.Destinations, cfg.Scheduler, cfg.Pinger, cfg.Audit, cfg.Logger)
+	policyHandler := NewPolicyHandler(cfg.Policies, cfg.Agents, cfg.Jobs, cfg.Destinations, cfg.Scheduler, cfg.RestoreTestScheduler, cfg.Pinger, cfg.Audit, cfg.Logger)
 	jobHandler := NewJobHandler(cfg.Jobs, cfg.AgentManager, cfg.Hub, cfg.Pinger, cfg.Queue, cfg.Logger)
 	jobHandler.progress = cfg.Progress
 	snapshotHandler := NewSnapshotHandler(cfg.Snapshots, cfg.Destinations, cfg.Agents, cfg.Users, cfg.Policies, cfg.Jobs, cfg.AgentManager, cfg.Audit, cfg.Logger)
@@ -218,7 +221,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 	if cfg.Jobs != nil {
 		wsHandler.jobs = cfg.Jobs
 	}
-	dashboardHandler := NewDashboardHandler(cfg.Dashboard, cfg.Logger)
+	dashboardHandler := NewDashboardHandler(cfg.Dashboard, cfg.Policies, cfg.Logger)
 	if cfg.SelfBackup != nil {
 		dashboardHandler.selfBackup = cfg.SelfBackup
 	}
@@ -391,6 +394,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 			r.With(RequireRole("admin")).Patch("/policies/{id}", policyHandler.Update)
 			r.With(RequireRole("admin")).Delete("/policies/{id}", policyHandler.Delete)
 			r.With(RequireRole("admin")).Post("/policies/{id}/trigger", policyHandler.Trigger)
+			r.With(RequireRole("admin")).Post("/policies/{id}/trigger-restore-test", policyHandler.TriggerRestoreTest)
 			r.Get("/policies/{id}/jobs", jobHandler.ListByPolicy)
 
 			// Jobs
@@ -486,7 +490,7 @@ func NewRouter(cfg RouterConfig) *chi.Mux {
 				r.Get("/settings/snapshot-sync", settingsHandler.GetSnapshotSync)
 				r.Put("/settings/snapshot-sync", settingsHandler.UpsertSnapshotSync)
 
-				// Server self-backup and break-glass recovery kit (ADR 0033):
+				// Server self-backup and break-glass recovery kit (ADR 0100):
 				// never reachable with an API token, whatever its role or
 				// scope. The reads too: they name the destination holding the
 				// server's database and say when the key was last exported.

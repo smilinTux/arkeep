@@ -71,7 +71,7 @@ func (g *serverBackupGate) release() {
 }
 
 // FetchServerBackup streams the server's self-backup archive to the agent
-// running a self-backup job (ADR 0033). The archive is encrypted with age
+// running a self-backup job (ADR 0100). The archive is encrypted with age
 // before it leaves the server, and still goes only to the authenticated agent
 // the job was given to, only for a job of that type, once per job, only while
 // the job is running (the agent reports it running before it fetches, so a

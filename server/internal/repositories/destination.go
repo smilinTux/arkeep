@@ -137,25 +137,35 @@ func (r *gormDestinationRepository) MarkRepoInitialized(ctx context.Context, id 
 }
 
 // ResetRepoInitialized clears repo_initialized_at and what is known of the old
-// repository, which says nothing about a new one: what the integrity checks
-// read of it, its size and the time of its last snapshot listing. So neither
-// the smaller size of the next repository nor the records of old snapshots it
-// does not hold are reported as removed outside Arkeep (see internal/vanished).
-// Returns ErrNotFound if the destination does not exist.
+// repository, which says nothing about a new one: what the integrity checks and
+// restore tests read of it, its size and the time of its last snapshot
+// listing. So neither the smaller size of the next repository nor the records
+// of old snapshots it does not hold are reported as removed outside Arkeep
+// (see internal/vanished). Returns ErrNotFound if the destination does not
+// exist.
 func (r *gormDestinationRepository) ResetRepoInitialized(ctx context.Context, id uuid.UUID) error {
-	result := r.db.WithContext(ctx).Exec(
-		`UPDATE destinations SET repo_initialized_at = NULL, check_rolling_next = 1, last_full_coverage_at = NULL,
-		        repo_epoch = repo_epoch + 1, snapshots_listed_at = NULL,
-		        repo_size_bytes = 0, repo_size_updated_at = NULL
-		 WHERE id = ? AND deleted_at IS NULL`, id,
-	)
-	if result.Error != nil {
-		return fmt.Errorf("destinations: reset repo initialized: %w", result.Error)
-	}
-	if result.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(
+			`UPDATE destinations SET repo_initialized_at = NULL, check_rolling_next = 1, last_full_coverage_at = NULL,
+			        repo_epoch = repo_epoch + 1, snapshots_listed_at = NULL,
+			        repo_size_bytes = 0, repo_size_updated_at = NULL
+			 WHERE id = ? AND deleted_at IS NULL`, id,
+		)
+		if result.Error != nil {
+			return fmt.Errorf("destinations: reset repo initialized: %w", result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		if err := tx.Exec(
+			`UPDATE policy_destinations SET last_restore_test_at = NULL, last_restore_test_status = '',
+			        last_restore_test_job_id = NULL, last_restore_test_passed_at = NULL
+			 WHERE destination_id = ?`, id,
+		).Error; err != nil {
+			return fmt.Errorf("destinations: reset restore tests: %w", err)
+		}
+		return nil
+	})
 }
 
 // SetProbeResult stores record as the latest probe of role. The read and the

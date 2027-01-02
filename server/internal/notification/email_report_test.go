@@ -94,14 +94,17 @@ func TestNewJobReportEmail_Tables(t *testing.T) {
 	unchanged := reportJob("backup", "succeeded", "09:45", time.Minute)
 	unchanged.PolicyName, unchanged.SucceededDestinations = "Configs", 1
 
-	e := newJobReportEmail([]repositories.JobReportRow{backup, failedBackup, partial, unchanged, check, retention}, reportFrom, reportTo, testBaseURL)
+	restoreTest := reportJob("restore_test", "succeeded", "12:00", time.Minute)
+	restoreTest.PolicyName, restoreTest.DestinationName = "Photos", "NAS"
+
+	e := newJobReportEmail([]repositories.JobReportRow{backup, failedBackup, partial, unchanged, check, retention, restoreTest}, reportFrom, reportTo, testBaseURL)
 
 	var titles []string
 	for _, tb := range e.Reports {
 		titles = append(titles, tb.Title)
 	}
 	// Tables in a fixed order; job types without jobs have none.
-	if want := []string{"Backups", "Retention", "Checks"}; !reflect.DeepEqual(titles, want) {
+	if want := []string{"Backups", "Retention", "Checks", "Restore tests"}; !reflect.DeepEqual(titles, want) {
 		t.Fatalf("tables %v, want %v", titles, want)
 	}
 
@@ -127,6 +130,10 @@ func TestNewJobReportEmail_Tables(t *testing.T) {
 	}
 	if r := e.Reports[1].Rows[0]; r.Name != "Deleted destination" {
 		t.Errorf("retention row without destination named %q", r.Name)
+	}
+	// A policy has one restore test per destination.
+	if r := e.Reports[3].Rows[0]; r.Name != "Photos on NAS" {
+		t.Errorf("restore test row named %q, want its policy and destination", r.Name)
 	}
 	if e.ActionURL != testBaseURL+"/jobs" {
 		t.Errorf("ActionURL = %q", e.ActionURL)

@@ -39,7 +39,7 @@ func TestSQLiteMigrationsDownUp_InterruptedStatus(t *testing.T) {
 	// CHECK constraints allow these values, and the down migration has to fold
 	// them back into 'failed' before narrowing the constraint again.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -161,7 +161,7 @@ func TestSQLiteMigrationsDownUp_SkippedStatus(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -237,7 +237,7 @@ func TestSQLiteMigrationDownUp_WaitingStatus(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -316,7 +316,7 @@ func TestInterruptedStatusIsAccepted(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "p", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`, RepoPassword: EncryptedString("x")}
@@ -475,7 +475,7 @@ func TestSQLiteMigration_DestinationLocks(t *testing.T) {
 	// The restic and rclone version columns of agents only exist from 000046
 	// on, repair_available, and jobs.params and requested_by, from 000047 on.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	holders := map[string]struct{ jobType, status, wantMode string }{
@@ -698,7 +698,7 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 	// The restic and rclone version columns of agents only exist from 000046
 	// on, repair_available, and jobs.params and requested_by, from 000047 on.
 	agent := &Agent{Name: "agent", Status: "online"}
-	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("restic_version", "rclone_version", "repair_available", "repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	job := &Job{AgentID: agent.ID, Type: "backup", Status: "succeeded"}
@@ -720,7 +720,7 @@ func TestSQLiteMigration_DestinationRepoInitialized(t *testing.T) {
 		&JobDestination{JobID: job.ID, DestinationID: dests["failed"].ID, Status: "failed"},
 	}
 	for _, row := range rows {
-		if err := gdb.Create(row).Error; err != nil {
+		if err := gdb.Omit(restoreTestJobDestinationColumns...).Create(row).Error; err != nil {
 			t.Fatalf("create %T: %v", row, err)
 		}
 	}
@@ -928,13 +928,13 @@ func TestSQLiteMigration_PolicyExcludeOptions(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
 	// Later migrations add columns too, missing at this version.
-	missing := slices.Concat(columns, []string{"limit_upload_kib", "limit_download_kib"}, staleAlertPolicyColumns)
+	missing := slices.Concat(columns, []string{"limit_upload_kib", "limit_download_kib"}, staleAlertPolicyColumns, restoreTestPolicyColumns)
 	if err := gdb.Omit(missing...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
@@ -991,12 +991,12 @@ func TestSQLiteMigration_StalenessAlerts(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
-	if err := gdb.Omit(policyColumns...).Create(policy).Error; err != nil {
+	if err := gdb.Omit(slices.Concat(policyColumns, restoreTestPolicyColumns)...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true}
@@ -1193,7 +1193,7 @@ func TestSQLiteMigration_DestinationRetentionScope(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`, Enabled: true,
@@ -1225,6 +1225,14 @@ func TestSQLiteMigration_DestinationRetentionScope(t *testing.T) {
 		t.Error("existing agent reports repository retention before registering again")
 	}
 }
+
+// restoreTestPolicyColumns and restoreTestJobDestinationColumns are the columns
+// 000056 adds to policies and job_destinations, unknown to a database stepped
+// down below it.
+var (
+	restoreTestPolicyColumns         = []string{"restore_test_mode", "restore_test_schedule", "restore_test_max_bytes", "restore_test_healthcheck_url"}
+	restoreTestJobDestinationColumns = []string{"restore_test_status", "restore_test_files", "restore_test_bytes"}
+)
 
 // rollingCheckColumns are the writable destination columns added by 000055.
 var rollingCheckColumns = []string{"check_rolling_parts", "check_rolling_next"}
@@ -1529,12 +1537,12 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 	}
 
 	agent := &Agent{Name: "agent"}
-	if err := gdb.Omit("repository_retention_available").Create(agent).Error; err != nil {
+	if err := gdb.Omit("repository_retention_available", "restore_test_available").Create(agent).Error; err != nil {
 		t.Fatalf("create agent: %v", err)
 	}
 	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
 		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
-	missing := slices.Concat(columns, staleAlertPolicyColumns) // added after this version
+	missing := slices.Concat(columns, staleAlertPolicyColumns, restoreTestPolicyColumns) // added after this version
 	if err := gdb.Omit(missing...).Create(policy).Error; err != nil {
 		t.Fatalf("create policy: %v", err)
 	}
@@ -1560,5 +1568,93 @@ func TestSQLiteMigration_PolicyRateLimits(t *testing.T) {
 	}
 	if reloaded.LimitUploadKiB != 512 || reloaded.LimitDownloadKiB != 10240 {
 		t.Errorf("limits after save = %d/%d, want 512/10240", reloaded.LimitUploadKiB, reloaded.LimitDownloadKiB)
+	}
+}
+
+// TestSQLiteMigration_PolicyRestoreTests checks that 000056 leaves the restore
+// tests of existing policies off and their destinations untested, and that its
+// down migration removes the columns again.
+func TestSQLiteMigration_PolicyRestoreTests(t *testing.T) {
+	if err := InitEncryption(bytes.Repeat([]byte("k"), 32)); err != nil {
+		t.Fatalf("InitEncryption: %v", err)
+	}
+	gdb, err := New(Config{
+		Driver:   "sqlite",
+		DSN:      "file:" + t.TempDir() + "/restore-tests.db",
+		Logger:   zap.NewNop(),
+		LogLevel: gormlogger.Silent,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	m := newSQLiteMigrator(t, sqlDB)
+	if err := m.Migrate(55); err != nil {
+		t.Fatalf("Migrate(55): %v", err)
+	}
+	pdColumns := []string{"last_restore_test_at", "last_restore_test_status", "last_restore_test_job_id", "last_restore_test_passed_at"}
+	for _, c := range restoreTestPolicyColumns {
+		if gdb.Migrator().HasColumn(&Policy{}, c) {
+			t.Errorf("down migration kept policies.%s", c)
+		}
+	}
+	for _, c := range pdColumns {
+		if gdb.Migrator().HasColumn(&PolicyDestination{}, c) {
+			t.Errorf("down migration kept policy_destinations.%s", c)
+		}
+	}
+	for _, c := range restoreTestJobDestinationColumns {
+		if gdb.Migrator().HasColumn(&JobDestination{}, c) {
+			t.Errorf("down migration kept job_destinations.%s", c)
+		}
+	}
+	if gdb.Migrator().HasColumn(&Agent{}, "restore_test_available") {
+		t.Error("down migration kept agents.restore_test_available")
+	}
+
+	agent := &Agent{Name: "agent", Status: "online"}
+	if err := gdb.Omit("restore_test_available").Create(agent).Error; err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	policy := &Policy{Name: "policy", AgentID: agent.ID, Schedule: "@daily", Sources: `["/data"]`,
+		RepoPassword: EncryptedString("secret"), NotifyOnSuccess: NotifyInherit, NotifyOnFailure: NotifyInherit}
+	if err := gdb.Omit(restoreTestPolicyColumns...).Create(policy).Error; err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+	dest := &Destination{Name: "dest", Type: "local", Config: `{"path":"/r"}`}
+	if err := gdb.Create(dest).Error; err != nil {
+		t.Fatalf("create destination: %v", err)
+	}
+	if err := gdb.Omit(pdColumns...).Create(&PolicyDestination{PolicyID: policy.ID, DestinationID: dest.ID}).Error; err != nil {
+		t.Fatalf("attach destination: %v", err)
+	}
+
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	var got Policy
+	if err := gdb.First(&got, "id = ?", policy.ID).Error; err != nil {
+		t.Fatalf("load policy: %v", err)
+	}
+	if got.RestoreTestMode != "off" || got.RestoreTestSchedule != "" || got.RestoreTestMaxBytes != 1<<30 {
+		t.Errorf("restore tests of an existing policy = (%q, %q, %d), want off without a schedule, 1 GiB",
+			got.RestoreTestMode, got.RestoreTestSchedule, got.RestoreTestMaxBytes)
+	}
+	var pd PolicyDestination
+	if err := gdb.First(&pd, "policy_id = ?", policy.ID).Error; err != nil {
+		t.Fatalf("load policy destination: %v", err)
+	}
+	if pd.LastRestoreTestStatus != "" || pd.LastRestoreTestAt != nil || pd.LastRestoreTestPassedAt != nil || pd.LastRestoreTestJobID != nil {
+		t.Errorf("an existing destination has a restore test: %+v", pd)
+	}
+	var gotAgent Agent
+	if err := gdb.First(&gotAgent, "id = ?", agent.ID).Error; err != nil {
+		t.Fatalf("load agent: %v", err)
+	}
+	if gotAgent.RestoreTestAvailable {
+		t.Error("existing agent reports restore tests before registering again")
 	}
 }

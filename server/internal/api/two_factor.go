@@ -312,7 +312,7 @@ func (h *TwoFactorHandler) Disable(w http.ResponseWriter, r *http.Request) {
 // Disable and AdminReset.
 func (h *TwoFactorHandler) clearTwoFactor(ctx context.Context, user *db.User) error {
 	// Recorded so that a recovery kit export can wait a cooling-off period
-	// after the second factor was removed (ADR 0033).
+	// after the second factor was removed (ADR 0100).
 	wasEnabled := user.TwoFactorEnabled
 	user.TOTPSecret = ""
 	user.TwoFactorEnabled = false

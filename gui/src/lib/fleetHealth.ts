@@ -99,7 +99,7 @@ export interface DestinationHealth {
 }
 
 /**
- * Mirrors serverBackupHealthResponse: the server's own backup (ADR 0033),
+ * Mirrors serverBackupHealthResponse: the server's own backup (ADR 0100),
  * judged like a policy: failing when its last run failed, stale when overdue.
  */
 export interface ServerBackupHealth {

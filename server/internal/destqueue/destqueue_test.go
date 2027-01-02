@@ -53,6 +53,9 @@ func (n *failedNotifier) NotifyJobFailed(_ context.Context, _ notification.JobSu
 	return nil
 }
 
+func (*failedNotifier) NotifyRestoreTestIncomplete(context.Context, notification.JobSubject, string) error {
+	return nil
+}
 func (n *failedNotifier) NotifyAgentOffline(context.Context, uuid.UUID, string) error { return nil }
 
 func (n *failedNotifier) NotifyAgentOnline(context.Context, uuid.UUID, string) error { return nil }

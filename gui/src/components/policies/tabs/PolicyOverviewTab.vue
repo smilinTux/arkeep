@@ -34,13 +34,16 @@ const { t } = useI18n()
 const sources = computed(() => parseSources(props.policy.sources))
 const destinations = computed(() => [...(props.policy.destinations ?? [])].sort((a, b) => a.priority - b.priority))
 
-// The last finished run says whether the policy works; one running now is
-// shown as running.
+// The last backup says whether the policy works; one running now is shown as
+// running. The jobs also hold the policy's restore tests, which have a section
+// of their own.
 const health = computed((): { status: Status; label: string; reason: string } => {
     if (!props.policy.enabled) {
         return { status: 'idle', label: t('common.disabled'), reason: t('policyTabs.health.disabledReason') }
     }
-    const last = props.jobs[0]
+    const last = props.jobs.find((job) => job.type === 'backup')
+    // Many restore tests can push the last backup out of the list.
+    if (!last && props.policy.last_run_at) return { status: 'idle', label: t('policyTabs.health.other'), reason: t('policyTabs.health.otherReason') }
     if (!last) return { status: 'idle', label: t('policyTabs.health.neverRun'), reason: t('policyTabs.health.neverRunReason') }
     // A partial success saved a copy: it is not a failure.
     if (isPartial(last)) {
@@ -154,7 +157,7 @@ function sourceTypeLabel(type: string): string {
                     <ArrowRight class="w-4 h-4 ml-1" aria-hidden="true" />
                 </Button>
             </template>
-            <JobRunList :jobs="jobs.slice(0, 5)" :loading="jobsLoading" :show-type="false" :show-target="false"
+            <JobRunList :jobs="jobs.slice(0, 5)" :loading="jobsLoading" :show-target="false"
                 :empty="t('policyDetail.noJobsDetail')" />
         </SectionCard>
     </div>

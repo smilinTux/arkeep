@@ -47,6 +47,7 @@ import { api, apiErrorMessage } from '@/services/api'
 import StatusBadge from '@/components/shared/StatusBadge.vue'
 import type { Policy, Job, ApiResponse, Snapshot, TriggerResponse } from '@/types'
 import PolicySheet from '@/components/policies/PolicySheet.vue'
+import RestoreTestSection from '@/components/policies/RestoreTestSection.vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -275,6 +276,7 @@ useLiveRefresh((c) => c.type === 'policies' && (c.id === policyId || c.id === ''
             <TabsContent value="overview" class="flex flex-col gap-6">
                 <PolicyOverviewTab :policy="policy" :jobs="jobs" :jobs-loading="jobsLoading"
                     :snapshot-total="snapshotTotal" :snapshots-loading="snapshotsLoading" @navigate="tab = $event" />
+                <RestoreTestSection :policy="policy" @triggered="fetchJobs({ quiet: true })" />
                 <!-- Storage: what this policy stores and how it grows -->
                 <PolicySpaceSection :policy-id="policyId" />
                 <!-- Backup calendar: a year of backups, a day opens its jobs -->

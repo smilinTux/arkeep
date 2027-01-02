@@ -454,6 +454,19 @@ type PolicyRepository interface {
 	// priority. It does not filter soft-deleted destinations: deleting one removes
 	// its associations (DeleteDestinationAssociations).
 	GetDestinations(ctx context.Context, policyID uuid.UUID) ([]PolicyDestinationWithName, error)
+	// ListDestinationsByPolicies returns the same for several policies, in one
+	// query, keyed by policy ID.
+	ListDestinationsByPolicies(ctx context.Context, policyIDs []uuid.UUID) (map[uuid.UUID][]PolicyDestinationWithName, error)
+
+	// ListWithRestoreTests returns the enabled policies whose restore tests
+	// are on (ADR 0033).
+	ListWithRestoreTests(ctx context.Context) ([]db.Policy, error)
+	// RecordRestoreTest stores the outcome (restoretest.Status*) of a
+	// policy's restore test on one destination. repoEpoch is the destination's
+	// when the test was created: a test of a repository that was replaced
+	// since is not recorded, and neither is one of a destination the policy no
+	// longer has. It reports whether it recorded anything.
+	RecordRestoreTest(ctx context.Context, policyID, destinationID, jobID uuid.UUID, status string, repoEpoch int, at time.Time) (bool, error)
 }
 
 // -----------------------------------------------------------------------------
@@ -538,6 +551,10 @@ type JobRepository interface {
 	// "check") for the destination is already pending, waiting or running, so
 	// a new one is not queued right behind one that will do the same work.
 	HasActiveJobOfType(ctx context.Context, jobType string, destinationID uuid.UUID) (bool, error)
+	// HasActivePolicyJobOfType is HasActiveJobOfType for the job types that
+	// belong to a policy ("restore_test"): the jobs of other policies on the
+	// destination do not count.
+	HasActivePolicyJobOfType(ctx context.Context, jobType string, policyID, destinationID uuid.UUID) (bool, error)
 	// ListQueuedDestinationIDs returns the destinations a queued job still
 	// has to run against: its job_destinations rows not yet resolved.
 	ListQueuedDestinationIDs(ctx context.Context, jobID uuid.UUID) ([]uuid.UUID, error)
@@ -546,6 +563,10 @@ type JobRepository interface {
 	CreateDestination(ctx context.Context, jd *db.JobDestination) error
 	ListDestinationsByJob(ctx context.Context, jobID uuid.UUID) ([]JobDestinationWithName, error)
 	UpdateDestinationStatus(ctx context.Context, jobID uuid.UUID, destID uuid.UUID, status string, startedAt *time.Time, endedAt *time.Time, snapshotID string, sizeBytes int64, errMsg string) error
+	// SetDestinationRestoreTest stores the result of a restore test job next
+	// to the destination's status: its outcome (restoretest.Status*) and the
+	// files and bytes it restored.
+	SetDestinationRestoreTest(ctx context.Context, jobID, destID uuid.UUID, outcome string, files, bytes int64) error
 
 	// JobDestinationCommand
 	UpsertDestinationCommandResult(ctx context.Context, jobID, destID uuid.UUID, sourceName, status string, startedAt, endedAt *time.Time, snapshotID string, sizeBytes int64, errMsg string) error
@@ -617,6 +638,18 @@ type SnapshotRepository interface {
 	AcceptUnusual(ctx context.Context, s *db.Snapshot, at time.Time) (int64, error)
 	// SetPin pins a snapshot, or unpins it with a nil at.
 	SetPin(ctx context.Context, id uuid.UUID, at *time.Time, by, note string) error
+	// LatestBySource returns the newest snapshot of a policy on a destination
+	// for its files and for each of its command sources, which have snapshots
+	// of their own. One whose backup failed (restic could not read some of the
+	// files) is returned only when there is no other.
+	LatestBySource(ctx context.Context, policyID, destinationID uuid.UUID) ([]SourceSnapshot, error)
+}
+
+// SourceSnapshot is the snapshot of one source of a policy: CommandSource is
+// the name of the command source, "" for the snapshot of the policy's files.
+type SourceSnapshot struct {
+	SnapshotID    string // restic's
+	CommandSource string
 }
 
 // SnapshotFilter restricts the snapshots listed. Zero values mean "no filter"

@@ -718,6 +718,26 @@ func (r *gormJobRepository) UpdateDestinationStatus(ctx context.Context, jobID u
 	return nil
 }
 
+// SetDestinationRestoreTest stores the result of a restore test on the job's
+// destination.
+func (r *gormJobRepository) SetDestinationRestoreTest(ctx context.Context, jobID, destID uuid.UUID, outcome string, files, bytes int64) error {
+	result := r.db.WithContext(ctx).
+		Model(&db.JobDestination{}).
+		Where("job_id = ? AND destination_id = ?", jobID, destID).
+		Updates(map[string]any{
+			"restore_test_status": outcome,
+			"restore_test_files":  files,
+			"restore_test_bytes":  bytes,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("jobs: set destination restore test: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // -----------------------------------------------------------------------------
 // JobDestinationCommand
 // -----------------------------------------------------------------------------
@@ -906,7 +926,7 @@ func (r *gormJobRepository) HasWaitingForDestinations(ctx context.Context, desti
 		Where("jobs.status = ? AND jobs.id <> ? AND job_destinations.status = ? AND job_destinations.destination_id IN ?",
 			"waiting", excludeJobID, "pending", destinationIDs)
 	if mode == db.LockShared {
-		query = query.Where("jobs.type <> ?", "backup")
+		query = query.Where("jobs.type NOT IN ?", db.SharedLockJobTypes)
 	}
 	var count int64
 	err := query.Limit(1).Count(&count).Error
@@ -917,10 +937,10 @@ func (r *gormJobRepository) HasWaitingForDestinations(ctx context.Context, desti
 }
 
 // maintenanceJobTypes are the per-destination job types (retention sweep,
-// integrity check, repair, prune) dispatched straight to the agent rather than
+// integrity check, repair, restore test, prune) dispatched straight to the agent rather than
 // through the backup scheduler's DispatchPending: a pending one can only be in
 // flight, so it is swept together with running jobs.
-var maintenanceJobTypes = []string{"retention", "check", "repair", "prune"}
+var maintenanceJobTypes = []string{"retention", "check", "repair", db.JobTypeRestoreTest, "prune"}
 
 // HasActiveJobOfType reports whether a job of jobType against the destination
 // is pending, waiting or running.
@@ -935,6 +955,23 @@ func (r *gormJobRepository) HasActiveJobOfType(ctx context.Context, jobType stri
 		Count(&count).Error
 	if err != nil {
 		return false, fmt.Errorf("jobs: has active %s job: %w", jobType, err)
+	}
+	return count > 0, nil
+}
+
+// HasActivePolicyJobOfType reports whether a job of jobType of the policy
+// against the destination is pending, waiting or running.
+func (r *gormJobRepository) HasActivePolicyJobOfType(ctx context.Context, jobType string, policyID, destinationID uuid.UUID) (bool, error) {
+	var count int64
+	err := r.db.WithContext(ctx).
+		Model(&db.JobDestination{}).
+		Joins("INNER JOIN jobs ON jobs.id = job_destinations.job_id").
+		Where("jobs.type = ? AND jobs.policy_id = ? AND jobs.status IN ? AND job_destinations.destination_id = ?",
+			jobType, policyID, []string{"pending", "waiting", "running"}, destinationID).
+		Limit(1).
+		Count(&count).Error
+	if err != nil {
+		return false, fmt.Errorf("jobs: has active %s job of policy: %w", jobType, err)
 	}
 	return count > 0, nil
 }

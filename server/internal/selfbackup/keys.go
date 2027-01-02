@@ -18,7 +18,7 @@ import (
 )
 
 // KeyIdentities holds the age X25519 identities the archive is encrypted to
-// (ADR 0033), as an age identity file. It is an encrypted setting like every
+// (ADR 0100), as an age identity file. It is an encrypted setting like every
 // other: readable with ARKEEP_SECRET_KEY, never by an agent. The newest
 // identity encrypts new archives; older ones are kept so that every archive
 // still in a repository stays readable with the newest recovery kit, which

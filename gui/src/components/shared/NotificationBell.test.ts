@@ -75,4 +75,11 @@ describe('NotificationBell', () => {
     await flushPromises()
     expect(document.querySelector('[data-testid="notification-empty"]')!.textContent).toContain('You are all caught up')
   })
+
+  it('marks an incomplete restore test as a warning', async () => {
+    const { wrapper } = await mountBell([n('1', 'restore_test_incomplete', { job_id: 'j1' })], 1)
+    await openBell(wrapper)
+    const row = document.querySelector('[data-testid="notification-1"]')!
+    expect(row.querySelector('.lucide-triangle-alert.text-status-warning, .text-status-warning .lucide-triangle-alert')).not.toBeNull()
+  })
 })

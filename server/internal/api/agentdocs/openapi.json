@@ -1208,6 +1208,117 @@
         ]
       }
     },
+    "/api/v1/policies/{id}/trigger-restore-test": {
+      "post": {
+        "summary": "Run the restore tests now",
+        "operationId": "triggerPolicyRestoreTest",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "jobs": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "destination_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "destination_name": {
+                                "type": "string"
+                              },
+                              "job_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              }
+                            },
+                            "required": [
+                              "destination_id",
+                              "destination_name",
+                              "job_id"
+                            ]
+                          }
+                        },
+                        "skipped": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "destination_id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "destination_name": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "destination_id",
+                              "destination_name",
+                              "reason"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "jobs",
+                        "skipped"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        },
+        "description": "Needs an admin's operate or write API token, or an admin session. Tests every enabled destination of the policy and answers with a job for each, or why it has none. 409 when no test could be started, for example because the tests are off or the agent is offline.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/policies/{id}/jobs": {
       "get": {
         "summary": "List a policy's jobs",
@@ -1405,7 +1516,9 @@
                 "restore",
                 "retention",
                 "check",
-                "repair"
+                "repair",
+                "prune",
+                "restore_test"
               ]
             }
           }
@@ -2725,7 +2838,7 @@
       "get": {
         "summary": "Server self-backup status",
         "operationId": "getSelfBackup",
-        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only.",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0100). Admin only.",
         "responses": {
           "200": {
             "description": "OK",
@@ -2885,7 +2998,7 @@
       "put": {
         "summary": "Configure the server self-backup",
         "operationId": "updateSelfBackup",
-        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. Answers the new status. 400 when the destination does not exist.",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0100). Admin only. Answers the new status. 400 when the destination does not exist.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3083,7 +3196,7 @@
       "post": {
         "summary": "Run the server self-backup now",
         "operationId": "runSelfBackup",
-        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. 409 when it cannot run (no destination, maintenance agent offline or without the server_backup capability).",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0100). Admin only. 409 when it cannot run (no destination, maintenance agent offline or without the server_backup capability).",
         "responses": {
           "202": {
             "description": "Accepted",
@@ -3139,7 +3252,7 @@
       "post": {
         "summary": "Rotate the archive key",
         "operationId": "rotateSelfBackupKey",
-        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. New archives are encrypted to a new key; older keys stay until retired. 409 when the key limit is reached.",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0100). Admin only. New archives are encrypted to a new key; older keys stay until retired. 409 when the key limit is reached.",
         "responses": {
           "200": {
             "description": "OK",
@@ -3304,7 +3417,7 @@
       "post": {
         "summary": "Retire an archive key",
         "operationId": "retireSelfBackupKey",
-        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only. Refused with 409 for the current key, while a self-backup runs, or while a repository may still hold a snapshot encrypted to it (the message says which and how to forget it). force retires it although a deleted destination's repository cannot be checked.",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0100). Admin only. Refused with 409 for the current key, while a self-backup runs, or while a repository may still hold a snapshot encrypted to it (the message says which and how to forget it). force retires it although a deleted destination's repository cannot be checked.",
         "requestBody": {
           "required": true,
           "content": {
@@ -3493,7 +3606,7 @@
       "get": {
         "summary": "Recovery kit status",
         "operationId": "getRecoveryKit",
-        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). Admin only.",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0100). Admin only.",
         "responses": {
           "200": {
             "description": "OK",
@@ -3562,7 +3675,7 @@
       "post": {
         "summary": "Export the recovery kit",
         "operationId": "exportRecoveryKit",
-        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0033). A local admin account only. Needs the current password and, with two-factor on, a current code (each code is accepted once); refused for a day after two-factor was turned off on the account (403 two_factor_recently_disabled), rate limited (429), audited. Answers the kit as a text file encrypted with the passphrase (age, scrypt).",
+        "description": "Admin session only: every API token is refused with 403 api_token_forbidden, whatever its scope (ADR 0100). A local admin account only. Needs the current password and, with two-factor on, a current code (each code is accepted once); refused for a day after two-factor was turned off on the account (403 two_factor_recently_disabled), rate limited (429), audited. Answers the kit as a text file encrypted with the passphrase (age, scrypt).",
         "requestBody": {
           "required": true,
           "content": {
@@ -3790,6 +3903,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "restore_test_available": {
+            "type": "boolean",
+            "description": "False for an agent too old to run restore tests."
           }
         }
       },
@@ -4187,6 +4304,34 @@
           },
           "priority": {
             "type": "integer"
+          },
+          "last_restore_test_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_restore_test_status": {
+            "type": "string",
+            "enum": [
+              "",
+              "passed",
+              "skipped_size",
+              "skipped_disk",
+              "failed"
+            ]
+          },
+          "last_restore_test_job_id": {
+            "type": "string",
+            "description": "Empty before the first test."
+          },
+          "last_restore_test_passed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -4338,6 +4483,53 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "restore_test_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "restore",
+              "restore_verify"
+            ]
+          },
+          "restore_test_schedule": {
+            "type": "string"
+          },
+          "restore_test_max_bytes": {
+            "type": "integer"
+          },
+          "restore_test_healthcheck_url": {
+            "type": "string",
+            "description": "Empty unless read by an admin."
+          },
+          "last_restore_test_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_restore_test_status": {
+            "type": "string",
+            "enum": [
+              "",
+              "passed",
+              "skipped_size",
+              "skipped_disk",
+              "failed"
+            ],
+            "description": "The worst of the last results of the enabled destinations, empty before the first test."
+          },
+          "last_restore_test_passed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Since when every enabled destination has a test that passed, null while one never did."
+          },
+          "restore_test_overdue": {
+            "type": "boolean"
           }
         }
       },
@@ -4424,6 +4616,29 @@
             "type": "integer",
             "minimum": 0,
             "description": "KiB/s, 0 takes the agent default."
+          },
+          "restore_test_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "restore",
+              "restore_verify"
+            ],
+            "description": "Restores a sample of the latest snapshots on a schedule and checks it; default restore."
+          },
+          "restore_test_schedule": {
+            "type": "string",
+            "description": "Cron expression of the restore tests, in the server's time zone; default Sunday 05:00."
+          },
+          "restore_test_max_bytes": {
+            "type": "integer",
+            "minimum": 1048576,
+            "maximum": 1099511627776,
+            "description": "The most data one test restores from a snapshot; default 1 GiB."
+          },
+          "restore_test_healthcheck_url": {
+            "type": "string",
+            "description": "Admin only."
           }
         },
         "required": [
@@ -4503,6 +4718,29 @@
             "type": "integer",
             "minimum": 0,
             "description": "KiB/s, 0 takes the agent default."
+          },
+          "restore_test_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "restore",
+              "restore_verify"
+            ],
+            "description": "Restores a sample of the latest snapshots on a schedule and checks it."
+          },
+          "restore_test_schedule": {
+            "type": "string",
+            "description": "Cron expression of the restore tests, in the server's time zone."
+          },
+          "restore_test_max_bytes": {
+            "type": "integer",
+            "minimum": 1048576,
+            "maximum": 1099511627776,
+            "description": "The most data one test restores from a snapshot."
+          },
+          "restore_test_healthcheck_url": {
+            "type": "string",
+            "description": "Admin only."
           }
         },
         "additionalProperties": false
@@ -4549,6 +4787,27 @@
           },
           "error": {
             "type": "string"
+          },
+          "restore_test": {
+            "type": "object",
+            "description": "The result of a restore_test job.",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "skipped_size",
+                  "skipped_disk",
+                  "failed"
+                ]
+              },
+              "files": {
+                "type": "integer"
+              },
+              "bytes": {
+                "type": "integer"
+              }
+            }
           }
         }
       },
@@ -4578,7 +4837,10 @@
               "restore",
               "retention",
               "check",
-              "repair"
+              "repair",
+              "prune",
+              "restore_test",
+              "server_backup"
             ]
           },
           "status": {
@@ -4994,6 +5256,18 @@
               },
               "additionalProperties": false
             }
+          },
+          "restore_tests_enabled": {
+            "type": "integer"
+          },
+          "restore_tests_failed": {
+            "type": "integer"
+          },
+          "restore_tests_overdue": {
+            "type": "integer"
+          },
+          "restore_tests_incomplete": {
+            "type": "integer"
           }
         }
       },

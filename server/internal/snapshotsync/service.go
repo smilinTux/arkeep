@@ -268,7 +268,7 @@ func (s *Service) pickAgent(dest *db.Destination, policies []db.Policy) string {
 // ServerBackupTag is selfbackup.SnapshotTag, repeated to avoid an import
 // cycle: snapshots carrying it are the server's own encrypted archive, which
 // is restored with the recovery kit and never listed, downloaded or restored
-// as an ordinary snapshot (ADR 0033).
+// as an ordinary snapshot (ADR 0100).
 const ServerBackupTag = "arkeep:server-self-backup"
 
 // PersistImported records the listed snapshots that are not yet known for this
@@ -285,7 +285,7 @@ func (s *Service) PersistImported(ctx context.Context, dest *db.Destination, res
 		s.logger.Warn("failed to mark destination repository initialized", zap.Error(err))
 	}
 	for _, info := range result.Snapshots {
-		// Server self-backups (ADR 0033) are never listed as snapshots.
+		// Server self-backups (ADR 0100) are never listed as snapshots.
 		if slices.Contains(info.Tags, ServerBackupTag) {
 			out.Skipped++
 			continue

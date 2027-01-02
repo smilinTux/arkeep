@@ -529,7 +529,7 @@ func TestMarkRunningJobsInterrupted_RecoversPendingMaintenanceJobs(t *testing.T)
 			return r.MarkRunningJobsInterruptedForAgent(ctx, agentID, "server restarted")
 		},
 	}
-	for _, jobType := range []string{"retention", "check"} {
+	for _, jobType := range []string{"retention", "check", "restore_test"} {
 		for name, sweep := range sweeps {
 			t.Run(jobType+"/"+name, func(t *testing.T) {
 				gormDB := newTestDB(t)

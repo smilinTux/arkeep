@@ -1,6 +1,7 @@
 package db
 
 import (
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -229,6 +230,9 @@ type Agent struct {
 	// retention pass and its preview (issue #559). The server refuses the
 	// repository retention scope on a maintenance agent without it.
 	RepositoryRetentionAvailable bool `gorm:"not null;default:false"`
+	// RestoreTestAvailable is true when the agent reported
+	// AgentCapabilities.restore_test: it runs the automatic restore tests.
+	RestoreTestAvailable bool `gorm:"not null;default:false"`
 	// RetentionOptionsAvailable is true when the agent reported
 	// AgentCapabilities.retention_options: it applies a destination's
 	// keep-within, keep-tag and prune settings and runs prune jobs. The server
@@ -237,7 +241,7 @@ type Agent struct {
 	RetentionOptionsAvailable bool `gorm:"not null;default:false"`
 	// ServerBackupAvailable is true when the agent reported
 	// AgentCapabilities.server_backup: it runs the server's self-backup
-	// (ADR 0033). Agents older than the self-backup leave it false.
+	// (ADR 0100). Agents older than the self-backup leave it false.
 	ServerBackupAvailable bool `gorm:"not null;default:false"`
 	// SnapshotPinsAvailable is true when the agent reported
 	// AgentCapabilities.snapshot_pins: its sweeps never forget a pinned
@@ -440,6 +444,7 @@ type Destination struct {
 
 // Destination lock modes (issue #319). A backup holds its destinations shared:
 // restic's own lock for a backup is non-exclusive, so backups run side by side.
+// A restore test only reads the repository and holds it shared, like a backup.
 // A retention sweep or an integrity check holds its destination exclusive, and
 // so does a backup while the destination's repository is not known to exist yet
 // (RepoInitializedAt unset): two `restic init` runs at the same time damage it
@@ -453,11 +458,18 @@ const (
 // TryAcquireBusyAll turns a shared claim into an exclusive hold for a
 // destination whose repository is not known to exist yet.
 func LockModeFor(jobType string) string {
-	if jobType == "backup" {
+	if slices.Contains(SharedLockJobTypes, jobType) {
 		return LockShared
 	}
 	return LockExclusive
 }
+
+// SharedLockJobTypes are the job types that claim their destinations shared:
+// they only add to the repository or read it, so they can run side by side.
+var SharedLockJobTypes = []string{"backup", JobTypeRestoreTest}
+
+// JobTypeRestoreTest is the type of an automatic restore test (ADR 0033).
+const JobTypeRestoreTest = "restore_test"
 
 // DestinationLock is one job's hold on a destination's repository: the
 // server-side gate that keeps a retention sweep or integrity check from running
@@ -543,6 +555,17 @@ type Policy struct {
 	StaleWatchedFrom *time.Time
 	LastRunAt        *time.Time
 	NextRunAt        *time.Time
+
+	// Automatic restore tests (ADR 0033, see internal/restoretestscheduler).
+	// RestoreTestMode is one of the restoretest.Mode* values,
+	// RestoreTestSchedule a cron expression, and RestoreTestMaxBytes the size
+	// limit of the sample restored from each snapshot.
+	RestoreTestMode     string `gorm:"type:text;not null;default:'off'"`
+	RestoreTestSchedule string `gorm:"type:text;not null;default:''"`
+	RestoreTestMaxBytes int64  `gorm:"not null;default:1073741824"`
+	// RestoreTestHealthcheckURL is an optional Healthchecks.io ping URL that
+	// reports whether the last test of every destination passed.
+	RestoreTestHealthcheckURL string `gorm:"type:text;not null;default:''"`
 }
 
 // Special values of the staleness alert limits (Policy.StaleAfterHours,
@@ -577,6 +600,15 @@ type PolicyDestination struct {
 	PolicyID      uuid.UUID `gorm:"type:text;not null;index"`
 	DestinationID uuid.UUID `gorm:"type:text;not null;index"`
 	Priority      int       `gorm:"not null;default:0"`
+
+	// The last restore test of the policy on this destination (ADR 0033).
+	// LastRestoreTestStatus is one of the restoretest.Status* values, "" before
+	// the first test, and LastRestoreTestPassedAt the end of the last test
+	// that passed. Written by PolicyRepository.RecordRestoreTest.
+	LastRestoreTestAt       *time.Time
+	LastRestoreTestStatus   string     `gorm:"not null;default:''"`
+	LastRestoreTestJobID    *uuid.UUID `gorm:"type:text"`
+	LastRestoreTestPassedAt *time.Time
 }
 
 // -----------------------------------------------------------------------------
@@ -597,7 +629,7 @@ type Job struct {
 	// such a snapshot belongs to no policy.
 	PolicyID  *uuid.UUID `gorm:"type:text;index"`
 	AgentID   uuid.UUID  `gorm:"type:text;not null;index"`
-	Type      string     `gorm:"not null;default:'backup'"`  // "backup", "restore"
+	Type      string     `gorm:"not null;default:'backup'"`  // "backup", "restore", "retention", "check", "repair", "restore_test"
 	Status    string     `gorm:"not null;default:'pending'"` // "pending", "waiting", "running", "succeeded", "failed", "cancelled", "interrupted"
 	StartedAt *time.Time
 	EndedAt   *time.Time
@@ -631,6 +663,13 @@ type JobDestination struct {
 	StartedAt     *time.Time
 	EndedAt       *time.Time
 	Error         string `gorm:"type:text;default:''"`
+
+	// The result of a restore test job: its outcome (restoretest.Status*, ""
+	// for other jobs) and what it restored. Not SizeBytes, which is what a job
+	// added to the repository.
+	RestoreTestStatus string `gorm:"not null;default:''"`
+	RestoreTestFiles  int64  `gorm:"not null;default:0"`
+	RestoreTestBytes  int64  `gorm:"not null;default:0"`
 }
 
 // JobDestinationCommand tracks the result of one command-type source backed

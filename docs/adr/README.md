@@ -74,4 +74,5 @@ describe the architecture as implemented and are marked **Accepted**.
 | [0030](0030-scoped-api-tokens-read-operate-and-write.md) | Scoped API tokens: read, operate and write | Accepted |
 | [0031](0031-keep-delete-rights-on-the-maintenance-agent-with-separate-credentials.md) | Keep delete rights on the maintenance agent with separate credentials | Accepted |
 | [0032](0032-let-retention-sweep-the-whole-repository-after-a-preview.md) | Let retention sweep the whole repository, opt in and after a preview | Accepted |
-| [0033](0033-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md) | Back up the server through a maintenance agent, and export a passphrase-encrypted recovery kit | Proposed |
+| [0033](0033-test-restores-on-a-schedule-with-a-capped-random-sample.md) | Test restores on a schedule with a capped random sample | Proposed |
+| [0100](0100-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md) | Back up the server through a maintenance agent, and export a passphrase-encrypted recovery kit | Proposed |

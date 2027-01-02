@@ -169,23 +169,38 @@ message AgentCapabilities {
   // repository retention scope on a maintenance agent that does not report
   // it: an older agent would ignore the field and skip the pass.
   bool repository_retention = 5;
+  // restore_test is true when the agent handles JOB_TYPE_RESTORE_TEST. The
+  // server does not send restore tests to an agent that does not report it.
+  bool restore_test = 6;
+
+  // Agents of this fork up to sk/release-8 used 6 for retention_options, 7 for
+  // server_backup and 8 for snapshot_pins: server/internal/grpc/fork_agents.go
+  // tells them apart. When upstream takes 7 or 8, check there first.
+  reserved 7, 8;
+
+  // ── Only in this fork, numbered from 100 on, so that upstream's next number
+  // never means something else here. ──
+
+  // fork_numbers is true on an agent that numbers what only this fork has from
+  // 100 on, here and in JobType.
+  bool fork_numbers = 100;
   // retention_options is true when the agent applies a destination's
   // keep-within, keep-tag and prune settings (the "within*" and "keep_tags"
   // fields of a JOB_TYPE_FORGET payload's retention, and its "prune" and
   // "prune_only" fields). The server refuses those settings on a maintenance
   // agent that does not report it: an older agent would ignore them and
   // forget more than the destination asks to keep.
-  bool retention_options = 6;
+  bool retention_options = 101;
   // server_backup is true when the agent handles JOB_TYPE_SERVER_BACKUP and
   // the FetchServerBackup stream. The server runs its self-backup only on an
   // agent that reports it.
-  bool server_backup = 7;
+  bool server_backup = 102;
   // snapshot_pins is true when the agent never forgets the snapshots named in
   // the "pinned" field of a JOB_TYPE_FORGET or JOB_TYPE_FORGET_PREVIEW
   // payload's retention. The server refuses to pin a snapshot, and to sweep a
   // destination that has one, on a maintenance agent that does not report it:
   // an older agent would ignore the field and forget the snapshot.
-  bool snapshot_pins = 8;
+  bool snapshot_pins = 103;
 }
 
 // RegisterResponse contains the identity the server assigns to this agent.
@@ -306,27 +321,36 @@ enum JobType {
   // `restic forget --dry-run --no-lock`, which changes nothing. The job_id
   // carries a correlation_id; the agent responds via ReportForgetPreview.
   JOB_TYPE_FORGET_PREVIEW = 11;
+  // JOB_TYPE_RESTORE_TEST restores a sample of a policy's latest snapshots on
+  // one destination into a scratch folder of the agent, checks it and deletes
+  // it (ADR 0033). The outcome is reported through ReportDestinationStatus,
+  // with restore_test set.
+  JOB_TYPE_RESTORE_TEST = 12;
+
+  // ── Only in this fork, numbered from 100 on. Agents up to sk/release-8 know
+  // them as 12, 13 and 14: see server/internal/grpc/fork_agents.go. ──
+
   // JOB_TYPE_PROBE_DESTINATION is a synthetic, non-persisted job type used to
   // test what a destination's credentials can do: reach it, list, read, write
   // and delete a probe object under a reserved prefix, and report versioning
   // and Object Lock where the backend shows them. The job_id carries a
   // correlation_id; the agent responds via ReportDestinationProbe. An agent
   // that does not know this type reports the job as failed.
-  JOB_TYPE_PROBE_DESTINATION = 12;
+  JOB_TYPE_PROBE_DESTINATION = 100;
   // JOB_TYPE_SNAPSHOT_QUERY is a synthetic, non-persisted job type used to ask
   // the agent a read-only question about a snapshot that a REST request waits
   // for, such as what a restore would change (restic restore --dry-run). The
   // payload is JSON with an "op" naming the question; the job_id carries a
   // correlation_id and the agent answers via ReportSnapshotQuery. An agent that
   // does not know an op answers with an error.
-  JOB_TYPE_SNAPSHOT_QUERY = 13;
+  JOB_TYPE_SNAPSHOT_QUERY = 101;
   // JOB_TYPE_SERVER_BACKUP backs up the Arkeep server itself: the agent opens
   // FetchServerBackup, stores the archive as one restic snapshot read from
   // stdin, tagged with the self-backup tag and the tag of its archive key
   // (both given in the payload), then forgets all but the newest keep_last
   // snapshots with the self-backup tag. Run by the destination's maintenance
   // agent.
-  JOB_TYPE_SERVER_BACKUP = 14;
+  JOB_TYPE_SERVER_BACKUP = 102;
 }
 
 // ─── ReportJobStatus ─────────────────────────────────────────────────────────
@@ -380,7 +404,8 @@ message DestinationStatusReport {
   string agent_id        = 2;
   // destination_id is the UUID of the destination this report refers to.
   string destination_id  = 3;
-  // status is either "succeeded" or "failed".
+  // status is either "succeeded" or "failed". A restore test reports
+  // "passed", "skipped_size", "skipped_disk" or "failed" (shared/restoretest).
   string status          = 4;
   // snapshot_id is the full restic snapshot ID created by this backup run.
   // Empty when status is "failed".
@@ -418,6 +443,15 @@ message DestinationStatusReport {
   // when no snapshot was created, and on reports from agents built before it
   // existed.
   SnapshotSummary summary = 12;
+  // restore_test is set on the report of a JOB_TYPE_RESTORE_TEST job only.
+  // error then also explains a skipped test.
+  RestoreTestResult restore_test = 13;
+}
+
+// RestoreTestResult is what a restore test restored and checked.
+message RestoreTestResult {
+  int64 files = 1;
+  int64 bytes = 2;
 }
 
 // SnapshotSummary holds the statistics restic records about a snapshot: the

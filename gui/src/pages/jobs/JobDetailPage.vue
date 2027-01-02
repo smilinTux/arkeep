@@ -48,6 +48,7 @@ import type { ListColumn } from '@/components/shared/listColumns'
 import type { PageAction } from '@/components/shared/pageActions'
 import { toast } from '@/composables/useToast'
 import { formatRestoreParams, isRestoreParams } from '@/lib/restore'
+import { restoreTestAmount, restoreTestBadge, restoreTestParamsLabel, restoreTestProblems } from '@/lib/restoreTest'
 
 // ---------------------------------------------------------------------------
 // Route
@@ -61,7 +62,7 @@ const { t, locale } = useI18n()
 const destinationColumns = computed<ListColumn[]>(() => [
     { key: 'destination', label: t('jobDetail.colDestination'), mobile: 'title', class: 'font-medium' },
     { key: 'status', label: t('jobDetail.colStatus'), mobile: 'status' },
-    { key: 'added', label: t('jobDetail.colAdded'), class: 'text-sm font-mono text-muted-foreground' },
+    { key: 'added', label: job.value?.type === 'restore_test' ? t('jobDetail.colTested') : t('jobDetail.colAdded'), class: 'text-sm font-mono text-muted-foreground' },
     { key: 'duration', label: t('jobDetail.colDuration'), class: 'text-sm font-mono text-muted-foreground' },
 ])
 const commandColumns = computed<ListColumn[]>(() => [
@@ -418,13 +419,16 @@ const checkCounts = computed(() => {
 
         </div>
 
-        <!-- Repair, check or restore parameters and requester (ADR 0026) -->
+        <!-- Repair, check, restore or restore test parameters and requester (ADR 0026) -->
         <div v-if="!loading && job && (job.params || job.requested_by)"
             class="border rounded-md p-4 flex flex-col gap-1 text-sm" data-testid="job-params">
             <i18n-t v-if="job.requested_by" keypath="jobDetail.startedBy" tag="p" scope="global" class="text-muted-foreground">
                 <template #user><span class="text-foreground">{{ job.requested_by }}</span></template>
             </i18n-t>
             <p v-if="job.type === 'check' && checkParamsLabel(job)" class="text-xs">{{ checkParamsLabel(job) }}</p>
+            <p v-if="restoreTestParamsLabel(job)" class="text-xs">
+                <span class="text-muted-foreground">{{ t('jobDetail.restoreTest') }}</span> {{ restoreTestParamsLabel(job) }}
+            </p>
             <p v-for="line in paramLines" :key="line" class="font-mono text-xs">
                 {{ line }}
             </p>
@@ -469,13 +473,21 @@ const checkCounts = computed(() => {
                 :label="t('jobDetail.destinations')" :expanded="(dest) => !!dest.error">
                 <template #destination="{ item: dest }">{{ dest.destination_name }}</template>
                 <template #status="{ item: dest }">
-                    <StatusBadge v-bind="jobBadge(dest.status)" />
+                    <StatusBadge v-bind="dest.restore_test ? restoreTestBadge(dest.restore_test.status) : jobBadge(dest.status)" />
                 </template>
-                <template #added="{ item: dest }">{{ formatBytes(dest.size_bytes) }}</template>
+                <template #added="{ item: dest }">
+                    <template v-if="job?.type !== 'restore_test'">{{ formatBytes(dest.size_bytes) }}</template>
+                    <template v-else-if="dest.restore_test">{{ restoreTestAmount(dest.restore_test) }}</template>
+                </template>
                 <template #duration="{ item: dest }"><LiveDuration :started-at="dest.started_at" :ended-at="dest.ended_at" :live="isRunning" /></template>
                 <template #detail="{ item: dest }">
                     <div class="flex flex-col gap-1 px-3 py-2 text-xs">
-                        <template v-if="describeMessage(dest.error).kind">
+                        <!-- A restore test reports one line per snapshot -->
+                        <template v-if="dest.restore_test">
+                            <p v-for="line in restoreTestProblems(named(dest.error))" :key="line" data-testid="restore-test-problem"
+                                class="text-muted-foreground wrap-anywhere">{{ line }}</p>
+                        </template>
+                        <template v-else-if="describeMessage(dest.error).kind">
                             <p class="font-medium">{{ describeMessage(dest.error).summary }}</p>
                             <p class="text-muted-foreground">{{ describeMessage(dest.error).hint }}</p>
                             <ErrorDetails :text="named(dest.error)" />

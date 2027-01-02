@@ -12,7 +12,7 @@ function isExclusive(locks: DestinationLock[]): boolean {
 export function lockLabel(locks: DestinationLock[]): string {
   const { t } = i18n.global
   if (isExclusive(locks)) return t('destinationLocks.busy')
-  return t('destinationLocks.backupsRunning', locks.length, { named: { n: locks.length } })
+  return t('destinationLocks.jobsRunning', locks.length, { named: { n: locks.length } })
 }
 
 // lockExplanation says what the locks mean for other jobs on the destination.

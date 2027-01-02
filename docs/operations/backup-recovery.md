@@ -23,7 +23,7 @@ for your machines — this is about protecting the Arkeep installation.
 ## Built-in server self-backup and recovery kit
 
 Since this release Arkeep can back itself up, and export a recovery kit that
-opens every repository without Arkeep ([ADR 0033](../adr/0033-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md)).
+opens every repository without Arkeep ([ADR 0100](../adr/0100-back-up-the-server-through-a-maintenance-agent-and-export-a-passphrase-encrypted-recovery-kit.md)).
 The manual methods below still work and remain the way to go for PostgreSQL
 servers without `pg_dump`, or when you want the copy outside any repository.
 

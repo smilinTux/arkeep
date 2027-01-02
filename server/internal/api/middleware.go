@@ -120,7 +120,7 @@ func apiTokenFromCtx(ctx context.Context) *db.APIToken {
 // authentication, OIDC providers and SMTP, which carries password reset
 // links. A token must never be able to mint another credential or take over
 // an account. It also guards the server self-backup and recovery kit routes
-// (ADR 0033). It must be used after Authenticate.
+// (ADR 0100). It must be used after Authenticate.
 func RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if apiTokenFromCtx(r.Context()) != nil {

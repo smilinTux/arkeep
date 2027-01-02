@@ -34,6 +34,10 @@ type Service interface {
 	// errMsg is the error string from the backup engine, included in the body.
 	NotifyJobFailed(ctx context.Context, job JobSubject, errMsg string) error
 
+	// NotifyRestoreTestIncomplete warns that a restore test could not test
+	// everything (ADR 0033). reason says what was left out and why.
+	NotifyRestoreTestIncomplete(ctx context.Context, job JobSubject, reason string) error
+
 	// NotifyAgentOffline creates a notification when an agent stops sending
 	// heartbeats and is marked offline by the agent manager.
 	NotifyAgentOffline(ctx context.Context, agentID uuid.UUID, agentName string) error
@@ -150,12 +154,17 @@ func (s *NotificationService) Start(ctx context.Context) {
 // Public typed methods
 // -----------------------------------------------------------------------------
 
-// JobSubject identifies the job a notification is about. Backups and
-// restores are named after their policy; retention sweeps, integrity checks
+// EventRestoreTestIncomplete: a restore test ended without a failure, but some
+// or all of the data was not tested. It is a warning: it goes where a failed
+// job of the policy goes.
+const EventRestoreTestIncomplete = "restore_test_incomplete"
+
+// JobSubject identifies the job a notification is about. Backups, restores
+// and restore tests are named after their policy; retention sweeps, integrity checks
 // and repairs have no policy and are named after their destination.
 type JobSubject struct {
 	JobID           uuid.UUID
-	Type            string    // db.Job.Type: "backup", "restore", "retention", "check", "repair", "prune"
+	Type            string    // db.Job.Type: "backup", "restore", "retention", "check", "repair", "prune", "restore_test"
 	PolicyID        uuid.UUID // uuid.Nil when the job has no policy
 	PolicyName      string
 	DestinationName string
@@ -172,7 +181,8 @@ func JobSubjectFrom(job *repositories.JobWithNames, dests []repositories.JobDest
 	if job.PolicyID != nil {
 		subject.PolicyID = *job.PolicyID
 	}
-	// Retention, check and repair jobs run against exactly one destination.
+	// Retention, check, repair and restore test jobs run against exactly one
+	// destination.
 	if len(dests) == 1 {
 		subject.DestinationName = dests[0].DestinationName
 	}
@@ -205,6 +215,9 @@ func (j JobSubject) describe() (operation, name, subject string) {
 	case "restore":
 		name = sanitizeHeader(j.PolicyName)
 		return "Restore", name, fmt.Sprintf("Restore of policy \"%s\"", name)
+	case db.JobTypeRestoreTest:
+		name = sanitizeHeader(j.PolicyName)
+		return "Restore test", name, fmt.Sprintf("Restore test of policy \"%s\" on destination \"%s\"", name, sanitizeHeader(j.DestinationName))
 	default:
 		name = sanitizeHeader(j.PolicyName)
 		return "Backup", name, fmt.Sprintf("Policy \"%s\"", name)
@@ -252,6 +265,26 @@ func (s *NotificationService) NotifyJobFailed(ctx context.Context, job JobSubjec
 		notifType: "job_failure",
 		title:     fmt.Sprintf("%s failed: %s", operation, name),
 		body:      fmt.Sprintf("%s failed at %s: %s", subject, time.Now().UTC().Format(time.RFC3339), errMsg),
+		payload:   payload,
+		override:  override,
+	})
+}
+
+// NotifyRestoreTestIncomplete warns that a restore test left something out. It
+// follows the settings of a failed job, the policy's override included.
+func (s *NotificationService) NotifyRestoreTestIncomplete(ctx context.Context, job JobSubject, reason string) error {
+	operation, name, subject := job.describe()
+	reason = sanitizeHeader(reason)
+	payload := job.payload()
+	payload["reason"] = reason
+	var override string
+	if p := s.loadPolicy(ctx, job.PolicyID); p != nil {
+		override = p.NotifyOnFailure
+	}
+	return s.notify(ctx, event{
+		notifType: EventRestoreTestIncomplete,
+		title:     fmt.Sprintf("%s incomplete: %s", operation, name),
+		body:      fmt.Sprintf("%s did not test everything: %s", subject, reason),
 		payload:   payload,
 		override:  override,
 	})
@@ -809,7 +842,7 @@ func isEventEnabled(cfg NotificationEventsConfig, eventType, override string) bo
 	switch eventType {
 	case "job_success":
 		return cfg.JobSuccess
-	case "job_failure":
+	case "job_failure", EventRestoreTestIncomplete:
 		return cfg.JobFailure
 	case "agent_offline":
 		return cfg.AgentOffline

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
+
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 )
 
 // TestRestorePayloadContract decodes the golden restore payload the server
@@ -153,5 +156,28 @@ func TestServerBackupPayloadContract(t *testing.T) {
 	d := p.Destination
 	if d.Type == "" || d.RepoURL == "" || len(d.Env) == 0 || !d.RepoMustExist {
 		t.Errorf("destination not decoded: %+v", d)
+	}
+}
+
+// TestRestoreTestPayloadContract decodes the golden restore test payload the
+// server test pins (shared/testdata/contract/restore_test.json), refusing
+// fields the agent would ignore.
+func TestRestoreTestPayloadContract(t *testing.T) {
+	raw, err := os.ReadFile("../../../shared/testdata/contract/restore_test.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var p restoreTestPayload
+	if err := dec.Decode(&p); err != nil {
+		t.Fatalf("agent cannot decode the server restore test payload: %v", err)
+	}
+	if err := restoretest.ValidateRun(p.Mode, p.MaxBytes); err != nil || p.RepoPassword == "" || p.Destination.RepoURL == "" {
+		t.Errorf("restore test payload not decoded: %+v (%v)", p, err)
+	}
+	want := []restoreTestSnapshot{{ResticSnapshotID: "3f2a9c1e"}, {ResticSnapshotID: "5b7d4f6a", CommandSource: "app-db"}}
+	if !slices.Equal(p.Snapshots, want) {
+		t.Errorf("snapshots = %+v, want %+v", p.Snapshots, want)
 	}
 }

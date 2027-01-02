@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/arkeep-io/arkeep/server/internal/db"
+	"github.com/arkeep-io/arkeep/shared/restoretest"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -100,6 +101,22 @@ func (r *gormPolicyRepository) UpdateWithDestinations(ctx context.Context, polic
 		}
 		if dests == nil {
 			return nil
+		}
+		// The rows are replaced, but what the last restore tests found on a
+		// destination the policy keeps is still true.
+		var previous []db.PolicyDestination
+		if err := tx.Where("policy_id = ?", policy.ID).Find(&previous).Error; err != nil {
+			return fmt.Errorf("policies: load destinations: %w", err)
+		}
+		for _, p := range previous {
+			for i := range dests {
+				if dests[i].DestinationID == p.DestinationID {
+					dests[i].LastRestoreTestAt = p.LastRestoreTestAt
+					dests[i].LastRestoreTestStatus = p.LastRestoreTestStatus
+					dests[i].LastRestoreTestJobID = p.LastRestoreTestJobID
+					dests[i].LastRestoreTestPassedAt = p.LastRestoreTestPassedAt
+				}
+			}
 		}
 		if err := tx.Where("policy_id = ?", policy.ID).Delete(&db.PolicyDestination{}).Error; err != nil {
 			return fmt.Errorf("policies: remove destinations: %w", err)
@@ -310,13 +327,72 @@ func (r *gormPolicyRepository) DeleteDestinationAssociations(ctx context.Context
 // priority. The INNER JOIN does not filter soft-deleted destinations: deleting
 // one removes its associations (DeleteDestinationAssociations).
 func (r *gormPolicyRepository) GetDestinations(ctx context.Context, policyID uuid.UUID) ([]PolicyDestinationWithName, error) {
+	return r.listDestinations(ctx, []uuid.UUID{policyID})
+}
+
+func (r *gormPolicyRepository) listDestinations(ctx context.Context, policyIDs []uuid.UUID) ([]PolicyDestinationWithName, error) {
 	var dests []PolicyDestinationWithName
 	err := r.db.WithContext(ctx).
 		Table("policy_destinations pd").
 		Select("pd.*, d.name AS destination_name, d.enabled AS destination_enabled").
 		Joins("INNER JOIN destinations d ON d.id = pd.destination_id").
-		Where("pd.policy_id = ?", policyID).
+		Where("pd.policy_id IN ?", policyIDs).
 		Order("pd.priority ASC").
 		Scan(&dests).Error
 	return dests, err
+}
+
+// ListDestinationsByPolicies returns GetDestinations of several policies,
+// keyed by policy ID.
+func (r *gormPolicyRepository) ListDestinationsByPolicies(ctx context.Context, policyIDs []uuid.UUID) (map[uuid.UUID][]PolicyDestinationWithName, error) {
+	result := make(map[uuid.UUID][]PolicyDestinationWithName, len(policyIDs))
+	if len(policyIDs) == 0 {
+		return result, nil
+	}
+	dests, err := r.listDestinations(ctx, policyIDs)
+	if err != nil {
+		return nil, fmt.Errorf("policies: list destinations by policies: %w", err)
+	}
+	for _, d := range dests {
+		result[d.PolicyID] = append(result[d.PolicyID], d)
+	}
+	return result, nil
+}
+
+// -----------------------------------------------------------------------------
+// Restore tests (ADR 0033)
+// -----------------------------------------------------------------------------
+
+// ListWithRestoreTests returns the enabled policies whose restore tests are on.
+func (r *gormPolicyRepository) ListWithRestoreTests(ctx context.Context) ([]db.Policy, error) {
+	var policies []db.Policy
+	if err := r.db.WithContext(ctx).
+		Where("enabled = ? AND restore_test_mode <> ? AND restore_test_schedule <> ''", true, restoretest.ModeOff).
+		Order("created_at ASC").
+		Find(&policies).Error; err != nil {
+		return nil, fmt.Errorf("policies: list with restore tests: %w", err)
+	}
+	return policies, nil
+}
+
+// RecordRestoreTest stores the outcome of a restore test, see
+// PolicyRepository.RecordRestoreTest.
+func (r *gormPolicyRepository) RecordRestoreTest(ctx context.Context, policyID, destinationID, jobID uuid.UUID, status string, repoEpoch int, at time.Time) (bool, error) {
+	fields := map[string]any{
+		"last_restore_test_at":     at,
+		"last_restore_test_status": status,
+		"last_restore_test_job_id": jobID,
+	}
+	if status == restoretest.StatusPassed {
+		fields["last_restore_test_passed_at"] = at
+	}
+	result := r.db.WithContext(ctx).
+		Model(&db.PolicyDestination{}).
+		Where("policy_id = ? AND destination_id = ?", policyID, destinationID).
+		Where("EXISTS (SELECT 1 FROM destinations d WHERE d.id = policy_destinations.destination_id AND d.repo_epoch = ?)", repoEpoch).
+		Updates(fields)
+	if result.Error != nil {
+		return false, fmt.Errorf("policies: record restore test: %w", result.Error)
+	}
+	return result.RowsAffected > 0, nil
 }

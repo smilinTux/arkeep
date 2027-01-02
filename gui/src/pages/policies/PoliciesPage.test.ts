@@ -19,7 +19,7 @@ function run(id: string, status: PolicyRecentJob['status'], at: string): PolicyR
 function policy(id: string, name: string, recent_jobs?: PolicyRecentJob[]): Policy {
   return {
     id, name, agent_id: 'a1', agent_name: 'host', schedule: '0 2 * * *', enabled: true,
-    sources: '[]', destinations: [], created_at: '2026-10-01T00:00:00Z', recent_jobs,
+    sources: '[]', destinations: [], created_at: '2026-10-01T00:00:00Z', recent_jobs, restore_test_mode: 'off',
   } as unknown as Policy
 }
 
@@ -72,6 +72,29 @@ describe('PoliciesPage', () => {
     expect(wrapper.find('[data-testid="last-run"]').text()).toBe('Never')
     expect(wrapper.findAll('[data-testid="run-dot"]')).toHaveLength(0)
     expect(wrapper.findAll('[data-testid="run-dot-empty"]')).toHaveLength(5)
+  })
+
+  it('sums up the restore tests of each policy', async () => {
+    const at = '2026-12-01T05:00:00Z'
+    const tested = (id: string, fields: Partial<Policy>): Policy => ({
+      ...policy(id, id), restore_test_mode: 'restore', restore_test_overdue: false,
+      last_restore_test_at: at, last_restore_test_passed_at: at, ...fields,
+    })
+    const { wrapper } = await mountWith([
+      { ...policy('p1', 'off'), restore_test_mode: 'off' },
+      tested('p2', { last_restore_test_status: '', last_restore_test_at: null, last_restore_test_passed_at: null }),
+      tested('p3', { last_restore_test_status: 'passed' }),
+      tested('p4', { last_restore_test_status: 'passed', restore_test_overdue: true }),
+      tested('p5', { last_restore_test_status: 'skipped_size' }),
+      tested('p6', { last_restore_test_status: 'skipped_disk' }),
+      tested('p7', { last_restore_test_status: 'failed', restore_test_overdue: true }),
+    ])
+    const cells = wrapper.findAll('[data-testid="restore-test"]')
+    expect(cells.map(c => c.find('[data-status]').exists() ? c.get('[data-status]').text() : c.text())).toEqual([
+      'Off', 'Never tested', 'Passed', expect.stringMatching(/^Not tested since (Nov 30|Dec 1), 2026$/),
+      'Partly tested', 'Not enough disk space', 'Failed',
+    ])
+    expect(cells[2]!.get('time').attributes('datetime')).toBe('2026-12-01T05:00:00.000Z')
   })
 
   it('opens the job from a run dot and the policy from the rest of the cell', async () => {

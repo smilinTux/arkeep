@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,5 +164,64 @@ func TestNotifyStale(t *testing.T) {
 				t.Errorf("provider priorities = %v, want [%v]", priorities, tt.wantPriority)
 			}
 		})
+	}
+}
+
+// TestNotifyRestoreTestIncomplete: a restore test that left something out is a
+// notification of its own, and follows the policy's setting for failures.
+func TestNotifyRestoreTestIncomplete(t *testing.T) {
+	ctx := context.Background()
+	svc, gdb := newTestService(t)
+	users := repositories.NewUserRepository(gdb)
+	policies := repositories.NewPolicyRepository(gdb)
+	notifs := repositories.NewNotificationRepository(gdb)
+	agent := &db.Agent{Name: "web", Status: "online"}
+	if err := repositories.NewAgentRepository(gdb).Create(ctx, agent); err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+	policy := &db.Policy{Name: "nightly", AgentID: agent.ID, Schedule: "@daily", Sources: "[]"}
+	if err := policies.Create(ctx, policy); err != nil {
+		t.Fatalf("create policy: %v", err)
+	}
+	admin := &db.User{Email: "admin@test.local", DisplayName: "Admin", Role: "admin", IsActive: true}
+	if err := users.Create(ctx, admin); err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	var webhooks atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { webhooks.Add(1) }))
+	t.Cleanup(hook.Close)
+	setSettings(t, repositories.NewSettingsRepository(gdb), map[string]string{
+		KeyWebhookURL: hook.URL, KeyWebhookEnabled: "true", KeyEmailEnabled: "false",
+	})
+	subject := JobSubject{JobID: uuid.New(), Type: db.JobTypeRestoreTest, PolicyID: policy.ID, PolicyName: "nightly", DestinationName: "nas"}
+	send := func() []db.Notification {
+		t.Helper()
+		if err := svc.NotifyRestoreTestIncomplete(ctx, subject, "no file fits the size limit"); err != nil {
+			t.Fatalf("NotifyRestoreTestIncomplete: %v", err)
+		}
+		list, _, err := notifs.ListByUser(ctx, admin.ID, repositories.NotificationFilter{}, repositories.ListOptions{Limit: 10})
+		if err != nil {
+			t.Fatalf("ListByUser: %v", err)
+		}
+		return list
+	}
+
+	list := send()
+	if len(list) != 1 || list[0].Type != EventRestoreTestIncomplete || list[0].Title != "Restore test incomplete: nightly" ||
+		list[0].Body != `Restore test of policy "nightly" on destination "nas" did not test everything: no file fits the size limit` ||
+		!strings.Contains(list[0].Payload, `"reason":"no file fits the size limit"`) {
+		t.Fatalf("notifications = %+v, want one naming the policy, the destination and the reason", list)
+	}
+	if n := webhooks.Load(); n != 1 {
+		t.Fatalf("%d webhook requests, want 1", n)
+	}
+
+	policy.NotifyOnFailure = db.NotifyNever
+	if err := policies.Update(ctx, policy); err != nil {
+		t.Fatalf("update policy: %v", err)
+	}
+	send()
+	if n := webhooks.Load(); n != 1 {
+		t.Errorf("%d webhook requests with failures muted for the policy, want still 1", n)
 	}
 }

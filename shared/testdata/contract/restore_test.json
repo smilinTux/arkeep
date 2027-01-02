@@ -1,0 +1,24 @@
+{
+  "destination": {
+    "destination_id": "dest-1",
+    "type": "s3",
+    "repo_url": "s3:https://s3.example.com/bucket/repo",
+    "credentials": "{\"access_key_id\":\"key\"}",
+    "config": "{\"endpoint\":\"s3.example.com\"}",
+    "env": {
+      "AWS_ACCESS_KEY_ID": "key"
+    }
+  },
+  "repo_password": "repo-secret",
+  "mode": "restore_verify",
+  "max_bytes": 1073741824,
+  "snapshots": [
+    {
+      "restic_snapshot_id": "3f2a9c1e"
+    },
+    {
+      "restic_snapshot_id": "5b7d4f6a",
+      "command_source": "app-db"
+    }
+  ]
+}
